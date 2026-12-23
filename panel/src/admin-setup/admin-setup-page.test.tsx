@@ -100,7 +100,7 @@ describe("single-use admin setup page (P16.15)", () => {
     ).toBeInTheDocument();
     expect(posted).toEqual([`POST /api/admin-setup/${LINK}`]);
 
-    expect(screen.getByText("Step 2 of 4: Two-step sign-in")).toBeInTheDocument();
+    expect(screen.getByText("Step 2 of 4: Two-factor sign-in")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     expect(

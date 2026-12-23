@@ -87,7 +87,7 @@ export type ProjectTab =
 export const SETTINGS_PAGES = [
   { page: "general", label: "General" },
   { page: "system", label: "System & security" },
-  { page: "security", label: "Security" },
+  { page: "security", label: "Password & sign-in" },
   { page: "backups", label: "Backups" },
   { page: "repos", label: "Repositories" },
   { page: "logs", label: "Logs" },

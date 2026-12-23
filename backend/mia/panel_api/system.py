@@ -8,7 +8,7 @@
   database, ``mia.duckdb``, the local backups, sources, exchange rates and ports. Every detail is redacted
   (S-01, U-08). It only reads.
 
-The rest of the page reads routes that already exist: ``getSettings`` (backups, master key, two-step
+The rest of the page reads routes that already exist: ``getSettings`` (backups, master key, two-factor
 sign-in), ``listSessions`` and ``getWriteSettings`` (the write master switch and its history).
 """
 

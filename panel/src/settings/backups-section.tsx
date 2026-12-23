@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { UtcTime } from "@/components/utc-time";
 import { EmptyState } from "@/components/states";
+import { useSetupState } from "@/api/queries";
+import { keyState } from "./key-state";
 import { Section, Outcome } from "./shared";
 import { formatBytes, useSettingsUpdate } from "./settings-utils";
 
@@ -39,17 +41,7 @@ export function BackupsSection({ state }: { state: SettingsState }) {
 
   return (
     <Section title="Backups">
-      <Alert variant="warning" role="note">
-        <TriangleAlert aria-hidden="true" />
-        <AlertTitle>Backups don&apos;t include your encryption key.</AlertTitle>
-        <AlertDescription>
-          <p data-key-loss="">{KEY_LOSS_LINE}</p>
-          <p>Keep a copy of the key file somewhere other than this server.</p>
-          <Link to="/settings/security" className="font-medium text-foreground underline">
-            Where&apos;s my encryption key?
-          </Link>
-        </AlertDescription>
-      </Alert>
+      <KeyCopyNote />
       <p className="text-sm">
         Daily local backups are kept in{" "}
         <code className="font-mono break-all">{backups.directory}</code>. They sit on the same disk;
@@ -92,5 +84,43 @@ export function BackupsSection({ state }: { state: SettingsState }) {
         </ul>
       )}
     </Section>
+  );
+}
+
+/**
+ * Backups never hold the encryption key (P24.38): a neutral line once the owner's copy is confirmed or the
+ * owner supplied the key, the warning with the key-loss line while no copy is confirmed (or not known yet).
+ */
+function KeyCopyNote() {
+  const setup = useSetupState(true);
+  const found = keyState(setup.data, undefined);
+  if (found !== null && "at" in found) {
+    return (
+      <p className="text-sm" data-key-copy="confirmed">
+        Backups don&apos;t include your encryption key. Your copy was confirmed{" "}
+        <UtcTime value={found.at} />.
+      </p>
+    );
+  }
+  if (found?.tone === "ok") {
+    // the only fine state without a confirmed copy: the owner supplied the key
+    return (
+      <p className="text-sm" data-key-copy="supplied">
+        Backups don&apos;t include your encryption key. You supplied this key; keep your copy safe.
+      </p>
+    );
+  }
+  return (
+    <Alert variant="warning" role="note">
+      <TriangleAlert aria-hidden="true" />
+      <AlertTitle>Backups don&apos;t include your encryption key.</AlertTitle>
+      <AlertDescription>
+        <p data-key-loss="">{KEY_LOSS_LINE}</p>
+        <p>Keep a copy of the key file somewhere other than this server.</p>
+        <Link to="/settings/security" className="font-medium text-foreground underline">
+          Where&apos;s my encryption key?
+        </Link>
+      </AlertDescription>
+    </Alert>
   );
 }

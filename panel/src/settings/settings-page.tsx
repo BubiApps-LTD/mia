@@ -59,7 +59,7 @@ export function SettingsGeneralPage() {
   );
 }
 
-/** Security: password, two-factor sign-in, sessions and the master key (its path, never the key). */
+/** Password & sign-in: password, two-factor sign-in, the one full sessions list and the master key. */
 export function SettingsSecurityPage() {
   return (
     <WithSettings>
@@ -72,7 +72,7 @@ export function SettingsSecurityPage() {
             <TotpSettings enabled={state.security.totp_enabled} />
           </Section>
           <Section title="Sessions">
-            <SessionsList />
+            <SessionsList showAgent />
           </Section>
           <MasterKeySection state={state} />
         </>

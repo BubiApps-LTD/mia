@@ -400,7 +400,7 @@ const settingsGeneralRoute = createRoute({
   ...LAZY,
 });
 
-// P24.09: System & security (backups, key, two-step sign-in, sessions, the write switch, the report).
+// P24.09: System & security (backups, key, two-factor sign-in, a sessions summary, the write switch, the report).
 const settingsSystemRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/system",

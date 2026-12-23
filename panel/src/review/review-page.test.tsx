@@ -187,7 +187,7 @@ describe("single-use action review page (P17.27)", () => {
     expect(screen.getByRole("list", { name: "The change" })).toHaveTextContent("Active");
   });
 
-  it("takes the password or a code in one input when two-step sign-in is on (J-14)", async () => {
+  it("takes the password or a code in one input when two-factor sign-in is on (J-14)", async () => {
     const posted: unknown[] = [];
     render(
       <App

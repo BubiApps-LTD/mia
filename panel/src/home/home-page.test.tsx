@@ -57,6 +57,11 @@ class FakeHome {
   agentEvents: ActivityEvent[] = [];
   memoryEvents: ActivityEvent[] = [];
   activityRequests: URL[] = [];
+  /** P24.38: the Settings read behind Home's System line; null answers 404 like a server without it. */
+  settings: {
+    security: { totp_enabled: boolean };
+    backups: { files: { modified_at: string }[] };
+  } | null = null;
   /** P24.34: GET paths that answer 500. */
   broken = new Set<string>();
 
@@ -76,6 +81,12 @@ class FakeHome {
     if (this.hold) return new Promise<Response>(() => undefined);
     if (this.broken.has(path)) return json({ detail: "the server failed" }, 500);
     if (path === "/api/setup") return json(this.setup);
+    if (path === "/api/settings" && this.settings !== null) {
+      return json({
+        ...this.settings,
+        backups: { keep: 7, max_keep: 90, directory: "/data/backups", ...this.settings.backups },
+      });
+    }
     if (path === "/api/projects") return json(PROJECTS);
     if (path === "/api/actions") return json(this.actions);
     const memory = /^\/api\/projects\/([^/]+)\/memory\/proposals$/.exec(path);
@@ -339,5 +350,73 @@ describe("Home never says Nothing needs you before every read loaded (P24.34)", 
     expect(screen.getByTestId("home-headline")).not.toHaveTextContent("Nothing needs you.");
     expect(screen.getByTestId("home-headline")).toHaveTextContent("Part of Home did not load.");
     expect(screen.queryByText(/^Nothing needs you\./)).toBeNull();
+  });
+});
+
+/** A backup made `hours` ago, as the Settings read lists it. */
+function backupAgo(hours: number): { modified_at: string } {
+  return { modified_at: new Date(Date.now() - hours * 3_600_000).toISOString() };
+}
+
+describe("Home's System line (P24.38)", () => {
+  it("names what to check: two-factor sign-in off and no local backup yet", async () => {
+    const server = busyInstall();
+    server.settings = { security: { totp_enabled: false }, backups: { files: [] } };
+    renderHome(server);
+    const line = await screen.findByRole("region", { name: "System: 2 to check" });
+    const items = within(line).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual([
+      expect.stringContaining("two-factor sign-in is off") as string,
+      expect.stringContaining("no local backup yet") as string,
+    ]);
+    expect(within(line).getByRole("link", { name: "Open System & security" })).toHaveAttribute(
+      "href",
+      "/settings/system",
+    );
+    // not a Needs you item: the headline count and its rows stay as they were
+    await waitFor(() => {
+      expect(screen.getByTestId("home-headline")).toHaveTextContent("Five items need you.");
+    });
+    expect(
+      within(screen.getByRole("list", { name: "Needs you" })).getAllByRole("listitem"),
+    ).toHaveLength(5);
+  });
+
+  it("says the encryption key has no confirmed copy and a backup older than 2 days", async () => {
+    const server = busyInstall();
+    server.setup = { ...server.setup, master_key: { generated: true, downloaded_at: null } };
+    server.settings = { security: { totp_enabled: true }, backups: { files: [backupAgo(72)] } };
+    renderHome(server);
+    const line = await screen.findByRole("region", { name: "System: 2 to check" });
+    expect(line).toHaveTextContent("the encryption key has no confirmed copy");
+    expect(line).toHaveTextContent("the newest local backup is older than 2 days");
+  });
+
+  it("renders nothing when every item is fine", async () => {
+    const server = busyInstall();
+    server.setup = {
+      ...server.setup,
+      master_key: { generated: true, downloaded_at: "2026-12-21T14:05:00Z" },
+    };
+    server.settings = { security: { totp_enabled: true }, backups: { files: [backupAgo(30)] } };
+    renderHome(server);
+    await waitFor(() => {
+      expect(screen.getByTestId("home-headline")).toHaveTextContent("Five items need you.");
+    });
+    await screen.findByRole("list", { name: "Memory changes" });
+    expect(screen.queryByText(/^System:/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open System & security" })).toBeNull();
+  });
+
+  it("renders nothing when the settings read fails", async () => {
+    const server = busyInstall();
+    server.settings = { security: { totp_enabled: false }, backups: { files: [] } };
+    server.broken.add("/api/settings");
+    renderHome(server);
+    await waitFor(() => {
+      expect(screen.getByTestId("home-headline")).toHaveTextContent("Five items need you.");
+    });
+    await screen.findByRole("list", { name: "Memory changes" });
+    expect(screen.queryByText(/^System:/)).toBeNull();
   });
 });

@@ -328,7 +328,7 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   { path: "/agents", crumb: "Agents & access", active: "Agents & access" },
   { path: "/settings/general", crumb: "General", active: "Settings" },
   { path: "/settings/system", crumb: "System & security", active: "Settings" },
-  { path: "/settings/security", crumb: "Security", active: "Settings" },
+  { path: "/settings/security", crumb: "Password & sign-in", active: "Settings" },
   { path: "/settings/backups", crumb: "Backups", active: "Settings" },
   { path: "/settings/repos", crumb: "Repositories", active: "Settings" },
   { path: "/settings/logs", crumb: "Logs", active: "Settings" },
@@ -601,8 +601,8 @@ test("Guardrails turns writes on only through the confirm dialog; Settings has s
   await page.goto("/settings");
   await expect(page).toHaveURL(/\/settings\/general$/);
   const sections = page.getByRole("navigation", { name: "Settings sections" });
-  // P24.09 added "System & security": the Security sub-page is named exactly
-  await sections.getByRole("link", { name: "Security", exact: true }).click();
+  // P24.09 added "System & security"; P24.38 named the password, sign-in and sessions tab exactly
+  await sections.getByRole("link", { name: "Password & sign-in", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/security$/);
   await expect(page.getByRole("region", { name: "Encryption key" })).toContainText(
     "/run/secrets/mia_master_key",

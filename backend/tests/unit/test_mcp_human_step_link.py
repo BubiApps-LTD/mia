@@ -110,6 +110,9 @@ async def test_human_step_link_only_points_at_the_panel(site: TestClient) -> Non
     loopback = await _data(site, ALL, {"step": "security"})
     assert loopback["url"] == "http://127.0.0.1:8790/settings/security"
     assert loopback["performed"] is False
+    # P24.38: the page is named by its Settings tab, "Password & sign-in"
+    assert "Settings > Password & sign-in" in loopback["page"]
+    assert "Security" not in loopback["page"]
 
     set_public_url(engine, ORIGIN)
     before = _state(engine)

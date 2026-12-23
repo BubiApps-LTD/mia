@@ -13,7 +13,7 @@ import { UtcTime } from "@/components/utc-time";
 
 /**
  * The signed-in browsers (P2.09, P13.23): when each signed in and was last active, the browser as words,
- * and sign-out of one or of all the others. With `showAgent` (the System & security page, P24.09) the
+ * and sign-out of one or of all the others. With `showAgent` (Password & sign-in, the one full list since P24.38) the
  * full user agent follows as escaped text, so an odd or spoofed one is visible as it was sent.
  */
 export function SessionsList({ showAgent = false }: { showAgent?: boolean }) {

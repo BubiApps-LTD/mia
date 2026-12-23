@@ -22,7 +22,7 @@ type Stage = "password" | "totp" | "key" | "agent" | "done";
 /** P24.07: the four steps, so a phone shows where the human is. */
 const STEPS: Record<Exclude<Stage, "done">, string> = {
   password: "Step 1 of 4: Password",
-  totp: "Step 2 of 4: Two-step sign-in",
+  totp: "Step 2 of 4: Two-factor sign-in",
   key: "Step 3 of 4: Encryption key",
   agent: "Step 4 of 4: Allow this agent",
 };

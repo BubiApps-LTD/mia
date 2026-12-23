@@ -161,7 +161,7 @@ export function LinkGone({ kind, headingId }: { kind: GoneKind; headingId: strin
 }
 
 /**
- * One re-authentication input (J-14): the password, or the authenticator code when two-step sign-in is on.
+ * One re-authentication input (J-14): the password, or the authenticator code when two-factor sign-in is on.
  * It says "or a code" only where a code works, and it is never six code boxes.
  */
 export function ReauthField({

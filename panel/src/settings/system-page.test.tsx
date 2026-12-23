@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -13,7 +13,6 @@ import {
   type SettingsState,
   type WriteSettings,
 } from "@/api/client";
-import { describeUserAgent } from "@/lib/user-agent";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -193,7 +192,7 @@ describe("System & security page (P24.09)", () => {
     for (const name of [
       "Backups",
       "Encryption key",
-      "Two-step sign-in",
+      "Two-factor sign-in",
       "Sessions",
       "Allow ad account changes",
       "Installation report",
@@ -217,13 +216,14 @@ describe("System & security page (P24.09)", () => {
       expect.stringMatching(/^Info.*backups.*No backup yet/) as string,
       expect.stringMatching(/^Warning.*ECB exchange rates/) as string,
     ]);
-    // two-step sign-in is off: a warning word and the Security page to turn it on
-    const twoStep = await region("Two-step sign-in");
-    expect(within(twoStep).getByText("Off")).toBeInTheDocument();
-    expect(within(twoStep).getByRole("link", { name: /set up two-step sign-in/i })).toHaveAttribute(
-      "href",
-      "/settings/security",
-    );
+    // two-factor sign-in is off: a warning word and the Password & sign-in page to turn it on
+    const twoFactor = await region("Two-factor sign-in");
+    expect(within(twoFactor).getByText("Off")).toBeInTheDocument();
+    expect(
+      within(twoFactor).getByRole("link", { name: "Set up two-factor sign-in" }),
+    ).toHaveAttribute("href", "/settings/security");
+    // P24.38: one term for the second sign-in factor on the whole page
+    expect(document.body).not.toHaveTextContent(/two-step/i);
   });
 
   it("shows a missing key backup as a warning with icon and word", async () => {
@@ -247,25 +247,29 @@ describe("System & security page (P24.09)", () => {
     expect(state.closest("[data-system-state]")).toHaveAttribute("data-system-state", "ok");
   });
 
-  it("renders a session user agent with non-ASCII text as escaped text", async () => {
-    const server = new FakeSystem();
-    const container = document.body;
-    renderPage(server);
-    const sessions = await region("Sessions");
-    const raw = await within(sessions).findByText((text) => text.includes("日本語 Ελληνικά"));
-    expect(raw.textContent).toContain("<img src=x onerror=alert(1)>");
-    expect(raw.textContent).toContain("\\u{202E}gpj.exe"); // the direction override is shown, not obeyed
-    expect(raw.textContent).not.toContain("\u202e");
-    expect(container.querySelector("img[src='x']")).toBeNull();
-    // revoke one
-    fireEvent.click(
-      within(sessions).getByRole("button", {
-        name: `Sign out ${describeUserAgent(HOSTILE_AGENT)}`,
-      }),
+  it("sums up the signed-in browsers and links to the one full list (P24.38)", async () => {
+    const one = new FakeSystem();
+    one.sessions = one.sessions.filter((s) => s.current);
+    const first = renderPage(one);
+    const single = await region("Sessions");
+    expect(
+      await within(single).findByText("1 signed-in browser: Chrome on Linux (this browser)"),
+    ).toBeInTheDocument();
+    expect(within(single).getByRole("link", { name: "Manage sessions" })).toHaveAttribute(
+      "href",
+      "/settings/security",
     );
-    await waitFor(() => {
-      expect(server.deleted).toEqual(["s-odd"]);
-    });
+    // the full list, with each browser's user agent, lives on Password & sign-in only
+    expect(single.querySelector("[data-user-agent]")).toBeNull();
+    expect(within(single).queryByRole("button", { name: /sign out/i })).toBeNull();
+    first.history.destroy();
+    cleanup();
+
+    renderPage(new FakeSystem());
+    const many = await region("Sessions");
+    expect(await within(many).findByText("2 signed-in browsers")).toBeInTheDocument();
+    expect(many.querySelector("[data-user-agent]")).toBeNull();
+    expect(within(many).queryByText(/日本語/)).toBeNull();
   });
 
   it("lists the master switch history newest first, and says when there is none", async () => {

@@ -19,6 +19,7 @@ import {
   needsYouHeadline,
   projectFreshness,
 } from "@/home/needs-you";
+import { SystemLine } from "@/home/system-line";
 import { useNeedsYou } from "@/home/use-needs-you";
 import { plainSummary } from "@/lib/tool-words";
 import { cn } from "@/lib/utils";
@@ -440,6 +441,7 @@ export function HomeConsole() {
         </Link>
       </header>
       {setup.data === undefined ? null : <DemoBand setup={setup.data} />}
+      <SystemLine />
       {noCallYet ? (
         <FirstRun />
       ) : (

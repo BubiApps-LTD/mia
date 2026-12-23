@@ -104,8 +104,14 @@ Step = Literal[
 ]
 
 STEP_PAGES: Final[dict[str, tuple[str, str]]] = {
-    "security": ("/settings/security", "Settings > Security: password, two-factor sign-in and sessions"),
-    "key_backup": ("/settings/security", "Settings > Security > Encryption key: where the key file is"),
+    "security": (
+        "/settings/security",
+        "Settings > Password & sign-in: password, two-factor sign-in and sessions",
+    ),
+    "key_backup": (
+        "/settings/security",
+        "Settings > Password & sign-in > Encryption key: where the key file is",
+    ),
     "guardrails": ("/actions/guardrails", "Guardrails: the write master switch, limits and enablement"),
     "repos": ("/settings/repos", "Settings > Repos: files agents cannot access"),
     "oauth": ("/agents", "Agents: access tokens and OAuth clients"),

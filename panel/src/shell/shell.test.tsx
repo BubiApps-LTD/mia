@@ -261,7 +261,7 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
   { path: "/actions/guardrails", crumbs: ["Approvals", "Guardrails"], active: "Approvals" },
   { path: "/agents", crumbs: ["Agents & access"], active: "Agents & access" },
   { path: "/settings/general", crumbs: ["Settings", "General"], active: "Settings" },
-  { path: "/settings/security", crumbs: ["Settings", "Security"], active: "Settings" },
+  { path: "/settings/security", crumbs: ["Settings", "Password & sign-in"], active: "Settings" },
   { path: "/settings/backups", crumbs: ["Settings", "Backups"], active: "Settings" },
   { path: "/settings/repos", crumbs: ["Settings", "Repositories"], active: "Settings" },
   { path: "/settings/logs", crumbs: ["Settings", "Logs"], active: "Settings" },

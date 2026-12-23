@@ -11,8 +11,14 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { DoctorCheck, SettingsState, SetupState, SwitchChange } from "@/api/client";
-import { useSettings, useSetupState, useSystemDoctor, useWriteSettings } from "@/api/queries";
+import type { DoctorCheck, SettingsState, SwitchChange } from "@/api/client";
+import {
+  useSessions,
+  useSettings,
+  useSetupState,
+  useSystemDoctor,
+  useWriteSettings,
+} from "@/api/queries";
 import { UtcTime } from "@/components/utc-time";
 import { QueryFallback, QueryState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -24,17 +30,18 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { describeUserAgent } from "@/lib/user-agent";
 import { cn } from "@/lib/utils";
 import { visibleText } from "@/lib/visible-text";
 
-import { SessionsList } from "./sessions-list";
+import { keyState } from "./key-state";
 import { Section } from "./shared";
 import { formatBytes } from "./settings-utils";
 import { actorWords, BACKUP_GUIDE_URL } from "./system-text";
 
 // P24.09 (docs/panel/panel.md#system--security, J-22, X-39): one page answers "is this installation
 // safe": where the backups go and when the last one ran, whether the encryption key has a copy off the
-// server, two-step sign-in, the signed-in browsers, the write master switch with its history, and the
+// server, two-factor sign-in, how many browsers are signed in (the full list is on Password & sign-in), the write master switch with its history, and the
 // `mia doctor` report. It changes nothing a human must decide elsewhere: enrolment and turning writes on
 // stay on their own pages (panel-only). The agent reads the same over MCP (`system_doctor`,
 // `backups_list`, `settings_get`, `setup_status`, `guardrails_get`).
@@ -103,16 +110,11 @@ export function SettingsSystemPage() {
           <>
             <BackupsSummary state={state} />
             <KeySummary state={state} />
-            <TwoStepSummary enabled={state.security.totp_enabled} />
+            <TwoFactorSummary enabled={state.security.totp_enabled} />
           </>
         )}
       </QueryState>
-      <Section title="Sessions">
-        <p className="text-sm">
-          The browsers signed in to this panel. Sign out one you don&apos;t know.
-        </p>
-        <SessionsList showAgent />
-      </Section>
+      <SessionsSummary />
       <MasterSwitchSection />
       <DoctorSection />
     </div>
@@ -168,34 +170,6 @@ function BackupsSummary({ state }: { state: SettingsState }) {
 
 // --- the encryption key --------------------------------------------------------------------------------
 
-function keyState(setup: SetupState | undefined, check: DoctorCheck | undefined) {
-  if (check?.status === "fail") {
-    return {
-      tone: "fail" as const,
-      word: "Cannot open credentials",
-      cause: visibleText(check.detail),
-    };
-  }
-  if (setup === undefined) return null;
-  const key = setup.master_key;
-  if (!key.generated) {
-    return {
-      tone: "ok" as const,
-      word: "Supplied by you",
-      cause: "You gave MIA this key; keep your copy somewhere safe.",
-    };
-  }
-  if (key.downloaded_at === null) {
-    return {
-      tone: "warn" as const,
-      word: "Not backed up",
-      cause:
-        "MIA made this key and no copy off this server is confirmed. Without it, a restore can't open your saved credentials.",
-    };
-  }
-  return { tone: "ok" as const, word: "Backed up", cause: null, at: key.downloaded_at };
-}
-
 function KeySummary({ state }: { state: SettingsState }) {
   const setup = useSetupState(true);
   const doctor = useSystemDoctor();
@@ -237,11 +211,11 @@ function KeySummary({ state }: { state: SettingsState }) {
   );
 }
 
-// --- two-step sign-in ----------------------------------------------------------------------------------
+// --- two-factor sign-in --------------------------------------------------------------------------------
 
-function TwoStepSummary({ enabled }: { enabled: boolean }) {
+function TwoFactorSummary({ enabled }: { enabled: boolean }) {
   return (
-    <Section title="Two-step sign-in">
+    <Section title="Two-factor sign-in">
       {enabled ? (
         <SystemState tone="ok" word="On">
           Every sign-in asks for a code from your authenticator app.
@@ -252,7 +226,35 @@ function TwoStepSummary({ enabled }: { enabled: boolean }) {
         </SystemState>
       )}
       <Link to="/settings/security" className="text-sm font-medium underline">
-        {enabled ? "Manage two-step sign-in" : "Set up two-step sign-in"}
+        {enabled ? "Manage two-factor sign-in" : "Set up two-factor sign-in"}
+      </Link>
+    </Section>
+  );
+}
+
+// --- sessions ------------------------------------------------------------------------------------------
+
+/** How many browsers are signed in (P24.38); the one full list, with sign-out, is on Password & sign-in. */
+function SessionsSummary() {
+  const sessions = useSessions();
+  const list = sessions.data;
+  const current = list?.find((s) => s.current);
+  let summary: string | null = null;
+  if (list !== undefined) {
+    summary =
+      list.length === 1 && current !== undefined
+        ? `1 signed-in browser: ${describeUserAgent(current.user_agent)} (this browser)`
+        : `${String(list.length)} signed-in browser${list.length === 1 ? "" : "s"}`;
+  }
+  return (
+    <Section title="Sessions">
+      {summary === null ? (
+        <QueryFallback query={sessions} label="sessions" />
+      ) : (
+        <p className="text-sm">{summary}</p>
+      )}
+      <Link to="/settings/security" className="text-sm font-medium underline">
+        Manage sessions
       </Link>
     </Section>
   );

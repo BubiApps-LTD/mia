@@ -13,10 +13,13 @@ import {
   type SettingsState,
 } from "@/api/client";
 import { copyKeyCommand, KEY_LOSS_LINE } from "@/lib/key-loss";
+import { describeUserAgent } from "@/lib/user-agent";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
 const HOSTILE = "<img src=x onerror=alert(1)>";
+const HOSTILE_AGENT =
+  "Navigateur/9 (Linux; 日本語 Ελληνικά) <img src=x onerror=alert(1)>\u202egpj.exe";
 
 /** An in-memory stand-in for the P2.09 Settings API and the auth routes it uses. */
 class FakeSettings {
@@ -85,6 +88,11 @@ class FakeSettings {
   ];
 
   denyExtra: string[] = [];
+  /** The setup state's key copy (P24.38): MIA made the key and no copy is confirmed by default. */
+  keyCopy: { generated: boolean; downloaded_at: string | null } = {
+    generated: true,
+    downloaded_at: null,
+  };
 
   logs(level: string): LogList {
     const all = [
@@ -189,7 +197,22 @@ class FakeSettings {
       return new Response(null, { status: 204 });
     }
     if (path === "/api/projects") return json([]);
-    if (path === "/api/setup") return json({ completed: true });
+    if (path === "/api/setup") {
+      return json({
+        completed: true,
+        completed_at: "2026-10-30T08:00:00Z",
+        mode: "connect",
+        project_id: null,
+        starter_questions: [],
+        demo: { status: "idle", error: null, window_start: null, window_end: null },
+        master_key: {
+          key_id: "mk_0123456789abcdef",
+          downloadable: false,
+          served_at: null,
+          ...this.keyCopy,
+        },
+      });
+    }
     return json({ detail: `unexpected ${request.method} ${path}` }, 500);
   };
 }
@@ -212,6 +235,12 @@ function renderPanel(server: FakeSettings, path = "/settings/general") {
   return router;
 }
 
+/** A session row's text without its raw user-agent line. */
+function words(row: HTMLElement): string {
+  const raw = row.querySelector("[data-user-agent]")?.textContent ?? "";
+  return row.textContent.replace(raw, "");
+}
+
 function section(name: string): Promise<HTMLElement> {
   return screen.findByRole("region", { name });
 }
@@ -231,7 +260,7 @@ describe("settings sub-pages (P13.12)", () => {
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["General", "/settings/general"],
       ["System & security", "/settings/system"],
-      ["Security", "/settings/security"],
+      ["Password & sign-in", "/settings/security"],
       ["Backups", "/settings/backups"],
       ["Repositories", "/settings/repos"],
       ["Logs", "/settings/logs"],
@@ -244,7 +273,9 @@ describe("settings sub-pages (P13.12)", () => {
     // one sub-page at a time
     await section("Public URL");
     expect(screen.queryByRole("region", { name: "About" })).toBeNull();
-    fireEvent.click(within(nav).getByRole("link", { name: "Security" }));
+    // P24.38: the tab is named for what it holds; no second tab says "Security" for the same things
+    expect(within(nav).queryByRole("link", { name: "Security" })).toBeNull();
+    fireEvent.click(within(nav).getByRole("link", { name: "Password & sign-in" }));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/settings/security");
     });
@@ -347,6 +378,66 @@ describe("settings sub-pages (P13.12)", () => {
     expect(
       within(backups).getByRole("link", { name: "Where's my encryption key?" }),
     ).toHaveAttribute("href", "/settings/security");
+  });
+});
+
+describe("Backups warns about the key only while no copy is confirmed (P24.38)", () => {
+  const warning = (region: HTMLElement) => region.querySelector("[data-slot='alert'].text-warning");
+
+  it("keeps the warning with the key-loss line while MIA's key has no confirmed copy", async () => {
+    renderPanel(new FakeSettings(), "/settings/backups");
+    const backups = await section("Backups");
+    expect(warning(backups)).not.toBeNull();
+    expect(within(backups).getByRole("note")).toHaveTextContent(KEY_LOSS_LINE);
+    expect(backups).not.toHaveTextContent("Your copy was confirmed");
+  });
+
+  it("says plainly when the copy was confirmed, with no warning", async () => {
+    const server = new FakeSettings();
+    server.keyCopy = { generated: true, downloaded_at: "2026-10-30T08:10:00Z" };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    await waitFor(() => {
+      expect(backups).toHaveTextContent("Your copy was confirmed 2026-10-30 08:10 UTC.");
+    });
+    expect(backups).toHaveTextContent("Backups don't include your encryption key.");
+    expect(warning(backups)).toBeNull();
+    expect(backups).not.toHaveTextContent(KEY_LOSS_LINE);
+  });
+
+  it("says the owner supplied the key, with no warning", async () => {
+    const server = new FakeSettings();
+    server.keyCopy = { generated: false, downloaded_at: null };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(
+      await within(backups).findByText(/You supplied this key; keep your copy safe\./),
+    ).toBeInTheDocument();
+    expect(warning(backups)).toBeNull();
+  });
+});
+
+describe("Password & sign-in holds the one full sessions list (P24.38)", () => {
+  it("shows each browser's user agent as escaped text and signs one out", async () => {
+    const server = new FakeSettings();
+    server.sessions[1] = { ...(server.sessions[1] as SessionInfo), user_agent: HOSTILE_AGENT };
+    renderPanel(server, "/settings/security");
+    const sessions = await section("Sessions");
+    const raw = await within(sessions).findByText((text) => text.includes("日本語 Ελληνικά"));
+    expect(raw).toHaveAttribute("data-user-agent");
+    expect(raw.textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(raw.textContent).toContain("\\u{202E}gpj.exe"); // the direction override is shown, not obeyed
+    expect(raw.textContent).not.toContain("\u202e");
+    expect(document.body.querySelector("img[src='x']")).toBeNull();
+    expect(sessions.querySelectorAll("[data-user-agent]")).toHaveLength(2);
+    fireEvent.click(
+      within(sessions).getByRole("button", {
+        name: `Sign out ${describeUserAgent(HOSTILE_AGENT)}`,
+      }),
+    );
+    await waitFor(() => {
+      expect(server.requests.some((r) => r.method === "DELETE")).toBe(true);
+    });
   });
 });
 
@@ -535,12 +626,16 @@ describe("settings page", () => {
       await within(twoFactor).findByRole("button", { name: "Turn off two-factor sign-in" }),
     ).toBeInTheDocument();
 
-    // V-12: the browser in words, no raw user-agent string; P24.22: times in UTC, the reader's on hover
+    // V-12: the browser in words; P24.22: times in UTC, the reader's on hover; P24.38: this is the one
+    // full list, so the raw user agent follows the words as escaped text (it moved here from System)
     const sessionsSection = await section("Sessions");
     const sessions = within(sessionsSection).getByRole("list", { name: "Sessions" });
     const rows = within(sessions).getAllByRole("listitem");
-    expect(rows[0]).toHaveTextContent(
+    expect(words(rows[0] as HTMLElement)).toMatch(
       /^Chrome on Windows · This browser · Signed in 2026-10-31 08:00 UTC · Active now$/,
+    );
+    expect(rows[0]?.querySelector("[data-user-agent]")).toHaveTextContent(
+      /^Mozilla\/5\.0 \(Windows NT 10\.0/,
     );
     expect(within(rows[0] as HTMLElement).getByText("2026-10-31 08:00 UTC")).toHaveAttribute(
       "title",
@@ -549,7 +644,7 @@ describe("settings page", () => {
     expect(rows[1]).toHaveTextContent(
       /^Safari on iOS · Signed in 2026-10-29 08:00 UTC · Last active 2026-10-30 09:00 UTC/,
     );
-    expect(sessions).not.toHaveTextContent("Mozilla");
+    expect(words(rows[1] as HTMLElement)).not.toContain("Mozilla");
     fireEvent.click(
       within(sessionsSection).getByRole("button", { name: "Sign out all other sessions" }),
     );

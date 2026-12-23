@@ -92,7 +92,7 @@ const PAGES: Record<string, { path: string; text: string; signedOut?: true }> = 
   "/settings/general": { path: "/settings/general", text: "Loading the settings…" },
   "/settings/system": {
     path: "/settings/system",
-    text: "The browsers signed in to this panel. Sign out one you don't know.",
+    text: "Manage sessions",
   },
   "/settings/security": { path: "/settings/security", text: "Loading the settings…" },
   "/settings/backups": { path: "/settings/backups", text: "Loading the settings…" },

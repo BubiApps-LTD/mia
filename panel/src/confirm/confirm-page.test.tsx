@@ -107,7 +107,7 @@ describe("single-use confirm page (P16.22)", () => {
     expect(screen.queryByRole("button", { name: "Confirm and run" })).not.toBeInTheDocument();
   });
 
-  it("takes the password or a code in one input when two-step sign-in is on (J-14)", async () => {
+  it("takes the password or a code in one input when two-factor sign-in is on (J-14)", async () => {
     const posted: unknown[] = [];
     const router = createAppRouter({ initialPath: `/confirm/${LINK}` });
     render(<App router={router} client={signedIn(true, posted, { totp: true })} />);
@@ -120,7 +120,7 @@ describe("single-use confirm page (P16.22)", () => {
     expect(posted).toEqual([{ digest: DIGEST, totp_code: "123456" }]);
   });
 
-  it("never says 'or your password' without two-step sign-in", async () => {
+  it("never says 'or your password' without two-factor sign-in", async () => {
     const router = createAppRouter({ initialPath: `/confirm/${LINK}` });
     render(<App router={router} client={signedIn(true)} />);
     await screen.findByRole("heading", { level: 1, name: `Confirm: ${FORM.title}` });

@@ -101,7 +101,7 @@ ALL_PROJECTS: Final = "setup is installation-wide: this needs a token for all pr
 ONLY_FOR_SETUP: Final = (
     "setup_admin_link works only with the setup token: run `mia setup-token` on the MIA server and connect "
     "with the token it prints. Once the admin password is set, the human finishes TOTP and the key backup in "
-    "the MIA panel (Settings > Security)."
+    "the MIA panel (Settings > Password & sign-in)."
 )
 ADMIN_ALREADY_SET: Final = (
     "the admin password is already set; the human signs in to the MIA panel and finishes TOTP and the key "
