@@ -37,7 +37,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
-| P24 | IN_PROGRESS | Panel console | open P24.10 (P24.09 done: the System & security page, `GET /api/system/doctor` ⇄ `system_doctor` and the switch history; P24.03 done: the Activity stream, `activity_list` and its export; P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
+| P24 | IN_PROGRESS | Panel console | open P24.10, then review follow-ups P24.13-P24.16 (P24.09 done: the System & security page, `GET /api/system/doctor` ⇄ `system_doctor` and the switch history; P24.03 done: the Activity stream, `activity_list` and its export; P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
 ## Next task
@@ -428,6 +428,10 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 - [ ] ⛓P24.01,P16.10,P17.27 **P24.10 — Open key and review requests: the panel list and `human_requests_list`.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2410). Kritik yol.
 - [ ] ⛓P24.01,P16.15,P21.08 **P24.11 — `/setup` keeps only the human steps (X-31).** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2411). Kritik yol.
 - [x] **P24.12 — Reject reason codes: backend, migration and the agent's read.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2412). Kritik yol.
+- [ ] **P24.13 — Bilinen sorun: a single-use review note can carry the panel password.** `backend/mia/actions/approval.py:328`: a valid word-based panel password pasted into the reject note passes the credential check (it is stored only as an Argon2id digest and matches no credential shape), lands in the audit trail, and an authorised read token gets it in clear text from `actions_get`. Kaynak: P24 faz review.
+- [ ] **P24.14 — Activity paging repeats an entry after a session cleanup.** `backend/mia/manage/activity.py:603`: a page ending on the newest of two same-second entries, then an older panel session is cleaned up before the next page, shifts the `enumerate` ids down by one and the last entry of page one shows again on page two. Kaynak: P24 faz review.
+- [ ] **P24.15 — Activity serves some stored secrets in old reject notes.** `backend/mia/manage/activity.py:737`: the vault scan added for new rejects is not applied to notes stored before it, so a vault refresh token pasted earlier (process redactor has no pattern for it) is returned by `activity_list`. Kaynak: P24 faz review.
+- [ ] **P24.16 — `activity_list` JSONL export keeps a first line over the budget.** `backend/mia/mcp/admin_tools.py:617`: `_fit` keeps the first line without checking its size, so a pull event carrying 30 project names of 200 quote characters exceeds the token budget with `limit=1`. Kaynak: P24 faz review.
 
 ### Kabul kriterleri
 - Every mockup screen in `docs/research/public-readiness-2026-12/panel-mockups/` is built or its cut is recorded; no "PROPOSED" label, no second human user, no business metric on any screen (U-01 render tests PASS).
