@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "@/api/client";
@@ -485,5 +486,107 @@ describe("credential page states at any width (P24.07)", () => {
     const heading = await screen.findByRole("heading", { level: 1, name: `Enter the ${name} key` });
     expect(heading.closest("[data-human-page]")).toHaveClass("break-words", "min-w-0");
     expect(screen.getByText(`${name} ${name}`)).toBeInTheDocument();
+  });
+});
+
+describe("the connect outcome after the used link's 404 (KARAR r1)", () => {
+  /** The POST uses the link; every GET of the form after it is the server's one 404. */
+  function consumedAfterPost(outcome: unknown) {
+    const state = { used: false, gets: 0 };
+    const client = createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        const path = new URL(request.url).pathname;
+        let body: unknown = { detail: "Not Found" };
+        let status = 404;
+        if (path === "/api/auth/status") {
+          status = 200;
+          body = {
+            setup_required: false,
+            authenticated: true,
+            totp_enabled: false,
+            csrf_token: "t",
+          };
+        } else if (path === `/api/connect/${LINK}` && request.method === "GET") {
+          state.gets += 1;
+          if (!state.used) {
+            status = 200;
+            body = { ...FORM, expires_at: "2999-12-10T10:15:00Z" };
+          }
+        } else if (path === `/api/connect/${LINK}` && request.method === "POST") {
+          state.used = true;
+          status = 200;
+          body = outcome;
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      },
+    });
+    return { client, state };
+  }
+
+  async function returnToTabLater(state: { gets: number }) {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+    try {
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => {
+        expect(state.gets).toBe(2);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    } finally {
+      clock.mockRestore();
+      focusManager.setFocused(undefined);
+    }
+  }
+
+  it("keeps 'Saved and tested' when the stale form is fetched again", async () => {
+    const { client, state } = consumedAfterPost({
+      outcome: "saved_and_tested",
+      status: "active",
+      reason: null,
+      fix_url: null,
+    });
+    const router = createAppRouter({ initialPath: `/connect/${LINK}` });
+    render(<App router={router} client={client} />);
+    fireEvent.change(await screen.findByLabelText(/Secret API key/), {
+      target: { value: "sk_typed_in_the_browser" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save and test" }));
+    await screen.findByRole("heading", { level: 1, name: "Saved and tested" });
+    await returnToTabLater(state);
+    expect(screen.getByRole("heading", { level: 1, name: "Saved and tested" })).toBeInTheDocument();
+    expect(screen.queryByText(/already used/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the failed test and its retry when the stale form is fetched again", async () => {
+    const { client, state } = consumedAfterPost({
+      outcome: "saved_test_failed",
+      status: "error",
+      reason: "auth: the key was refused",
+      fix_url: null,
+    });
+    const router = createAppRouter({ initialPath: `/connect/${LINK}` });
+    render(<App router={router} client={client} />);
+    fireEvent.change(await screen.findByLabelText(/Secret API key/), {
+      target: { value: "sk_typed_in_the_browser" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save and test" }));
+    await screen.findByRole("heading", { level: 1, name: "Saved, but the test failed" });
+    await returnToTabLater(state);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Saved, but the test failed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/auth: the key was refused/)).toBeInTheDocument();
+    expect(screen.queryByText(/already used/)).not.toBeInTheDocument();
   });
 });

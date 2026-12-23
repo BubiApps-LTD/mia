@@ -65,11 +65,15 @@ export function ConnectPage({ linkId }: { linkId: string }) {
   return <CredentialEntry linkId={linkId} />;
 }
 
-/** The connect page's own states after the submit (P24.07, X-36). */
+/**
+ * The connect page's own states after the submit (P24.07, X-36). "done" and "failed" keep the form they
+ * answered: the link is used from then on, so a later refetch of the stale form (the tab regains focus)
+ * gets the server's 404, and the saved outcome must still win over it (KARAR review r1).
+ */
 type After =
   | { kind: "form" }
-  | { kind: "done"; outcome: ConnectOutcome }
-  | { kind: "failed"; outcome: ConnectOutcome }
+  | { kind: "done"; outcome: ConnectOutcome; detail: ConnectForm }
+  | { kind: "failed"; outcome: ConnectOutcome; detail: ConnectForm }
   | { kind: "gone"; gone: GoneKind };
 
 function CredentialEntry({ linkId }: { linkId: string }) {
@@ -95,13 +99,14 @@ function CredentialEntry({ linkId }: { linkId: string }) {
 
   useSessionEndedQuery(form.error);
 
+  if (after.kind === "done") return <Outcome detail={after.detail} outcome={after.outcome} />;
   if (after.kind === "gone") return <LinkGone kind={after.gone} headingId="connect-gone" />;
-  if (form.error instanceof LinkGoneError) {
+  const shown = after.kind === "failed" ? after.detail : form.data;
+  if (after.kind !== "failed" && form.error instanceof LinkGoneError) {
     return <LinkGone kind={goneKind(linkId, null)} headingId="connect-gone" />;
   }
-  if (form.data === undefined) return <QueryFallback query={form} label="the credential form" />;
-  const detail = form.data;
-  if (after.kind === "done") return <Outcome detail={detail} outcome={after.outcome} />;
+  if (shown === undefined) return <QueryFallback query={form} label="the credential form" />;
+  const detail = shown;
 
   const signIn = detail.sign_in;
   // P17.10 (D-13): the connection's separate write key; it is saved as the write record, the read key stays.
@@ -190,8 +195,8 @@ function CredentialEntry({ linkId }: { linkId: string }) {
     setValues({});
     setAfter(
       data.outcome === "saved_and_tested"
-        ? { kind: "done", outcome: data }
-        : { kind: "failed", outcome: data },
+        ? { kind: "done", outcome: data, detail }
+        : { kind: "failed", outcome: data, detail },
     );
   }
 
@@ -223,7 +228,9 @@ function CredentialEntry({ linkId }: { linkId: string }) {
             test.data.error === null ? null : `${test.data.error.kind}: ${test.data.error.reason}`,
           fix_url: test.data.error?.fix_url ?? null,
         };
-    setAfter(test.data.ok ? { kind: "done", outcome } : { kind: "failed", outcome });
+    setAfter(
+      test.data.ok ? { kind: "done", outcome, detail } : { kind: "failed", outcome, detail },
+    );
   }
 
   const title = signIn

@@ -83,17 +83,19 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<ConfirmOutcome | null>(null);
+  // The outcome keeps the form it answered: the link is used from then on, so a later refetch of the stale
+  // form (the tab regains focus) gets the server's 404, and the saved outcome must still win over it.
+  const [done, setDone] = useState<{ outcome: ConfirmOutcome; detail: ConfirmForm } | null>(null);
   const [gone, setGone] = useState<GoneKind | null>(null);
   useSessionEndedQuery(form.error);
 
+  if (done !== null) return <Outcome outcome={done.outcome} detail={done.detail} />;
   if (gone !== null) return <LinkGone kind={gone} headingId="confirm-gone" />;
   if (form.error instanceof LinkGoneError) {
     return <LinkGone kind={goneKind(linkId, null)} headingId="confirm-gone" />;
   }
   if (form.data === undefined) return <QueryFallback query={form} label="the request" />;
   const detail = form.data;
-  if (outcome !== null) return <Outcome outcome={outcome} detail={detail} />;
 
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
@@ -126,7 +128,7 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
       return;
     }
     markLinkUsed(linkId);
-    setOutcome(data);
+    setDone({ outcome: data, detail });
   }
 
   return (

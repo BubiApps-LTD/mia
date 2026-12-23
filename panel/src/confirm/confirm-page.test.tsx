@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "@/api/client";
 import { App } from "@/app";
@@ -184,5 +185,72 @@ describe("single-use confirm page (P16.22)", () => {
     render(<App router={createAppRouter({ initialPath: `/confirm/${LINK}` })} client={client} />);
     expect(await screen.findByRole("heading", { level: 1, name: /expired/ })).toBeInTheDocument();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+  });
+
+  it("keeps the outcome when the stale form is fetched again and the used link answers 404 (KARAR r1)", async () => {
+    // The link is consumed by the POST; every GET after it is the server's one 404.
+    let used = false;
+    let gets = 0;
+    const client = createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        const path = new URL(request.url).pathname;
+        let body: unknown = { detail: "Not Found" };
+        let status = 404;
+        if (path === "/api/auth/status") {
+          status = 200;
+          body = {
+            setup_required: false,
+            authenticated: true,
+            totp_enabled: false,
+            csrf_token: "t",
+          };
+        } else if (path === `/api/confirm/${LINK}` && request.method === "GET") {
+          gets += 1;
+          if (!used) {
+            status = 200;
+            body = FORM;
+          }
+        } else if (path === `/api/confirm/${LINK}` && request.method === "POST") {
+          used = true;
+          status = 200;
+          body = { outcome: "done", reason: null };
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      },
+    });
+    const router = createAppRouter({ initialPath: `/confirm/${LINK}` });
+    render(<App router={router} client={client} />);
+    await screen.findByRole("heading", { level: 1, name: `Confirm: ${FORM.title}` });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "the password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Yes, run it" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
+
+    // 31 s later the form query is stale; the owner returns to the tab
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start + 31_000);
+    try {
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => {
+        expect(gets).toBe(2);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
+      expect(screen.queryByText(/already used/)).not.toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+      focusManager.setFocused(undefined);
+    }
   });
 });
