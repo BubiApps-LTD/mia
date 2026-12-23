@@ -314,10 +314,17 @@ describe("overview state", () => {
     });
     expect(open[0]).toEqual({
       id: "wizard",
-      label: "Setup wizard: step 7 of 9, GitHub",
+      label: "Setup wizard: set up by hand, 3 of 3, GitHub",
       done: false,
       action: { label: "Continue setup", target: { to: "/setup", step: 7 } },
     });
+    // P24.36: an agent-path step reads its place on the agent path
+    const agent = setupChecklist({
+      ...input,
+      setup: { ...setupState(), completed: false },
+      resume: 8,
+    });
+    expect(agent[0]?.label).toBe("Setup wizard: step 5 of 6, Connect your agent");
     // a completed setup has no wizard item, whatever the browser remembers
     const done = setupChecklist({ ...input, setup: setupState(), resume: 7 });
     expect(done.map((i) => i.id)).not.toContain("wizard");

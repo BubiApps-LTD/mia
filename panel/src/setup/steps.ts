@@ -42,6 +42,44 @@ export const STEP_GROUPS: readonly { label: string; steps: readonly StepNumber[]
   { label: "Or set up by hand", steps: [5, 6, 7] },
 ];
 
+/**
+ * P24.36 (INDIE-12, OPS-15): the order the human sees. The `?step=` ids 1-9 stay (URLs, resumeStep, Finish
+ * later); the agent path numbers its six steps 1-6 and the by-hand path its three 1-3, instead of step 4.
+ */
+export const AGENT_PATH: readonly StepNumber[] = [1, 2, 3, 4, 8, 9];
+export const HAND_PATH: readonly StepNumber[] = [5, 6, 7];
+
+/** A step's place on its path: `{ number: 5, of: 6, path: "agent" }` for step 8. */
+export interface StepLabel {
+  number: number;
+  of: number;
+  path: "agent" | "hand";
+}
+
+export function stepLabel(step: StepNumber): StepLabel {
+  const hand = HAND_PATH.indexOf(step);
+  if (hand >= 0) return { number: hand + 1, of: HAND_PATH.length, path: "hand" };
+  return { number: AGENT_PATH.indexOf(step) + 1, of: AGENT_PATH.length, path: "agent" };
+}
+
+/** The header line above a step's heading: "MIA setup · Step 5 of 6" or "MIA setup · Set up by hand · 1 of 3". */
+export function stepHeaderText(step: StepNumber): string {
+  const { number, of, path } = stepLabel(step);
+  return path === "agent"
+    ? `MIA setup · Step ${String(number)} of ${String(of)}`
+    : `MIA setup · Set up by hand · ${String(number)} of ${String(of)}`;
+}
+
+/** The Projects checklist's resume line: "Setup wizard: step 5 of 6, Connect your agent". */
+export function resumeText(step: StepNumber): string {
+  const { number, of, path } = stepLabel(step);
+  const place =
+    path === "agent"
+      ? `step ${String(number)} of ${String(of)}`
+      : `set up by hand, ${String(number)} of ${String(of)}`;
+  return `Setup wizard: ${place}, ${STEPS[step - 1] ?? ""}`;
+}
+
 /** The sentence the owner gives the agent on step 4 (P24.11, copy-only). */
 export const AGENT_SETUP_ASK = "Set up MIA for my apps.";
 

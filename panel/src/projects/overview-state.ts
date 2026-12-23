@@ -16,7 +16,7 @@ import {
   signInProvider,
   syncFailed,
 } from "@/connections/state";
-import { STEPS, type StepNumber } from "@/setup/steps";
+import { resumeText, type StepNumber } from "@/setup/steps";
 import { connectionsState, EXPIRY_WARNING_DAYS } from "@/sources/shared";
 import { FRESHNESS_WORDS, summarizeFreshness } from "@/shell/freshness";
 
@@ -305,10 +305,7 @@ export function setupChecklist({
     : [
         {
           id: "wizard",
-          label:
-            resume === null
-              ? "Setup wizard"
-              : `Setup wizard: step ${String(resume)} of ${String(STEPS.length)}, ${STEPS[resume - 1] ?? ""}`,
+          label: resume === null ? "Setup wizard" : resumeText(resume),
           done: false,
           action: {
             label: "Continue setup",

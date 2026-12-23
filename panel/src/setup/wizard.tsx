@@ -62,6 +62,8 @@ import {
   STEP_GROUPS,
   STEP_HEADINGS,
   STEPS,
+  stepHeaderText,
+  stepLabel,
   type StepNumber,
   TOTP_HEADING,
 } from "@/setup/steps";
@@ -136,9 +138,13 @@ function StepperItem({
   // a tick only after the owner left the step (V-24): the shown step is a number in an accent ring
   const completed = !skipped && !passedOver && number < furthest && number !== step;
   const dash = passedOver && number < furthest && number !== step;
+  const place = stepLabel(number);
   const marker = (
     <span
       aria-hidden="true"
+      data-step-marker=""
+      data-path={place.path}
+      data-position={place.path === "agent" ? String(place.number) : undefined}
       className={cn(
         "inline-flex size-6 shrink-0 items-center justify-center rounded-full border-2 text-xs",
         completed ? "border-primary bg-primary text-primary-foreground" : "border-border",
@@ -151,11 +157,16 @@ function StepperItem({
         <CheckIcon className={cn("size-3", CHECK_DRAW_CLASS)} strokeWidth={3} />
       ) : dash ? (
         <MinusIcon className="size-3" strokeWidth={3} />
+      ) : place.path === "agent" ? (
+        place.number
       ) : (
-        number
+        // the by-hand path is an alternative to step 4, not steps 5-7 after it
+        <span className="size-1.5 rounded-full bg-current" />
       )}
     </span>
   );
+  const instead =
+    place.path === "hand" ? <span className="sr-only"> (instead of step 4)</span> : null;
   const row = "flex items-center gap-2 rounded-md px-2 py-1 text-sm";
   if (skipped) {
     // R-24: greyed with the reason, never struck through (a strikethrough reads as an error)
@@ -163,7 +174,10 @@ function StepperItem({
       <li className={cn(row, "text-muted-foreground")} data-demo-skipped="">
         {marker}
         <span className="flex min-w-0 flex-col">
-          {name}
+          <span>
+            {name}
+            {instead}
+          </span>
           <span className="text-xs">Not needed for the demo</span>
         </span>
       </li>
@@ -176,6 +190,7 @@ function StepperItem({
         {name}
         {completed ? <span className="sr-only"> (completed)</span> : null}
         {dash ? <span className="sr-only"> (skipped)</span> : null}
+        {instead}
       </li>
     );
   }
@@ -194,6 +209,7 @@ function StepperItem({
           {name}
           {completed ? <span className="sr-only"> (completed)</span> : null}
           {dash ? <span className="sr-only"> (skipped)</span> : null}
+          {instead}
         </Link>
       </li>
     );
@@ -202,6 +218,7 @@ function StepperItem({
     <li className={cn(row, "text-muted-foreground")}>
       {marker}
       {name}
+      {instead}
     </li>
   );
 }
@@ -538,21 +555,25 @@ function AgentStepRow({ item }: { item: AgentStep }) {
   const open = item.state === "waiting" || item.state === "failed";
   return (
     <li
-      className="flex flex-wrap items-center gap-2"
+      className="flex items-start gap-2"
       aria-live="polite"
       data-agent-step={item.id}
       data-state={item.state}
     >
+      {/* P24.36 (OPS-15): the icon stays beside the text at any width; the text wraps, never the icon */}
       {item.state === "done" ? (
-        <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+        <CircleCheckIcon className="mt-1 size-4 shrink-0 text-success" aria-hidden="true" />
       ) : item.state === "running" ? (
-        <Loader2Icon className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+        <Loader2Icon
+          className="mt-1 size-4 shrink-0 animate-spin text-muted-foreground"
+          aria-hidden="true"
+        />
       ) : item.state === "not_needed" ? (
-        <MinusIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+        <MinusIcon className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       ) : (
-        <CircleIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+        <CircleIcon className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       )}
-      <span>
+      <span className="min-w-0 flex-1">
         {item.label}
         {item.detail == null ? null : `: ${item.detail}`}
         {` · ${AGENT_STATE_TEXT[item.state]}`}
@@ -1443,9 +1464,7 @@ export function SetupWizard({
       </aside>
       <section className="min-w-0 space-y-6" aria-labelledby="setup-step-heading">
         <header className="space-y-2">
-          <p className="text-sm text-muted-foreground">
-            MIA setup · Step {step} of {STEPS.length}
-          </p>
+          <p className="text-sm text-muted-foreground">{stepHeaderText(step)}</p>
           <h1
             id="setup-step-heading"
             ref={heading}

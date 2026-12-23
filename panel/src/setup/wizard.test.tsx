@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
@@ -1038,7 +1038,11 @@ describe("setup wizard", () => {
     const current = within(progress).getByText("First project").closest("li") as HTMLElement;
     expect(current).toHaveAttribute("aria-current", "step");
     expect(current).not.toHaveTextContent("(completed)");
-    expect(current).toHaveTextContent("5");
+    // P24.36: a by-hand step's ring holds a dot, not a number on the agent path's count
+    const ring = current.querySelector("[data-step-marker]") as HTMLElement;
+    expect(ring.querySelector("svg")).toBeNull();
+    expect(ring.textContent).toBe("");
+    expect(current).toHaveTextContent("(instead of step 4)");
   });
 
   // Regression (P13 review r1): Back sat inside the step's form without type="button" and submitted it.
@@ -1300,6 +1304,68 @@ describe("setup wizard", () => {
     );
   });
 
+  // P24.36 (INDIE-12, OPS-15): the stepper numbers the agent path 1-6 and the by-hand path apart.
+  it("numbers the agent path Welcome 1 to Done 6 and gives the by-hand steps no digit", async () => {
+    // a fresh install: every step ahead shows its number, Welcome to Done read 1 to 6 in order
+    renderPanel(new FakePanel());
+    await step("Welcome");
+    const agentMarkers = () =>
+      Array.from(
+        screen
+          .getByRole("navigation", { name: "Setup progress" })
+          .querySelectorAll<HTMLElement>('[data-step-marker][data-path="agent"]'),
+      );
+    expect(agentMarkers().map((m) => m.textContent)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    cleanup();
+    // on step 4 (the password and key done on the admin page, so hidden) the agent steps keep their place
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(agentMarkers().map((m) => m.dataset.position)).toEqual(["1", "4", "5", "6"]);
+    expect(
+      agentMarkers()
+        .map((m) => m.textContent)
+        .slice(1),
+    ).toEqual(["4", "5", "6"]);
+    const byHand = within(progress).getByRole("list", { name: "Or set up by hand" });
+    expect(within(byHand).getAllByRole("listitem")).toHaveLength(3);
+    expect(byHand.querySelectorAll("[data-step-marker]")).toHaveLength(3);
+    for (const marker of byHand.querySelectorAll<HTMLElement>("[data-step-marker]"))
+      expect(marker.textContent).not.toMatch(/\d/);
+    expect(byHand).toHaveTextContent("(instead of step 4)");
+  });
+
+  it("names the step in the header by the path the human is on", async () => {
+    const agent = projectPanel();
+    agent.mode = "demo";
+    agent.demo = "done";
+    renderPanel(agent, "/setup?step=8");
+    await step("Connect your agent");
+    expect(screen.getByText("MIA setup · Step 5 of 6")).toBeInTheDocument();
+    cleanup();
+    const byHand = projectPanel();
+    byHand.projectId = null;
+    byHand.mode = "connect";
+    renderPanel(byHand, "/setup?step=5");
+    await step("First project");
+    expect(screen.getByText("MIA setup · Set up by hand · 1 of 3")).toBeInTheDocument();
+  });
+
+  it("keeps each agent step's icon beside its text, never wrapped above it", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const rows = document.querySelectorAll<HTMLElement>("[data-agent-step]");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.className).not.toMatch(/flex-wrap/);
+      expect(row.querySelector("svg")?.getAttribute("class")).toMatch(/\bshrink-0\b/);
+    }
+  });
+
   it("lists the demo load as the agent's step and the project steps as not needed", async () => {
     const panel = projectPanel();
     panel.projectId = null;
@@ -1472,7 +1538,7 @@ describe("setup wizard", () => {
     const checklist = await screen.findByRole("list", { name: "Setup steps" });
     const [first] = within(checklist).getAllByRole("listitem");
     if (first === undefined) throw new Error("the setup checklist is empty");
-    expect(first).toHaveTextContent("Setup wizard: step 7 of 9, GitHub");
+    expect(first).toHaveTextContent("Setup wizard: set up by hand, 3 of 3, GitHub");
     const resume = within(first).getByRole("link", { name: "Continue setup" });
     expect(resume).toHaveAttribute("href", "/setup?step=7");
     fireEvent.click(resume);

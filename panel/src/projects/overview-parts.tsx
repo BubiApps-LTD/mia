@@ -168,15 +168,26 @@ export function SetupChecklist({ items }: { items: readonly ChecklistItem[] }) {
       </div>
       <ul className="space-y-2" aria-label="Setup steps">
         {items.map((item) => (
-          <li key={item.id} className="flex flex-wrap items-center gap-2" data-step={item.id}>
+          <li key={item.id} className="flex items-start gap-2" data-step={item.id}>
+            {/* P24.36: the icon stays beside the text; the text and its fix link wrap together */}
             {item.done ? (
-              <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+              <CircleCheckIcon className="mt-1 size-4 shrink-0 text-success" aria-hidden="true" />
             ) : (
-              <CircleIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+              <CircleIcon
+                className="mt-1 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
             )}
-            <span className={item.done ? "text-muted-foreground" : undefined}>{item.label}</span>
-            <span className="sr-only">{item.done ? "(done)" : "(to do)"}</span>
-            {item.done ? null : <FixLink target={item.action.target}>{item.action.label}</FixLink>}
+            <span className="min-w-0 flex-1">
+              <span className={item.done ? "text-muted-foreground" : undefined}>{item.label}</span>
+              <span className="sr-only">{item.done ? "(done)" : "(to do)"}</span>
+              {item.done ? null : (
+                <>
+                  {" "}
+                  <FixLink target={item.action.target}>{item.action.label}</FixLink>
+                </>
+              )}
+            </span>
           </li>
         ))}
       </ul>

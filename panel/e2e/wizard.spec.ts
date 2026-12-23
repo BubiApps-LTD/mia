@@ -13,9 +13,14 @@ import { fillSetupCode } from "./setup-code";
 const PASSWORD = "e2e-wizard-password-0001";
 const DEMO_LOAD_TIMEOUT = 240_000;
 
+// P24.36: the header counts the agent path (Welcome 1 to Done 6), not the `?step=` id
+const AGENT_POSITION: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 4, 8: 5, 9: 6 };
+
 async function expectStep(page: Page, number: number, name: string): Promise<void> {
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-  await expect(page.getByText(`MIA setup · Step ${String(number)} of 9`)).toBeVisible();
+  await expect(
+    page.getByText(`MIA setup · Step ${String(AGENT_POSITION[number] ?? number)} of 6`),
+  ).toBeVisible();
   expect(await blockingFindings(page), `axe on step ${String(number)} (${name})`).toEqual([]);
 }
 
