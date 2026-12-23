@@ -7,9 +7,10 @@
 //   once, never a dynamic import; it must stay under 300 KB;
 // - all chunks: every JavaScript file of the build together, so a lazy chunk never hides unbounded
 //   weight; it must stay under 450 KB.
-// It fails on a missing manifest, a manifest without an entry, an entry or import it cannot find, or either
-// limit. Run after `vite build`: `pnpm budget`.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+// It fails on a missing manifest, a manifest without an entry, an entry or import it cannot find, an entry
+// that is not JavaScript, a build with no JavaScript, or either limit; it never passes a build it measured
+// as empty. Run after `vite build`: `pnpm budget`.
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -17,6 +18,12 @@ import { gzipSync } from "node:zlib";
 export const FIRST_LOAD_LIMIT = 300 * 1000;
 export const TOTAL_LIMIT = 450 * 1000;
 export const MANIFEST = join(".vite", "manifest.json");
+
+const JS_EXTENSIONS = [".js", ".mjs", ".cjs"];
+
+function isJs(name) {
+  return JS_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
 
 function gzipSize(path) {
   return gzipSync(readFileSync(path), { level: 9 }).length;
@@ -26,7 +33,7 @@ function jsFiles(dir) {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return jsFiles(path);
-    return name.endsWith(".js") ? [path] : [];
+    return isJs(name) ? [path] : [];
   });
 }
 
@@ -53,12 +60,18 @@ export function measure(dist, { sizeOf = gzipSize } = {}) {
     if (!existsSync(join(dist, chunk.file))) {
       throw new Error(`${chunk.file} (chunk ${key}) is not in the build`);
     }
-    if (chunk.file.endsWith(".js")) firstLoadFiles.push(chunk.file);
+    if (isJs(chunk.file)) firstLoadFiles.push(chunk.file);
+    else if (entries.includes(key)) {
+      throw new Error(`the entry ${key} is ${chunk.file}, which is not JavaScript`);
+    }
     queue.push(...(chunk.imports ?? []));
   }
 
   const firstLoad = firstLoadFiles.reduce((sum, file) => sum + sizeOf(join(dist, file)), 0);
   const all = jsFiles(dist);
+  if (firstLoadFiles.length === 0 || all.length === 0) {
+    throw new Error(`no JavaScript in ${dist}`);
+  }
   const total = all.reduce((sum, path) => sum + sizeOf(path), 0);
   const failures = [];
   if (firstLoad >= FIRST_LOAD_LIMIT) {
@@ -101,4 +114,11 @@ function main() {
   process.exit(result.ok ? 0 : 1);
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) main();
+/** True when Node runs this file itself; both paths are resolved, so a symlinked path still runs main(). */
+function isMain() {
+  const script = process.argv[1];
+  if (script === undefined || !existsSync(script)) return false;
+  return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(script);
+}
+
+if (isMain()) main();

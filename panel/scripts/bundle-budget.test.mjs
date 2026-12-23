@@ -4,7 +4,8 @@
 // P24.17 (ADR-0063): the budget reads the build manifest. The first load is the entry chunk plus every
 // chunk it reaches through static imports, each counted once; a dynamic import is outside it but inside
 // the total of every JavaScript file.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -150,5 +151,35 @@ describe("panel bundle budget (P24.17)", () => {
     const broken = { ...MANIFEST };
     delete broken["_vendor-c3.js"];
     expect(() => measure(dist(broken, FILES), { sizeOf: sizes(SIZES) })).toThrow(/_vendor-c3\.js/);
+  });
+
+  // P24.17 review GATE-01: the gate fails closed when it measures no JavaScript at all.
+  it("fails when the entry chunk is not JavaScript", () => {
+    const cssEntry = { "index.html": { file: "assets/index.css", isEntry: true } };
+    expect(() =>
+      measure(dist(cssEntry, ["assets/index.css", ...FILES]), { sizeOf: sizes(SIZES) }),
+    ).toThrow(/index\.css.*not JavaScript/);
+  });
+
+  it("counts an .mjs entry instead of measuring it as zero", () => {
+    const mjsEntry = { "index.html": { file: "assets/index-a1.mjs", isEntry: true } };
+    const result = measure(dist(mjsEntry, ["assets/index-a1.mjs"]), {
+      sizeOf: sizes({ "index-a1.mjs": 2_000_000 }),
+    });
+    expect(result.firstLoad).toBe(2_000_000);
+    expect(result.total).toBe(2_000_000);
+    expect(result.ok).toBe(false);
+  });
+
+  // P24.17 review GATE-02: run through a symlinked path, the script still measures and reports.
+  it("runs and reports when it is called through a symlinked path", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mia-budget-link-"));
+    dirs.push(dir);
+    const link = join(dir, "scripts-link");
+    symlinkSync(import.meta.dirname, link, "dir");
+    const run = spawnSync(process.execPath, [join(link, "bundle-budget.mjs")], {
+      encoding: "utf8",
+    });
+    expect(`${run.stdout}${run.stderr}`).toMatch(/panel budget (PASS|FAIL)/);
   });
 });
