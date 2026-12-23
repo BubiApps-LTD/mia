@@ -30,7 +30,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
@@ -368,6 +368,52 @@ def test_no_mcp_output_schema_has_an_approval_id_field() -> None:
         output_schema={"type": "object", "properties": {"result": {"properties": {"approval_id": {}}}}},
     )
     assert approval_fields([*tools, planted]) == ["probe.result.approval_id"]
+
+
+REJECT_SETTER: Final = re.compile(
+    r"reject|reason_code|decision_code|decide|approv|apply|execut", re.IGNORECASE
+)
+"""P24.12: what a tool needs to decide on an action over MCP: a reject/decide name, a reason-code input."""
+
+
+def decision_setters(tools: list[Any]) -> list[str]:
+    """MCP tools that could reject, approve or apply an action, or set a rejection's reason code: a tool named
+    for it, or an input schema field naming a reason code or a decision (U-02, ADR-0044)."""
+    found = [t.name for t in tools if REJECT_SETTER.search(t.name)]
+    found += [
+        f"{tool.name}{key}"
+        for tool in tools
+        for key in _schema_keys(tool.input_schema or {})
+        if REJECT_SETTER.search(key.rsplit(".", 1)[-1])
+    ]
+    return found
+
+
+def test_no_mcp_tool_sets_a_reject_reason_code_and_the_agent_only_reads_it() -> None:
+    """P24.12: only the human sets a rejection's code in the panel; ``actions_get`` reads it back."""
+    import anyio
+    from mcp.types import Tool
+
+    from mia.app import create_app
+
+    tools = anyio.run(create_app().state.mcp_server.list_tools)
+    assert decision_setters(tools) == []
+    (get,) = [t for t in tools if t.name == "actions_get"]
+    keys = {k.rsplit(".", 1)[-1] for k in _schema_keys(get.output_schema or {})}
+    assert {"reject_reason_code", "reject_reason"} <= keys
+    planted = [
+        Tool(name="actions_reject", input_schema={"type": "object"}),
+        Tool(
+            name="actions_note",
+            input_schema={"type": "object", "properties": {"reason_code": {"type": "string"}}},
+        ),
+        Tool(name="actions_apply", input_schema={"type": "object"}),
+    ]
+    assert decision_setters([*tools, *planted]) == [
+        "actions_reject",
+        "actions_apply",
+        "actions_note.reason_code",
+    ]
 
 
 # --- 4. the write credential: stored only by "Enable writes", read only by the dispatcher (D-13) -----------

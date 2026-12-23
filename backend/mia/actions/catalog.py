@@ -8,7 +8,7 @@ changes, audiences. Platform constraints are fixed code, not settings. The guard
 ``actions_capabilities``; ``mia.actions.guardrails`` holds the user's settings and enforces them (P9.02).
 """
 
-from typing import Final
+from typing import Final, Literal, get_args
 
 PLATFORMS: Final = ("google_ads", "meta_ads", "apple_ads", "tiktok_ads")
 
@@ -121,3 +121,12 @@ def live_kinds(platform: str) -> tuple[str, ...]:
     in the catalog's order (empty = not an ad platform of the catalog)."""
     kinds = (k for by_platform in ENTITY_KINDS.values() for k in by_platform.get(platform, ()))
     return tuple(dict.fromkeys(kinds))
+
+
+# P24.12 (CEO answer P9): the human picks one code when rejecting an action in the panel; the agent reads it
+# with the free text from ``actions_get``. ``other`` needs text; the text has at most REJECT_TEXT_MAX chars.
+RejectCode = Literal["too_large", "wrong_target", "stale_data", "not_now", "other"]
+REJECT_CODES: Final[tuple[str, ...]] = get_args(RejectCode)
+REJECT_CODE_OTHER: Final = "other"
+REJECT_TEXT_MAX: Final = 500
+REJECT_DEFAULT_DETAIL: Final = "rejected in the panel"

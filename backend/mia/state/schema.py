@@ -533,6 +533,7 @@ action_events = Table(
     Column("to_status", Text, nullable=False),
     Column("actor", Text, nullable=False),  # token:<id> / panel:<session> / system
     Column("detail", Text),
+    Column("reason_code", Text),  # a rejection's code (P24.12, revision 0043); NULL otherwise
     Index("ix_action_events_action_id", "action_id", "event_id"),
 )
 
@@ -907,6 +908,7 @@ memory_proposals = Table(
     Column("decision_note", Text),
     Column("distinct_from", Text),  # JSON list of a held create's distinct_from; NULL = none (0038)
     Column("rotated", Text),  # JSON list of the runlog entries a held append rotated out; NULL = none (0039)
+    Column("decision_code", Text),  # a rejection's code (P24.12, revision 0043); NULL otherwise
     CheckConstraint(_MEMORY_AUTHOR_CHECK, name="ck_memory_proposals_author_kind"),
     CheckConstraint(_MEMORY_ACTION_CHECK, name="ck_memory_proposals_action"),
     CheckConstraint(

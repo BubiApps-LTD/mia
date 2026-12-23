@@ -174,6 +174,8 @@ class EventRecord:
     to_status: str
     actor: str
     detail: str | None
+    reason_code: str | None = None
+    """A rejection's code (P24.12); ``None`` for every other event and for older rejections."""
 
 
 def _action(row: Any) -> ActionRecord:
@@ -268,11 +270,24 @@ class ProposalStore:
 
     @staticmethod
     def _event(
-        conn: SAConnection, action_id: str, at: str, old: str | None, new: str, actor: str, detail: str | None
+        conn: SAConnection,
+        action_id: str,
+        at: str,
+        old: str | None,
+        new: str,
+        actor: str,
+        detail: str | None,
+        reason_code: str | None = None,
     ) -> None:
         conn.execute(
             insert(action_events).values(
-                action_id=action_id, at=at, from_status=old, to_status=new, actor=actor, detail=detail
+                action_id=action_id,
+                at=at,
+                from_status=old,
+                to_status=new,
+                actor=actor,
+                detail=detail,
+                reason_code=reason_code,
             )
         )
 
@@ -283,14 +298,32 @@ class ProposalStore:
         return self._transition(conn, action_id, new, actor=actor, at=iso(now), detail=detail)
 
     def transition(
-        self, action_id: str, new: str, *, actor: str, now: datetime, detail: str | None = None
+        self,
+        action_id: str,
+        new: str,
+        *,
+        actor: str,
+        now: datetime,
+        detail: str | None = None,
+        reason_code: str | None = None,
     ) -> str:
-        """Move one action to ``new``; returns the previous status. ``TransitionError`` if not allowed."""
+        """Move one action to ``new``; returns the previous status. ``TransitionError`` if not allowed.
+        ``reason_code`` is a rejection's code (P24.12), recorded on the event."""
         with self._engine.begin() as conn:
-            return self._transition(conn, action_id, new, actor=actor, at=iso(now), detail=detail)
+            return self._transition(
+                conn, action_id, new, actor=actor, at=iso(now), detail=detail, reason_code=reason_code
+            )
 
     def _transition(
-        self, conn: SAConnection, action_id: str, new: str, *, actor: str, at: str, detail: str | None
+        self,
+        conn: SAConnection,
+        action_id: str,
+        new: str,
+        *,
+        actor: str,
+        at: str,
+        detail: str | None,
+        reason_code: str | None = None,
     ) -> str:
         current = conn.execute(
             select(proposal_actions.c.status).where(proposal_actions.c.action_id == action_id)
@@ -305,7 +338,7 @@ class ProposalStore:
         )
         if moved.rowcount != 1:  # pragma: no cover - SQLite serializes writers; kept for other engines
             raise state_machine.TransitionError("the action changed status meanwhile")
-        self._event(conn, action_id, at, current, new, actor, detail)
+        self._event(conn, action_id, at, current, new, actor, detail, reason_code)
         return str(current)
 
     def note(self, conn: SAConnection, action_id: str, *, actor: str, now: datetime, detail: str) -> None:

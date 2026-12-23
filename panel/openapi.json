@@ -274,6 +274,24 @@
             ],
             "title": "From Status"
           },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
           "to_status": {
             "title": "To Status",
             "type": "string"
@@ -417,6 +435,35 @@
           "reauthentication_required": {
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Reason"
+          },
+          "reject_reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Reason Code"
           },
           "seq": {
             "title": "Seq",
@@ -2770,6 +2817,25 @@
           "error"
         ],
         "title": "DiscoveryResult",
+        "type": "object"
+      },
+      "DismissRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "DismissRequest",
         "type": "object"
       },
       "DuplicateConnection": {
@@ -6840,6 +6906,7 @@
       },
       "RejectRequest": {
         "additionalProperties": false,
+        "description": "P24.12: one of five codes plus optional text (``other`` needs text); the agent reads both.",
         "properties": {
           "reason": {
             "anyOf": [
@@ -6852,8 +6919,22 @@
               }
             ],
             "title": "Reason"
+          },
+          "reason_code": {
+            "enum": [
+              "too_large",
+              "wrong_target",
+              "stale_data",
+              "not_now",
+              "other"
+            ],
+            "title": "Reason Code",
+            "type": "string"
           }
         },
+        "required": [
+          "reason_code"
+        ],
         "title": "RejectRequest",
         "type": "object"
       },
@@ -7072,6 +7153,24 @@
               }
             ],
             "title": "Reason"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
           },
           "totp_code": {
             "anyOf": [
@@ -9425,7 +9524,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RejectRequest"
+                "$ref": "#/components/schemas/DismissRequest"
               }
             }
           },

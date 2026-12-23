@@ -2357,6 +2357,8 @@ export interface components {
             detail: string | null;
             /** From Status */
             from_status: string | null;
+            /** Reason Code */
+            reason_code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
             /** To Status */
             to_status: string;
         };
@@ -2411,6 +2413,10 @@ export interface components {
             platform_notes: string[];
             /** Reauthentication Required */
             reauthentication_required: boolean;
+            /** Reject Reason */
+            reject_reason?: string | null;
+            /** Reject Reason Code */
+            reject_reason_code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
             /** Seq */
             seq: number;
             /** Source */
@@ -3152,6 +3158,11 @@ export interface components {
             ok: boolean;
             /** Parts */
             parts: components["schemas"]["DiscoveredPartInfo"][];
+        };
+        /** DismissRequest */
+        DismissRequest: {
+            /** Reason */
+            reason?: string | null;
         };
         /**
          * DuplicateConnection
@@ -4420,10 +4431,18 @@ export interface components {
             /** Extra */
             extra: string[];
         };
-        /** RejectRequest */
+        /**
+         * RejectRequest
+         * @description P24.12: one of five codes plus optional text (``other`` needs text); the agent reads both.
+         */
         RejectRequest: {
             /** Reason */
             reason?: string | null;
+            /**
+             * Reason Code
+             * @enum {string}
+             */
+            reason_code: "too_large" | "wrong_target" | "stale_data" | "not_now" | "other";
         };
         /** RetentionSettings */
         RetentionSettings: {
@@ -4483,6 +4502,8 @@ export interface components {
             password?: string | null;
             /** Reason */
             reason?: string | null;
+            /** Reason Code */
+            reason_code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
             /** Totp Code */
             totp_code?: string | null;
         };
@@ -5383,7 +5404,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RejectRequest"];
+                "application/json": components["schemas"]["DismissRequest"];
             };
         };
         responses: {

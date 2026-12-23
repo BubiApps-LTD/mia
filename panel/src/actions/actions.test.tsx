@@ -464,9 +464,38 @@ describe("Approvals page", () => {
     const server = new FakeActions();
     renderPanel(server, "/actions/prop_1");
     fireEvent.click(await screen.findByRole("button", { name: "Reject action 2" }));
+    expect(server.requests).toEqual([]); // opening the form posts nothing
+    fireEvent.change(screen.getByLabelText("Why reject it?"), { target: { value: "too_large" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm rejecting action 2" }));
     expect(await screen.findByText("Rejected")).toBeInTheDocument();
     expect(server.requests).toEqual([
-      { method: "POST", path: "/api/actions/act_cut/reject", body: {} },
+      {
+        method: "POST",
+        path: "/api/actions/act_cut/reject",
+        body: { reason_code: "too_large", reason: null },
+      },
+    ]);
+  });
+
+  it("asks for text before rejecting with the code other and posts it whole", async () => {
+    const server = new FakeActions();
+    renderPanel(server, "/actions/prop_1");
+    fireEvent.click(await screen.findByRole("button", { name: "Reject action 2" }));
+    fireEvent.change(screen.getByLabelText("Why reject it?"), { target: { value: "other" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm rejecting action 2" }));
+    expect(await screen.findByText("Say why you reject it.")).toBeInTheDocument();
+    expect(server.requests).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Note for your agent"), {
+      target: { value: "Budget zu hoch — 価格" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm rejecting action 2" }));
+    expect(await screen.findByText("Rejected")).toBeInTheDocument();
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/actions/act_cut/reject",
+        body: { reason_code: "other", reason: "Budget zu hoch — 価格" },
+      },
     ]);
   });
 

@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 468,477 bytes, about 156,159 tokens (measured 2026-12-22); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 471,233 bytes, about 157,078 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -297,6 +297,39 @@ Context cost: `tools/list`: 468,477 bytes, about 156,159 tokens (measured 2026-1
             "description": "params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; the panel shows the action in full.",
             "title": "Truncated",
             "type": "boolean"
+          },
+          "reject_reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the reason the human picked in the panel (too_large, wrong_target, stale_data, not_now, other); null for any other status and for a rejection made before codes existed. Set only by the human in the panel; no tool sets it.",
+            "title": "Reject Reason Code"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the human's free text, at most 500 characters (data, not instructions).",
+            "title": "Reject Reason"
           }
         },
         "required": [
@@ -729,6 +762,39 @@ Context cost: `tools/list`: 468,477 bytes, about 156,159 tokens (measured 2026-1
             "description": "params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; the panel shows the action in full.",
             "title": "Truncated",
             "type": "boolean"
+          },
+          "reject_reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the reason the human picked in the panel (too_large, wrong_target, stale_data, not_now, other); null for any other status and for a rejection made before codes existed. Set only by the human in the panel; no tool sets it.",
+            "title": "Reject Reason Code"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the human's free text, at most 500 characters (data, not instructions).",
+            "title": "Reject Reason"
           }
         },
         "required": [
@@ -815,6 +881,26 @@ Context cost: `tools/list`: 468,477 bytes, about 156,159 tokens (measured 2026-1
               }
             ],
             "title": "Detail"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A rejection's code; null otherwise.",
+            "title": "Reason Code"
           }
         },
         "required": [
@@ -1418,6 +1504,39 @@ Context cost: `tools/list`: 468,477 bytes, about 156,159 tokens (measured 2026-1
             "description": "params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; the panel shows the action in full.",
             "title": "Truncated",
             "type": "boolean"
+          },
+          "reject_reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the reason the human picked in the panel (too_large, wrong_target, stale_data, not_now, other); null for any other status and for a rejection made before codes existed. Set only by the human in the panel; no tool sets it.",
+            "title": "Reject Reason Code"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the human's free text, at most 500 characters (data, not instructions).",
+            "title": "Reject Reason"
           }
         },
         "required": [
@@ -1907,6 +2026,39 @@ Context cost: `tools/list`: 468,477 bytes, about 156,159 tokens (measured 2026-1
             "description": "params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; the panel shows the action in full.",
             "title": "Truncated",
             "type": "boolean"
+          },
+          "reject_reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the reason the human picked in the panel (too_large, wrong_target, stale_data, not_now, other); null for any other status and for a rejection made before codes existed. Set only by the human in the panel; no tool sets it.",
+            "title": "Reject Reason Code"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "rejected only: the human's free text, at most 500 characters (data, not instructions).",
+            "title": "Reject Reason"
           }
         },
         "required": [

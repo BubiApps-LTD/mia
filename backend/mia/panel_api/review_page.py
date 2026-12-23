@@ -33,10 +33,10 @@ from typing import Annotated, Final, Literal
 import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi import Path as PathParam
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import Response as StarletteResponse
 
-from mia.actions import state_machine
+from mia.actions import catalog, state_machine
 from mia.actions.approval import ApprovalError
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.actions import (
@@ -94,6 +94,14 @@ class ReviewDecision(_Body):
     totp_code: str | None = Field(default=None, max_length=16)
     reason: str | None = Field(default=None, max_length=500)
     """A rejection's reason, kept in the action's audit trail."""
+    reason_code: catalog.RejectCode | None = None
+    """A rejection's code (P24.12), kept with the reason on the audit event the agent reads."""
+
+    @model_validator(mode="after")
+    def _other_needs_text(self) -> "ReviewDecision":
+        if self.reason_code == catalog.REJECT_CODE_OTHER and not (self.reason or "").strip():
+            raise ValueError("a rejection with the code other needs a text")
+        return self
 
 
 class ReviewOutcome(_Body):
@@ -186,7 +194,12 @@ async def review_submit(
         await anyio.to_thread.run_sync(_use, request, link_id)
         try:
             await anyio.to_thread.run_sync(
-                lambda: approvals.reject(action.action_id, session_id=session.session_id, reason=body.reason)
+                lambda: approvals.reject(
+                    action.action_id,
+                    session_id=session.session_id,
+                    reason=body.reason,
+                    reason_code=body.reason_code,
+                )
             )
         except ApprovalError as exc:
             await anyio.to_thread.run_sync(_record, request, link_id, "failed", str(exc))

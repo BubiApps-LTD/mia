@@ -73,6 +73,7 @@ from mia.actions.platforms import WRITE_SPECS
 from mia.actions.spec import ActionRejectedError, Impact, PartialInverse, WriteSpecs
 from mia.actions.store import (
     ActionRecord,
+    EventRecord,
     NewAction,
     NewProposal,
     ProposalRecord,
@@ -162,6 +163,20 @@ class ActionInput:
 class EvidenceInput:
     sql: str
     label: str | None = None
+
+
+NO_REJECTION: Final[dict[str, str | None]] = {"reject_reason_code": None, "reject_reason": None}
+
+
+def _rejections(trail: Sequence[EventRecord]) -> dict[str, dict[str, str | None]]:
+    """Per rejected action: the human's reason code and text from its rejection event (P24.12). A rejection
+    recorded before the codes existed reads ``None`` for the code; the default detail is no text."""
+    out: dict[str, dict[str, str | None]] = {}
+    for event in trail:
+        if event.to_status == "rejected":
+            text = event.detail if event.detail != catalog.REJECT_DEFAULT_DETAIL else None
+            out[event.action_id] = {"reject_reason_code": event.reason_code, "reject_reason": text}
+    return out
 
 
 def _new_id(prefix: str) -> str:
@@ -815,6 +830,9 @@ class ProposalService:
         record = store.get(proposal_id)
         if record is None:  # pragma: no cover - callers pass an existing ID
             raise ProposalError("unknown proposal")
+        rejected = [a.action_id for a in record.actions if a.status == "rejected"]
+        trail = store.events([a.action_id for a in record.actions]) if events or rejected else []
+        rejections = _rejections(trail)
         view: dict[str, Any] = {
             **self._summary(record),
             "rationale": record.rationale,
@@ -846,6 +864,7 @@ class ProposalService:
                     "reauthentication_required": a.reauth_required,
                     "approve_all_eligible": approve_all_eligible(a),
                     "undo_available": a.status in APPLIED and bool(a.inverse),
+                    **rejections.get(a.action_id, NO_REJECTION),
                 }
                 for a in record.actions
             ],
@@ -860,8 +879,9 @@ class ProposalService:
                     "to_status": e.to_status,
                     "actor": e.actor,
                     "detail": e.detail,
+                    "reason_code": e.reason_code,
                 }
-                for e in store.events([a.action_id for a in record.actions])
+                for e in trail
             ]
         return view
 

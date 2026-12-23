@@ -49,7 +49,7 @@ from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, false, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from mia.actions import executor, state_machine
+from mia.actions import catalog, executor, state_machine
 from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
 from mia.actions.manual import ManualLink, ManualSteps, Outcome, changed_held, compare, reason_detail, short
@@ -262,10 +262,25 @@ class ApprovalService:
             )
         return approval_id
 
-    def reject(self, action_id: str, *, session_id: str, reason: str | None = None) -> None:
-        """Reject one pending action in the panel."""
+    def reject(
+        self,
+        action_id: str,
+        *,
+        session_id: str,
+        reason: str | None = None,
+        reason_code: str | None = None,
+    ) -> None:
+        """Reject one pending action in the panel, with one of :data:`catalog.REJECT_CODES` and optional
+        text (P24.12; ``other`` needs text). The code and the text land on the audit event the agent reads."""
         if not isinstance(session_id, str) or not session_id:
             raise ApprovalError("a rejection needs the panel session")
+        text = reason.strip() if isinstance(reason, str) else ""
+        if reason_code is not None and reason_code not in catalog.REJECT_CODES:
+            raise ApprovalError(f"the reason code must be one of {', '.join(catalog.REJECT_CODES)}")
+        if reason_code == catalog.REJECT_CODE_OTHER and not text:
+            raise ApprovalError("a rejection with the code other needs a text")
+        if len(text) > catalog.REJECT_TEXT_MAX:
+            raise ApprovalError(f"the rejection text is longer than {catalog.REJECT_TEXT_MAX} characters")
         store = self._store()
         action = store.action(action_id)
         if action is None:
@@ -276,7 +291,8 @@ class ApprovalService:
                 "rejected",
                 actor=f"panel:{session_id}",
                 now=self._clock(),
-                detail=short(reason.strip()) if reason and reason.strip() else "rejected in the panel",
+                detail=short(text) if text else catalog.REJECT_DEFAULT_DETAIL,
+                reason_code=reason_code,
             )
         except state_machine.TransitionError:
             raise ApprovalError(

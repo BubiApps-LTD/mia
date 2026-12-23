@@ -194,3 +194,64 @@ def test_real_migrations_upgrade_the_previous_fixture() -> None:
 )
 def test_checks_fail_on_a_broken_chain(probe: Upgrade, caught: str) -> None:
     assert caught in violations(probe, PREVIOUS)
+
+
+# --- 3. revision 0043 (P24.12): reject reason codes on older rows read NULL ---------------------------------
+
+
+def _insert_minimal(conn: sqlite3.Connection, table: str, values: dict[str, object]) -> None:
+    """One row with ``values`` and a placeholder in every other NOT NULL column without a default."""
+    row = dict(values)
+    for _, name, _, notnull, default, pk in conn.execute(f'PRAGMA table_info("{table}")'):
+        if notnull and default is None and not pk and name not in row:
+            row[name] = "x"
+    names = ", ".join(f'"{n}"' for n in row)
+    marks = ", ".join("?" for _ in row)
+    conn.execute(f'INSERT INTO "{table}" ({names}) VALUES ({marks})', tuple(row.values()))  # noqa: S608
+
+
+def test_older_rejections_upgrade_with_null_reason_codes(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0042")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        _insert_minimal(
+            conn,
+            "action_events",
+            {
+                "action_id": "act_old",
+                "at": "2026-12-01T09:00:00Z",
+                "from_status": "pending_approval",
+                "to_status": "rejected",
+                "actor": "panel:s1",
+                "detail": "not now",
+            },
+        )
+        _insert_minimal(
+            conn,
+            "memory_proposals",
+            {
+                "proposal_id": "mp_old",
+                "project_id": "p1",
+                "action": "create",
+                "author_kind": "owner",
+                "proposal_status": "rejected",
+                "decision_note": "wrong note",
+            },
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT detail, reason_code FROM action_events").fetchall() == [("not now", None)]
+        assert conn.execute("SELECT decision_note, decision_code FROM memory_proposals").fetchall() == [
+            ("wrong note", None)
+        ]

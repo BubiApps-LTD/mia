@@ -13,6 +13,8 @@ import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -23,6 +25,98 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { LocalTime } from "@/components/local-time";
+
+type RejectCode = NonNullable<ActionReview["reject_reason_code"]>;
+
+/** P24.12: the five reject codes the agent reads back from `actions_get`. */
+const REJECT_CODES: readonly (readonly [RejectCode, string])[] = [
+  ["too_large", "The change is too large"],
+  ["wrong_target", "Wrong campaign or ad set"],
+  ["stale_data", "Based on stale data"],
+  ["not_now", "Not now"],
+  ["other", "Other (say why)"],
+];
+const REJECT_TEXT_MAX = 500;
+
+/** Rejecting asks for one code and optional text (`other` needs text); the agent reads both. */
+function RejectForm({
+  label,
+  busy,
+  onCancel,
+  onReject,
+}: {
+  label: string;
+  busy: boolean;
+  onCancel: () => void;
+  onReject: (code: RejectCode, text: string) => void;
+}) {
+  const [code, setCode] = useState<RejectCode>("not_now");
+  const [text, setText] = useState("");
+  const [missing, setMissing] = useState(false);
+
+  function submit(e: SyntheticEvent) {
+    e.preventDefault();
+    const trimmed = text.trim();
+    if (code === "other" && trimmed === "") {
+      setMissing(true);
+      return;
+    }
+    setMissing(false);
+    onReject(code, trimmed);
+  }
+
+  return (
+    <form className="space-y-2 rounded-md border border-border p-3" onSubmit={submit}>
+      <Field label="Why reject it?">
+        {(id) => (
+          <NativeSelect
+            id={id}
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value as RejectCode);
+            }}
+          >
+            {REJECT_CODES.map(([value, text]) => (
+              <NativeSelectOption key={value} value={value}>
+                {text}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
+      </Field>
+      <Field
+        label="Note for your agent"
+        hint={`Optional, needed for Other; at most ${String(REJECT_TEXT_MAX)} characters. Your agent reads it.`}
+      >
+        {(id, hintId) => (
+          <Textarea
+            id={id}
+            aria-describedby={hintId}
+            maxLength={REJECT_TEXT_MAX}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+            }}
+          />
+        )}
+      </Field>
+      {missing ? <ErrorText>Say why you reject it.</ErrorText> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="submit"
+          variant="outline"
+          disabled={busy}
+          aria-label={`Confirm rejecting ${label}`}
+        >
+          Reject {label}
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
 
 function outcomeText(outcome: ActionOutcome): string {
   const status = statusLabel(outcome.status);
@@ -102,6 +196,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const path = { params: { path: { action_id: action.action_id } } };
@@ -199,17 +294,33 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
               variant="outline"
               disabled={busy}
               aria-label={`Reject ${label}`}
-              onClick={() =>
-                void run(
-                  client.POST("/api/actions/{action_id}/reject", { ...path, body: {} }),
-                  "The action could not be rejected.",
-                )
-              }
+              aria-expanded={rejecting}
+              onClick={() => {
+                setRejecting(true);
+              }}
             >
               Reject
             </Button>
           </div>
         </form>
+      ) : null}
+      {action.status === "pending_approval" && rejecting ? (
+        <RejectForm
+          label={label}
+          busy={busy}
+          onCancel={() => {
+            setRejecting(false);
+          }}
+          onReject={(reason_code, reason) =>
+            void run(
+              client.POST("/api/actions/{action_id}/reject", {
+                ...path,
+                body: { reason_code, reason: reason === "" ? null : reason },
+              }),
+              "The action could not be rejected.",
+            )
+          }
+        />
       ) : null}
       {action.status === "approved" ? (
         <Button

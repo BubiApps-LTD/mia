@@ -32,7 +32,7 @@ from typing import Annotated, Any, Final, Literal
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 from sqlalchemy import Engine
 
 from mia.actions import catalog, state_machine
@@ -93,6 +93,8 @@ class ActionEvent(_Body):
     to_status: str
     actor: str
     detail: str | None
+    reason_code: catalog.RejectCode | None = None
+    """A rejection's code (P24.12); ``None`` for other events and older rejections."""
 
 
 class ActionReview(_Body):
@@ -123,6 +125,10 @@ class ActionReview(_Body):
     """The platform's budget semantics for a budget change (e.g. Google's average daily budget)."""
     manual_link: str | None = None
     """For a ``manual_required`` action: the entity's page in the platform UI (P9.10)."""
+    reject_reason_code: catalog.RejectCode | None = None
+    """A rejected action: the code picked in the panel (P24.12); ``None`` otherwise or for old rejections."""
+    reject_reason: str | None = None
+    """A rejected action: the free text given with the code (plain text)."""
 
 
 class ProposalReview(_Body):
@@ -186,8 +192,21 @@ class ApproveAllResult(_Body):
     outcomes: list[ActionOutcome]
 
 
-class RejectRequest(_Body):
+class DismissRequest(_Body):
     reason: str | None = Field(default=None, max_length=500)
+
+
+class RejectRequest(_Body):
+    """P24.12: one of five codes plus optional text (``other`` needs text); the agent reads both."""
+
+    reason_code: catalog.RejectCode
+    reason: str | None = Field(default=None, max_length=catalog.REJECT_TEXT_MAX)
+
+    @model_validator(mode="after")
+    def _other_needs_text(self) -> "RejectRequest":
+        if self.reason_code == catalog.REJECT_CODE_OTHER and not (self.reason or "").strip():
+            raise ValueError("a rejection with the code other needs a text")
+        return self
 
 
 class UndoResult(_Body):
@@ -389,6 +408,8 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
                     else []
                 ),
                 manual_link=links.get(a["action_id"]),
+                reject_reason_code=a["reject_reason_code"],
+                reject_reason=a["reject_reason"],
             )
             for a in view["actions"]
         ],
@@ -482,7 +503,9 @@ async def reject_action(
     await anyio.to_thread.run_sync(_action, request, action_id)
     try:
         await anyio.to_thread.run_sync(
-            lambda: approvals.reject(action_id, session_id=session.session_id, reason=body.reason)
+            lambda: approvals.reject(
+                action_id, session_id=session.session_id, reason=body.reason, reason_code=body.reason_code
+            )
         )
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
@@ -516,7 +539,7 @@ async def verify_manual(action_id: str, session: Session, request: Request) -> A
 
 @router.post("/{action_id}/dismiss-manual", operation_id="dismissManualAction")
 async def dismiss_manual(
-    action_id: str, body: RejectRequest, session: Session, request: Request
+    action_id: str, body: DismissRequest, session: Session, request: Request
 ) -> ActionOutcome:
     """Close a manual step the user will not apply in the platform UI (``cancelled``)."""
     approvals = approvals_of(request)

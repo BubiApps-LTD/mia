@@ -37,7 +37,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
-| P24 | IN_PROGRESS | Panel console | open P24.03, P24.09, P24.12 (P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers) |
+| P24 | IN_PROGRESS | Panel console | open P24.03, P24.09 (P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
 ## Next task
@@ -427,7 +427,7 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 - [ ] ⛓P24.01 **P24.09 — System & security page and its MCP counterpart.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2409). Kritik yol.
 - [ ] ⛓P24.01,P16.10,P17.27 **P24.10 — Open key and review requests: the panel list and `human_requests_list`.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2410). Kritik yol.
 - [ ] ⛓P24.01,P16.15,P21.08 **P24.11 — `/setup` keeps only the human steps (X-31).** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2411). Kritik yol.
-- [ ] **P24.12 — Reject reason codes: backend, migration and the agent's read.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2412). Kritik yol.
+- [x] **P24.12 — Reject reason codes: backend, migration and the agent's read.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2412). Kritik yol.
 
 ### Kabul kriterleri
 - Every mockup screen in `docs/research/public-readiness-2026-12/panel-mockups/` is built or its cut is recorded; no "PROPOSED" label, no second human user, no business metric on any screen (U-01 render tests PASS).

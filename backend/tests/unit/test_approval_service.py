@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import Engine, insert, select, update
@@ -32,6 +32,8 @@ from mia.actions.proposals import ActionInput, ProposalService
 from mia.actions.spec import Change, Impact, WriteSpec
 from mia.actions.store import ProposalStore
 from mia.connectors.base.live import LiveEntity
+from mia.mcp.action_tools import ActionToolService, GetResult
+from mia.mcp.reader import Caller, ReadService
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches, action_events
@@ -577,3 +579,77 @@ async def test_approvals_and_dispatch_intents_are_immutable(site: Site) -> None:
             conn.exec_driver_sql(sql)
     with site.engine.connect() as conn:
         assert conn.execute(select(action_events.c.to_status)).scalars().all()[-1] == "applied"
+
+
+# --- reject reason codes (P24.12) ------------------------------------------------------------------------
+
+REJECT_CODES = ("too_large", "wrong_target", "stale_data", "not_now", "other")
+"""The five codes of CEO answer P9, from the task spec (not read from the code under test)."""
+GERMAN_JAPANESE = "Budget zu hoch — 価格"
+
+
+async def _agent_reads(site: Site, action_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """What ``actions_get`` returns the agent for the action: its detail and its events."""
+    record = site.store().action(action_id)
+    assert record is not None
+    tools = ActionToolService(site.proposals, cast(ReadService, None))
+    data = await tools.get(Caller("tok-all", ("read",), None), "p1", record.proposal_id)
+    GetResult.model_validate(data)  # the output schema carries the new fields
+    (action,) = [a for a in data["actions"] if a["action_id"] == action_id]
+    return action, [e for e in data["events"] if e["action_id"] == action_id]
+
+
+async def test_reject_records_reason_code_and_agent_reads_it(site: Site) -> None:
+    for code in REJECT_CODES:
+        (action_id,) = await proposed(site, PAUSE_C1)
+        text = GERMAN_JAPANESE if code == "other" else None
+        site.approvals.reject(action_id, session_id=SESSION, reason=text, reason_code=code)
+        assert status(site, action_id) == "rejected"
+        action, events = await _agent_reads(site, action_id)
+        assert (action["reject_reason_code"], action["reject_reason"]) == (code, text)
+        assert events[-1]["to_status"] == "rejected"
+        assert events[-1]["reason_code"] == code
+        with site.engine.connect() as conn:
+            stored = conn.execute(
+                select(action_events.c.reason_code, action_events.c.detail).where(
+                    action_events.c.action_id == action_id, action_events.c.to_status == "rejected"
+                )
+            ).one()
+        assert stored.reason_code == code
+        if text is not None:
+            assert stored.detail == text  # stored intact, umlaut, dash and CJK included
+
+    # the agent's result marks the human's text as untrusted data (S-08)
+    action, _ = await _agent_reads(site, action_id)
+    record = site.store().action(action_id)
+    assert record is not None
+    tools = ActionToolService(site.proposals, cast(ReadService, None))
+    data = await tools.get(Caller("tok-all", ("read",), None), "p1", record.proposal_id)
+    assert "actions[].reject_reason" in data["untrusted"]["fields"]
+
+    # refused: an unknown code, ``other`` without text, a text over 500 characters; the action stays pending
+    (pending,) = await proposed(site, PAUSE_C1)
+    for code, text in (
+        ("TOO_LARGE ", None),
+        ("", None),
+        ("other", None),
+        ("other", "   "),
+        ("not_now", "x" * 501),
+    ):
+        with pytest.raises(ApprovalError):
+            site.approvals.reject(pending, session_id=SESSION, reason=text, reason_code=code)
+        assert status(site, pending) == "pending_approval"
+    site.approvals.reject(pending, session_id=SESSION, reason="y" * 500, reason_code="too_large")
+    action, _ = await _agent_reads(site, pending)
+    assert action["reject_reason"] == "y" * 500
+
+    # an older rejection, made before the codes existed, reads null for the code
+    (old,) = await proposed(site, PAUSE_C1)
+    site.store().transition(old, "rejected", actor=f"panel:{SESSION}", now=site.clock(), detail="not now")
+    action, events = await _agent_reads(site, old)
+    assert (action["reject_reason_code"], action["reject_reason"]) == (None, "not now")
+    assert events[-1]["reason_code"] is None
+    # an action that is not rejected has neither
+    (fresh,) = await proposed(site, PAUSE_C1)
+    action, _ = await _agent_reads(site, fresh)
+    assert (action["reject_reason_code"], action["reject_reason"]) == (None, None)
