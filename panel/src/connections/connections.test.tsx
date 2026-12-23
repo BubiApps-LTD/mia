@@ -945,6 +945,173 @@ describe("connections", () => {
     expect(actions[0]).toHaveAttribute("href", "#connection-credential");
   });
 
+  // P24.31 (OPS-01, INDIE-07): the last successful sync and the last attempt are two different facts
+  it("tells the last successful sync from the last attempt (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    const failedAt = new Date(Date.now() - 30 * 60_000).toISOString();
+    server.runs = [
+      {
+        stream: "insights_daily",
+        kind: "pull",
+        status: "failed",
+        window_start: null,
+        window_end: null,
+        started_at: failedAt,
+        finished_at: failedAt,
+        error_kind: "transient_exhausted",
+        error: "503 try later",
+      },
+    ];
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const summary = screen.getByLabelText("Status summary");
+    const terms = within(summary)
+      .getAllByRole("term")
+      .map((t) => t.textContent);
+    expect(terms).toContain("Last successful sync");
+    expect(terms).toContain("Last attempt");
+    expect(terms).not.toContain("Last sync");
+    const attempt = within(summary).getByText("Last attempt").nextElementSibling;
+    expect(attempt).toHaveTextContent("30 min ago · Failed");
+    view.unmount();
+
+    server.runs = [];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const empty = screen.getByLabelText("Status summary");
+    expect(within(empty).getByText("Last attempt").nextElementSibling).toHaveTextContent(
+      "None yet",
+    );
+  });
+
+  it("Fix it says since when the error is open and when data last arrived, both as times (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.lastSyncAt = "2026-12-21T13:48:00Z";
+    server.errors = [
+      {
+        stream: "insights_daily",
+        kind: "pull",
+        window_start: null,
+        window_end: null,
+        failed_at: "2026-12-21T13:50:00Z",
+        error: "503 try later",
+        error_kind: "transient_exhausted",
+        resolved_at: null,
+      },
+      {
+        stream: "insights_daily",
+        kind: "gap_fill",
+        window_start: "2026-12-20",
+        window_end: "2026-12-20",
+        failed_at: "2026-12-21T13:30:00Z",
+        error: "500 report not ready",
+        error_kind: "pull",
+        resolved_at: null,
+      },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const fix = within(screen.getByRole("region", { name: "Sync errors" })).getByRole("group", {
+      name: "Fix it",
+    });
+    const times = [...fix.querySelectorAll("time")].map((t) => t.getAttribute("dateTime"));
+    // the oldest open error says since when it is broken; then the last success
+    expect(times).toEqual(["2026-12-21T13:30:00Z", "2026-12-21T13:48:00Z"]);
+    expect(fix).toHaveTextContent("Open since 2026-12-21 13:30 UTC");
+    expect(fix).toHaveTextContent("Last successful sync 2026-12-21 13:48 UTC");
+    // no UTC time outside a <time> element (no plain formatted date in the red box)
+    const outside = fix.cloneNode(true) as HTMLElement;
+    for (const t of outside.querySelectorAll("time")) t.remove();
+    expect(outside.textContent).not.toMatch(/UTC/);
+  });
+
+  it("a synced feed with an open sync error says so, a resolved one does not (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.streams = server.streams.map((st) =>
+      st.name === "campaigns"
+        ? { ...st, last_success_at: "2026-12-21T13:48:00Z", health: "ok" }
+        : st,
+    );
+    const gap = {
+      stream: "campaigns",
+      kind: "gap_fill",
+      window_start: "2026-12-20",
+      window_end: "2026-12-20",
+      failed_at: "2026-12-21T13:30:00Z",
+      error: "500 report not ready",
+      error_kind: "pull",
+      resolved_at: null,
+    };
+    server.errors = [gap];
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const row = () =>
+      within(screen.getByRole("table", { name: "Data feeds" }))
+        .getAllByRole("row")
+        .find((r) => r.textContent.startsWith("Campaigns"));
+    const status = () => row()?.querySelector("[data-feed-status]");
+    expect(status()).toHaveTextContent(/^Synced · 1 open sync error \(Missing-day refill\)/);
+    expect(status()).not.toHaveTextContent("Failed");
+    view.unmount();
+
+    server.errors = [{ ...gap, resolved_at: "2026-12-21T13:58:00Z" }];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(status()?.textContent).toBe("Synced");
+  });
+
+  it("counts several open sync errors of one feed in words (P24.31)", () => {
+    const synced: StreamInfo = {
+      ...stream("campaigns", "1d", { total: 0, done: 0, failed: 0, pending: 0 }),
+      last_success_at: "2026-12-21T13:48:00Z",
+    };
+    const open = (kind: string) => ({ kind, resolved_at: null });
+    expect(feedStatus(synced, undefined, undefined, [open("gap_fill")])).toBe(
+      "Synced · 1 open sync error (Missing-day refill)",
+    );
+    expect(feedStatus(synced, undefined, undefined, [open("gap_fill"), open("pull")])).toBe(
+      "Synced · 2 open sync errors",
+    );
+    expect(
+      feedStatus(synced, undefined, undefined, [
+        { kind: "pull", resolved_at: "2026-12-21T14:00:00Z" },
+      ]),
+    ).toBe("Synced");
+    expect(feedStatus({ ...synced, enabled: false }, undefined, undefined, [open("pull")])).toBe(
+      "Off",
+    );
+  });
+
+  it("puts open sync errors right under the status, before the history import (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "active";
+    const reason = "x".repeat(160);
+    server.streams = server.streams.map((st) =>
+      st.name === "campaigns" ? { ...st, not_scheduled: reason } : st,
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const errors = screen.getByRole("region", { name: "Sync errors" });
+    const history = screen.getByRole("region", { name: "History import" });
+    expect(errors.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("Status summary").compareDocumentPosition(errors)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(within(errors).getByRole("link", { name: "Server logs (errors)" })).toHaveAttribute(
+      "href",
+      "/settings/logs?level=ERROR",
+    );
+    const cell = within(screen.getByRole("table", { name: "Data feeds" }))
+      .getAllByRole("cell")
+      .find((c) => c.textContent.includes(reason));
+    expect(cell).toHaveClass("whitespace-normal");
+    expect(cell).toHaveClass("break-words");
+  });
+
   it("names one fix per error kind, never a bare retry for a key problem", () => {
     expect(fixAction("auth", "active")).toMatchObject({
       label: "Replace key",
@@ -1094,7 +1261,8 @@ describe("connections", () => {
     const summary = screen.getByLabelText("Status summary");
     expect(summary).toHaveTextContent("KeyNever expires");
     expect(summary).toHaveTextContent("No sync errors");
-    expect(summary).toHaveTextContent("Last sync");
+    // P24.31: the term is "Last successful sync" now, next to "Last attempt" (requirement changed)
+    expect(summary).toHaveTextContent("Last successful sync");
     expect(summary).toHaveTextContent("Next sync");
     expect(screen.queryByRole("list", { name: "Sync errors" })).toBeNull();
     expect(screen.queryByText("No failed pull.")).toBeNull();
@@ -1113,7 +1281,7 @@ describe("connections", () => {
     renderPanel(server, "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
     const summary = screen.getByLabelText("Status summary");
-    expect(summary).toHaveTextContent("Last sync5 min ago");
+    expect(summary).toHaveTextContent("Last successful sync5 min ago");
     expect(summary).not.toHaveTextContent("Never");
   });
 
@@ -2583,7 +2751,7 @@ describe("stable per-stream sync health (P11.54)", () => {
       const summary = await screen.findByLabelText("Status summary");
       expect(summary).not.toHaveTextContent("Syncing now");
       expect(summary).toHaveTextContent(/Next sync.*\(in about 6 h\)/);
-      expect(summary).toHaveTextContent("Last sync30 min ago");
+      expect(summary).toHaveTextContent("Last successful sync30 min ago");
     } finally {
       vi.useRealTimers();
     }

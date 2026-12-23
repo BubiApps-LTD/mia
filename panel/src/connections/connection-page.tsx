@@ -187,7 +187,6 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
           </div>
         </div>
         <StatusSummary detail={detail} />
-        <HistoryImport detail={detail} />
         {testBlocked ? (
           <p id="connection-test-blocked" className="text-sm text-muted-foreground">
             {testBlockedText(c.source)}
@@ -204,6 +203,8 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
         {tester.error === null ? null : <ErrorText>{tester.error}</ErrorText>}
       </header>
       <ErrorsSection detail={detail} />
+      {/* P24.31: the history import sits with the data feeds, so open sync errors come right under the status */}
+      <HistoryImport detail={detail} />
       <StreamsSection detail={detail} key={`feeds-${c.connection_id}`} />
       <RecentRuns detail={detail} />
       <AssignmentsSection
@@ -265,11 +266,14 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
               ? "Deleted when you disconnected"
               : "Not saved yet",
         },
+    // P24.31: the last success and the last attempt are two facts; a failed attempt never hides behind
+    // a recent success
     {
-      term: "Last sync",
+      term: "Last successful sync",
       value: ageText(lastSync),
       ...(lastSync === null ? {} : { title: ageTitle(lastSync) }),
     },
+    lastAttempt(detail.recent_runs ?? []),
     {
       term: "Next sync",
       value:
@@ -298,7 +302,7 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
   return (
     <dl
       aria-label="Status summary"
-      className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-md border border-border p-3 text-sm sm:grid-cols-4"
+      className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-md border border-border p-3 text-sm sm:grid-cols-5"
     >
       {items.map((item) => (
         <div key={item.term} className="space-y-0.5">
@@ -308,6 +312,23 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
       ))}
     </dl>
   );
+}
+
+type RunRow = NonNullable<ConnectionDetail["recent_runs"]>[number];
+
+/**
+ * P24.31: "Last attempt" from the newest run (`recent_runs[0]`, newest first), its age and outcome:
+ * "12 min ago · Failed"; "None yet" before any run.
+ */
+function lastAttempt(runs: readonly RunRow[]): { term: string; value: string; title?: string } {
+  const run = runs[0];
+  const at = run === undefined ? null : (run.finished_at ?? run.started_at);
+  if (run === undefined || at === null) return { term: "Last attempt", value: "None yet" };
+  return {
+    term: "Last attempt",
+    value: `${ageText(at)} · ${runStatusText(run.status)}`,
+    title: ageTitle(at),
+  };
 }
 
 /**
@@ -1064,11 +1085,12 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                         }}
                       />
                     </TableCell>
-                    <TableCell className="px-3" data-feed-status="">
+                    <TableCell className="px-3 break-words whitespace-normal" data-feed-status="">
                       {feedStatus(
                         s,
                         detail.connection,
                         detail.connection.sync.history?.streams?.[s.name],
+                        detail.errors.filter((e) => e.stream === s.name),
                       )}
                       <FeedHint hint={feedHint(s)} />
                       <RetryFailedParts
@@ -1279,6 +1301,12 @@ function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
               </li>
             ))}
           </ul>
+          {/* P24.31 (OPS-18): one click to the server's error lines */}
+          <p className="text-sm">
+            <Link to="/settings/logs" search={{ level: "ERROR" }} className="underline">
+              Server logs (errors)
+            </Link>
+          </p>
         </section>
       )}
       {resolved.length === 0 ? null : <ResolvedErrors errors={resolved} />}
@@ -1295,13 +1323,25 @@ function FixIt({ detail, errorKind }: { detail: ConnectionDetail; errorKind: str
   const fix = fixAction(errorKind, c.status);
   const lastSync =
     c.sync.incremental?.last_success_at ?? newestFeedSync(detail.streams) ?? c.last_sync_at;
+  // P24.31: since when it is broken, from the oldest open error
+  const since = oldestOpenFailure(detail.errors);
   return (
     <div role="group" aria-label="Fix it" className="space-y-2 rounded-md bg-muted p-3 text-sm">
       <p>
-        <strong>{fix.cause}</strong>{" "}
-        {lastSync === null
-          ? "No sync has succeeded yet."
-          : `Last successful sync ${runTime(lastSync)}.`}
+        <strong>{fix.cause}</strong>
+        {since === null ? null : (
+          <>
+            {" "}
+            Open since <UtcTime value={since} />.
+          </>
+        )}{" "}
+        {lastSync === null ? (
+          "No sync has succeeded yet."
+        ) : (
+          <>
+            Last successful sync <UtcTime value={lastSync} />.
+          </>
+        )}
       </p>
       {fix.kind === "sync" ? (
         <SyncNowButton connection={c} label={fix.label} />
@@ -1316,6 +1356,16 @@ function FixIt({ detail, errorKind }: { detail: ConnectionDetail; errorKind: str
       )}
     </div>
   );
+}
+
+/** P24.31: the failure time of the oldest open sync error, or `null` when none says when. */
+function oldestOpenFailure(errors: readonly SyncError[]): string | null {
+  let oldest: string | null = null;
+  for (const e of errors) {
+    if (e.resolved_at !== null || e.failed_at === null) continue;
+    if (oldest === null || Date.parse(e.failed_at) < Date.parse(oldest)) oldest = e.failed_at;
+  }
+  return oldest;
 }
 
 /**

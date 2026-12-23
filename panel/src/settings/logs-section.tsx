@@ -9,8 +9,9 @@ import { UtcTime } from "@/components/utc-time";
 import { Section } from "./shared";
 import { type LogLevel, LOG_LEVELS } from "./settings-utils";
 
-export function LogsSection() {
-  const [level, setLevel] = useState<LogLevel>("INFO");
+/** P24.31: `initialLevel` comes from the URL (`/settings/logs?level=ERROR`); INFO otherwise. */
+export function LogsSection({ initialLevel }: { initialLevel?: LogLevel | undefined }) {
+  const [level, setLevel] = useState<LogLevel>(initialLevel ?? "INFO");
   const logs = useLogs(level);
   return (
     <Section title="Logs">

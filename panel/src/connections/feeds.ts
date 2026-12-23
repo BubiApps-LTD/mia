@@ -184,20 +184,42 @@ export type FeedRow = StreamInfo & { reason?: string | null; hint?: string | nul
  * per feed. Off, waits for the sign-in, needs attention (with the reason), failed or retrying (from the
  * feed's `health`: its newest scheduled or manual pull, never a backfill part and never a window of
  * recent errors), syncing now, not scheduled (P11.52), importing its history, queued, waiting for its
- * first sync, or synced; plus "History import: N parts failed" when history parts failed.
+ * first sync, or synced; plus "History import: N parts failed" when history parts failed, and the
+ * feed's open sync errors (P24.31).
  */
 export function feedStatus(
   stream: FeedRow,
   connection?: Pick<ConnectionSummary, "needs_sign_in" | "source">,
   history?: HistoryCounts,
+  errors?: readonly FeedError[],
 ): string {
   if (!stream.enabled) return "Off";
   if (connection?.needs_sign_in === true)
     return `Waits for ${signInProvider(connection.source)} sign-in`;
-  const state = feedState(stream);
+  const parts = [feedState(stream)];
   const failed = history?.failed ?? 0;
-  if (failed <= 0) return state;
-  return `${state} · History import: ${String(failed)} ${failed === 1 ? "part" : "parts"} failed`;
+  if (failed > 0) {
+    parts.push(`History import: ${String(failed)} ${failed === 1 ? "part" : "parts"} failed`);
+  }
+  const open = openErrorsText(errors ?? []);
+  if (open !== null) parts.push(open);
+  return parts.join(" · ");
+}
+
+/** The part of a feed's sync error the status needs: its kind of pull and whether it is resolved. */
+export type FeedError = { kind: string; resolved_at: string | null };
+
+/**
+ * P24.31 (INDIE-10): the feed's open sync errors after its state, "1 open sync error (Missing-day
+ * refill)" or "2 open sync errors". The state itself stays the feed's own newest pull, so a synced feed
+ * never reads "Failed" because a refill or history part failed.
+ */
+function openErrorsText(errors: readonly FeedError[]): string | null {
+  const open = errors.filter((e) => e.resolved_at === null);
+  const [first] = open;
+  if (first === undefined) return null;
+  if (open.length === 1) return `1 open sync error (${pullKindText(first.kind)})`;
+  return `${String(open.length)} open sync errors`;
 }
 
 function feedState(stream: FeedRow): string {

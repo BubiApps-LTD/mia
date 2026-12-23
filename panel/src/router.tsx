@@ -429,10 +429,24 @@ const settingsReposRoute = createRoute({
   ...LAZY,
 });
 
+// P24.31: the connection page's "Server logs (errors)" link opens the logs at a level (`?level=ERROR`);
+// an unknown level is dropped, so the page opens at its default
+const LOG_LEVEL_PARAMS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] as const;
+type LogLevelParam = (typeof LOG_LEVEL_PARAMS)[number];
+
+function logLevelSearch(search: Record<string, unknown>): { level?: LogLevelParam } {
+  const level = LOG_LEVEL_PARAMS.find((name) => name === search["level"]);
+  return level === undefined ? {} : { level };
+}
+
 const settingsLogsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/logs",
-  component: SettingsLogsPage,
+  validateSearch: logLevelSearch,
+  component: preloading(function SettingsLogsRoute() {
+    // the root keeps the raw query, so an unknown level would reach the merged search: check it again
+    return <SettingsLogsPage level={logLevelSearch(settingsLogsRoute.useSearch()).level} />;
+  }, SettingsLogsPage),
   ...LAZY,
 });
 

@@ -175,4 +175,107 @@ describe("capture readiness rewrite (R-05)", () => {
     fake.errors = null;
     expect((mirror(detail(), fake, CLOCK) as { errors: unknown[] }).errors).toEqual([]);
   });
+
+  // P24.31 (INDIE-07, OPS-01): "No runs yet" beside a recent sync and an open error was impossible
+  it("available with open errors: recent runs hold the synced pulls and a failed run per open error", () => {
+    const errors = [
+      {
+        stream: "customers",
+        kind: "gap_fill",
+        window_start: "2026-11-01",
+        window_end: "2026-11-01",
+        failed_at: "2026-11-05T13:55:00Z",
+        error: "500 internal error",
+        error_kind: "pull",
+        resolved_at: null,
+      },
+      {
+        stream: "subscriptions",
+        kind: "pull",
+        window_start: null,
+        window_end: null,
+        failed_at: "2026-11-05T13:00:00Z",
+        error: "401 token rejected",
+        error_kind: "auth",
+        resolved_at: "2026-11-05T13:20:00Z",
+      },
+    ];
+    const input = detail() as Record<string, unknown>;
+    (input["connection"] as { sync: Record<string, unknown> }).sync["waiting_for"] = "binding";
+    (input["connection"] as { sync: Record<string, unknown> }).sync["waiting_part"] = "app";
+    const fake: Fake = {
+      tested: new Set(["conn-rc"]),
+      sources: new Map(),
+      readiness: "available",
+      errors,
+    };
+    const out = mirror(input, fake, CLOCK) as {
+      connection: { sync: { waiting_for: unknown; waiting_part: unknown } };
+      recent_runs: {
+        stream: string;
+        status: string;
+        kind: string;
+        finished_at: string | null;
+        error: string | null;
+        error_kind: string | null;
+      }[];
+    };
+    const runs = out.recent_runs;
+    // three feeds on, one open error: the resolved error gives no failed run
+    expect(runs).toHaveLength(4);
+    expect(runs[0]).toMatchObject({
+      stream: "customers",
+      status: "failed",
+      kind: "gap_fill",
+      finished_at: "2026-11-05T13:55:00Z",
+      error: "500 internal error",
+      error_kind: "pull",
+    });
+    expect(runs.slice(1).map((r) => [r.stream, r.status, r.finished_at])).toEqual([
+      ["customers", "done", "2026-11-05T13:48:00.000Z"],
+      ["subscriptions", "done", "2026-11-05T13:48:00.000Z"],
+      ["products", "done", "2026-11-05T13:48:00.000Z"],
+    ]);
+    expect(runs.filter((r) => r.stream === "off")).toEqual([]);
+    expect(out.connection.sync.waiting_for).toBeNull();
+    expect(out.connection.sync.waiting_part).toBeNull();
+  });
+
+  it("recent runs are newest first and at most 10", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      stream: "customers",
+      kind: "pull",
+      window_start: null,
+      window_end: null,
+      failed_at: new Date(CLOCK.getTime() - (i + 1) * 60_000).toISOString(),
+      error: "503 try later",
+      error_kind: "pull",
+      resolved_at: null,
+    }));
+    const fake: Fake = {
+      tested: new Set(["conn-rc"]),
+      sources: new Map(),
+      readiness: "available",
+      errors: many,
+    };
+    const runs = (mirror(detail(), fake, CLOCK) as { recent_runs: { finished_at: string }[] })
+      .recent_runs;
+    expect(runs).toHaveLength(10);
+    const times = runs.map((r) => Date.parse(r.finished_at));
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    expect(runs[0]?.finished_at).toBe("2026-11-05T13:59:00.000Z");
+  });
+
+  it("running clears the waiting part too; queued keeps the backend's runs", () => {
+    const input = detail() as Record<string, unknown>;
+    (input["connection"] as { sync: Record<string, unknown> }).sync["waiting_for"] = "binding";
+    const fake: Fake = { tested: new Set(["conn-rc"]), sources: new Map(), readiness: "running" };
+    const out = mirror(input, fake, CLOCK) as { connection: { sync: { waiting_for: unknown } } };
+    expect(out.connection.sync.waiting_for).toBeNull();
+    const queued = mirror(detail(), { ...fake, readiness: "queued" }, CLOCK) as Record<
+      string,
+      unknown
+    >;
+    expect(queued["recent_runs"]).toBeUndefined();
+  });
 });

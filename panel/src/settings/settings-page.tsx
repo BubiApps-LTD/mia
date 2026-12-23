@@ -15,6 +15,7 @@ import { UpdateCheckSection } from "./update-check-section";
 import { RepoReadDenySection } from "./repo-read-deny-section";
 import { LogsSection } from "./logs-section";
 import { AboutSection } from "./about-section";
+import type { LogLevel } from "./settings-utils";
 
 /**
  * The Settings frame (P13.12): the title and the sub-page links, each one a URL (`/settings/<page>`);
@@ -103,11 +104,11 @@ export function SettingsReposPage() {
   );
 }
 
-/** Logs: the newest records of the running service. */
-export function SettingsLogsPage() {
+/** Logs: the newest records of the running service, from `?level=` when the URL names one (P24.31). */
+export function SettingsLogsPage({ level }: { level?: LogLevel | undefined }) {
   return (
     <div className="space-y-6">
-      <LogsSection />
+      <LogsSection initialLevel={level} />
     </div>
   );
 }

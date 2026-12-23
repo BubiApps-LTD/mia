@@ -602,6 +602,25 @@ describe("settings page", () => {
     expect(server.requests.at(-1)?.path).toMatch(/^\/api\/settings\/logs\?.*level=ERROR/);
   });
 
+  it("/settings/logs?level=ERROR opens the logs at ERROR (P24.31)", async () => {
+    // P24.31 (OPS-01): the connection page's "Server logs (errors)" link opens the error lines
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/logs?level=ERROR");
+    const records = await screen.findByRole("list", { name: "Log records" });
+    expect(screen.getByLabelText("Lowest level")).toHaveValue("ERROR");
+    expect(within(records).getAllByRole("listitem")).toHaveLength(1);
+    const logReads = server.requests.filter((r) => r.path.startsWith("/api/settings/logs"));
+    expect(logReads.length).toBeGreaterThan(0);
+    for (const r of logReads) expect(r.path).toMatch(/level=ERROR/);
+  });
+
+  it("an unknown level in the logs URL falls back to INFO (P24.31)", async () => {
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/logs?level=<b>LOUD</b>");
+    await screen.findByRole("list", { name: "Log records" });
+    expect(screen.getByLabelText("Lowest level")).toHaveValue("INFO");
+  });
+
   it("Logs show each record's time in UTC with seconds", async () => {
     // P24.23 (OPS-06): a log line uses the panel's one time format, not a cut ISO string
     const server = new FakeSettings();
