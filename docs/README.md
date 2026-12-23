@@ -22,6 +22,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | What does the public-readiness round build before MIA goes public (P20 UX blockers, P21 agent-first setup)? | [product/public-readiness-setup-tasks.md](product/public-readiness-setup-tasks.md) |
 | Which demo story and brand system does the public-readiness round build (P22–P23)? | [product/public-readiness-demo-brand-tasks.md](product/public-readiness-demo-brand-tasks.md) |
 | Which panel console, README, media and launch files does the public-readiness round build (P24–P25)? | [product/public-readiness-panel-readme-tasks.md](product/public-readiness-panel-readme-tasks.md) |
+| Which fixes came out of the judge round on the built panel (P24.22–P24.43)? | [product/public-readiness-panel-polish-tasks.md](product/public-readiness-panel-polish-tasks.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
