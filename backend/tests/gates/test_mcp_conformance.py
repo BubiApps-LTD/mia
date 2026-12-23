@@ -208,6 +208,9 @@ ADMIN_SET_TOOLS = ("settings_set",)
 # P17.19: the process log (an all-projects token) and the call audit (a restricted token sees its own calls);
 # both read-only (READ_HINTS) and installation-wide, so neither takes project
 AUDIT_TOOLS = ("logs_get", "mcp_calls_list")
+# P24.03: the Activity stream, read-only (READ_HINTS) with scope read; project is an optional filter, the
+# stream already keeps a restricted token inside its projects (U-09)
+ACTIVITY_TOOLS = ("activity_list",)
 # P17.20: the Agents page, installation-wide (no project): tokens_list and mcp_bundle_get are read-only
 # (READ_HINTS), token_revoke only reduces access, irreversibly and idempotently (REDUCE_HINTS)
 TOKEN_READ_TOOLS = ("tokens_list", "mcp_bundle_get")
@@ -565,6 +568,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *ADMIN_GET_TOOLS,
             *ADMIN_SET_TOOLS,
             *AUDIT_TOOLS,
+            *ACTIVITY_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
             *TOKEN_CREATE_TOOLS,
@@ -616,6 +620,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             *ADMIN_GET_TOOLS,
             *ADMIN_SET_TOOLS,
             *AUDIT_TOOLS,
+            *ACTIVITY_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
             *TOKEN_CREATE_TOOLS,
@@ -1012,6 +1017,31 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
             ]
         )
         assert _ok(result)["untrusted"]["fields"] == expected
+
+
+async def test_activity_list_answers_with_provenance_and_marks_its_text(site: dict[str, str]) -> None:
+    """P24.03: ``activity_list`` is read-only with scope ``read``, starts with provenance, matches its schema,
+    and a pull's hostile error comes back escaped and marked (S-08); its CSV export is marked too."""
+    schemas = {t["name"]: t for t in (await _lists(site, "all"))["tools"]}
+    tool = schemas["activity_list"]
+    assert tool["annotations"]["readOnlyHint"] is True
+    assert TOOL_SCOPES["activity_list"] == "read"
+    page, export = await _calls(
+        site,
+        "all",
+        [("activity_list", {"kind": "pull", "limit": 100}), ("activity_list", {"export_format": "csv"})],
+    )
+    data = _ok(page)
+    Draft202012Validator(tool["outputSchema"]).validate(data)
+    assert list(data)[:2] == ["provenance", "untrusted"]
+    assert "events[].detail" in data["untrusted"]["fields"]
+    planted = [e for e in data["events"] if e["summary"].startswith("Sync of planted")]
+    assert [e["detail"] for e in planted] == [escape(JOB_ERROR)]
+    _assert_not_forged(_text(page))
+    exported = _ok(export)
+    assert exported["export"].startswith("at,kind,")
+    assert "export" in exported["untrusted"]["fields"]
+    _assert_not_forged(_text(export))
 
 
 async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, str]) -> None:

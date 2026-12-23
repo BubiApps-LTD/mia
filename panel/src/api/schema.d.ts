@@ -305,6 +305,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Activity
+         * @description One page of who did what and when, newest first.
+         */
+        get: operations["listActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/activity/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Activity
+         * @description Every event that matches the filters as CSV or JSON lines, newest first.
+         */
+        get: operations["exportActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin-setup/{link_id}": {
         parameters: {
             query?: never;
@@ -2449,6 +2489,125 @@ export interface components {
             pending_approval: number;
             /** Proposals */
             proposals: components["schemas"]["ProposalListItem"][];
+        };
+        /** ActivityCall */
+        ActivityCall: {
+            /**
+             * Arguments
+             * @description The redacted argument summary; null when the caller may not see it.
+             */
+            arguments?: string | null;
+            /** At */
+            at: string;
+            /**
+             * Error
+             * @description The error the agent saw; null on success or hidden.
+             */
+            error?: string | null;
+            /**
+             * Summary
+             * @description The tool name and validated identifiers only.
+             */
+            summary: string;
+            /**
+             * Tool
+             * @description The tool name the agent called; untrusted (S-08).
+             */
+            tool: string;
+        };
+        /** ActivityEvent */
+        ActivityEvent: {
+            /**
+             * Actor
+             * @description 'Admin', 'MIA' or the agent token's name (untrusted, S-08).
+             */
+            actor: string;
+            /**
+             * Actor Kind
+             * @enum {string}
+             */
+            actor_kind: "admin" | "agent" | "mia";
+            /**
+             * At
+             * @description ISO 8601 UTC; a session's last call.
+             */
+            at: string;
+            /**
+             * Call Count
+             * @description A session's number of calls.
+             */
+            call_count?: number | null;
+            /**
+             * Calls
+             * @description A session's newest calls first.
+             */
+            calls?: components["schemas"]["ActivityCall"][];
+            /**
+             * Detail
+             * @description Agent, human or source text: untrusted (S-08).
+             */
+            detail?: string | null;
+            /**
+             * Error
+             * @description True for a failed pull, call or step.
+             * @default false
+             */
+            error: boolean;
+            /**
+             * Error Count
+             * @description A session's calls that ended in an error.
+             */
+            error_count?: number | null;
+            /**
+             * Event Id
+             * @description Stable within its kind; never a token, session or link ID.
+             */
+            event_id: string;
+            /**
+             * First At
+             * @description A session's first call.
+             */
+            first_at?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "agent" | "action" | "memory" | "pull" | "publish" | "write_setting" | "token" | "sign_in" | "human_link";
+            /**
+             * Projects
+             * @description The projects the event belongs to; empty = installation-wide or project unknown.
+             */
+            projects: components["schemas"]["ActivityProject"][];
+            /**
+             * Summary
+             * @description Built from kinds, statuses and validated identifiers only.
+             */
+            summary: string;
+            /**
+             * Token Id
+             * @description The agent token; null when not the caller's to see.
+             */
+            token_id?: string | null;
+        };
+        /** ActivityPage */
+        ActivityPage: {
+            /** Events */
+            events: components["schemas"]["ActivityEvent"][];
+            /**
+             * Next Cursor
+             * @description Pass it as cursor for the next, older page; null at the end.
+             */
+            next_cursor: string | null;
+        };
+        /** ActivityProject */
+        ActivityProject: {
+            /**
+             * Name
+             * @description Typed by a person: untrusted (S-08).
+             */
+            name: string;
+            /** Project Id */
+            project_id: string;
         };
         /** AdminPassword */
         AdminPassword: {
@@ -5543,6 +5702,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listActivity: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+                project?: string | null;
+                kind?: ("agent" | "action" | "memory" | "pull" | "publish" | "write_setting" | "token" | "sign_in" | "human_link") | null;
+                actor?: ("admin" | "agent" | "mia") | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportActivity: {
+        parameters: {
+            query: {
+                format: "csv" | "jsonl";
+                project?: string | null;
+                kind?: ("agent" | "action" | "memory" | "pull" | "publish" | "write_setting" | "token" | "sign_in" | "human_link") | null;
+                actor?: ("admin" | "agent" | "mia") | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                    "text/csv": unknown;
                 };
             };
             /** @description Validation Error */

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from mia import __version__
 from mia.panel_api import (
     actions,
+    activity,
     admin_setup_page,
     agents,
     auth,
@@ -79,6 +80,8 @@ router.include_router(data.router)
 router.include_router(settings.router)
 # P2.12: the MCP tab (tokens: create, list, revoke; recent calls); wizard step 8 uses the same routes.
 router.include_router(agents.router)
+# P24.03: the Activity page (one stream of agent, human, memory, source and access events; export).
+router.include_router(activity.router)
 # P10.02: the MCP tab's OAuth section (pre-registered clients, the DCR switch, live grants).
 router.include_router(oauth_clients.router)
 # P8.01: GitHub connections (fine-grained PATs) and the project ↔ repo binding; wizard step 7 uses them.

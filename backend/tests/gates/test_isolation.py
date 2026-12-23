@@ -672,6 +672,95 @@ def test_audit_tools_keep_a_restricted_token_to_its_own_calls(tmp_path: Path) ->
     engine.dispose()
 
 
+def test_activity_keeps_a_restricted_token_to_its_projects_and_access_events_to_admin(tmp_path: Path) -> None:
+    """P24.03 (U-09, X-23): ``activity_list`` gives a token restricted to project A no event of project B and
+    no "project unknown" call (recorded before the audit kept projects); a ``read`` token sees no sign-in,
+    token, write-setting or human-link event and no argument of another token's call, an ``admin`` token all
+    of them.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import insert
+
+    from mia.mcp.admin_tools import ActivityToolService
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.reader import Caller, ReadError
+    from mia.mcp.tokens import TokenStore
+    from mia.state.migrations import open_state
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import human_links, mcp_calls, panel_sessions, write_setting_events
+
+    engine = open_state(tmp_path / "state.sqlite")
+    store = ProjectStore(engine)
+    store.create_project("One", project_id="p1")
+    store.create_project("Two", project_id="p2")
+    audit = AuditLog(engine)
+    t0 = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
+    for minute, (token, project, secret) in enumerate(
+        (("tok-a", "p1", "SELECT a_only"), ("tok-b", "p2", "SELECT b_only"), ("tok-c", "p1", "SELECT c_only"))
+    ):
+        audit.record(
+            tool="sql_query",
+            arguments={"project": project, "sql": secret},
+            token_id=token,
+            duration_ms=1,
+            called_at=t0 + timedelta(minutes=20 * minute),
+            project=project,
+        )
+    at = "2026-12-21T12:00:00Z"
+    with engine.begin() as conn:  # a call recorded before revision 0044: project unknown
+        conn.execute(
+            insert(mcp_calls).values(
+                called_at=at,
+                token_id="tok-a",  # noqa: S106 - a token ID
+                tool="sql_query",
+                arguments='{"project": "p2"}',
+                duration_ms=1,
+            )
+        )
+        conn.execute(
+            insert(write_setting_events).values(at=at, actor="panel:s1", setting="writes", value="1")
+        )
+        conn.execute(
+            insert(panel_sessions).values(
+                session_id="s1", token_hash="h" * 64, created_at=at, last_seen_at=at, expires_at=at
+            )
+        )
+        conn.execute(
+            insert(human_links).values(
+                link_hash="f" * 64, purpose="credential", principal="tok-a", project_id="p1", created_at=at,
+                expires_at=at, used_at=at, outcome="saved_and_tested",
+            )
+        )  # fmt: skip
+    TokenStore(engine).create("laptop", scopes=["read"], projects=["p1"])
+    service = ActivityToolService(lambda: engine)
+
+    a_read = service.list(Caller("tok-a", ("read",), ("p1",)), limit=100)
+    assert {p.project_id for e in a_read.events for p in e.projects} == {"p1"}
+    assert all(e.projects for e in a_read.events)  # no "project unknown" or installation-wide event
+    assert not {e.kind for e in a_read.events} & {"sign_in", "token", "write_setting", "human_link"}
+    dumped = a_read.model_dump_json()
+    assert "b_only" not in dumped
+    assert "c_only" not in dumped  # another token's call: tool name and time only
+    assert "a_only" in dumped  # its own arguments
+    with pytest.raises(ReadError, match="project"):
+        service.list(Caller("tok-a", ("read",), ("p1",)), project="p2")
+
+    a_admin = service.list(Caller("tok-a", ("read", "admin"), ("p1",)), limit=100)
+    assert {p.project_id for e in a_admin.events for p in e.projects} == {"p1"}
+    assert "b_only" not in a_admin.model_dump_json()
+    assert {"token", "human_link"} <= {e.kind for e in a_admin.events}  # its project's access events
+
+    every_read = service.list(Caller("tok-x", ("read",), None), limit=100)
+    assert not {e.kind for e in every_read.events} & {"sign_in", "token", "write_setting", "human_link"}
+    assert not [w for w in ("a_only", "b_only", "c_only") if w in every_read.model_dump_json()]
+    every = service.list(Caller("tok-x", ("read", "admin"), None), limit=100)
+    assert {"sign_in", "token", "write_setting", "human_link", "agent"} <= {e.kind for e in every.events}
+    assert all(w in every.model_dump_json() for w in ("a_only", "b_only", "c_only"))
+    assert any(not e.projects for e in every.events if e.kind == "agent")  # project unknown, admin only
+    engine.dispose()
+
+
 def test_token_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
     """P17.20 (U-09): agent tokens serve every project, so ``tokens_list`` and ``token_revoke`` refuse a token
     restricted to projects before reading or changing ``mcp_tokens``: it would see or revoke another

@@ -1196,3 +1196,95 @@ def test_a_memory_write_of_a_vault_value_is_refused_and_never_echoed(
         assert leaks(texts, [canary]) == []
     finally:
         REDACTOR.clear()
+
+
+# --- the Activity stream and its export (P24.03) ------------------------------------------------------------
+
+
+def test_activity_and_its_export_hold_no_token_session_id_or_link_secret(tmp_path: Path) -> None:
+    """``activity_list`` and ``GET /api/activity/export`` (P24.03, U-08): a token, its hash, a panel session
+    ID and a human link's clear ID or hash never appear in a page or an export, for the panel or any token;
+    a panel actor is "Admin", a link is its purpose."""
+    import hashlib
+    import re
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import insert, select
+
+    from mia.manage.activity import activity_events, render_export
+    from mia.mcp.admin_tools import ActivityToolService
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.reader import Caller
+    from mia.mcp.tokens import TokenStore
+    from mia.state.human_links import HumanLinkStore
+    from mia.state.migrations import open_state
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import action_events, action_proposals, mcp_tokens, panel_sessions, proposal_actions
+
+    engine = open_state(tmp_path / "state.sqlite")
+    ProjectStore(engine).create_project("One", project_id="p1")
+    ProjectStore(engine).add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    issued = TokenStore(engine).create("laptop", scopes=["read", "propose"], projects=["p1"])
+    now = datetime.now(UTC)
+    links = HumanLinkStore(engine)
+    link = links.create(
+        "credential", principal=issued.info.token_id, subject="conn-g", project_id="p1", now=now
+    )
+    assert links.consume(link.link_id, purpose="credential", now=now) is not None
+    links.record_outcome(link.link_id, "saved_and_tested")
+    session_id = "sess-" + "q" * 40
+    cookie_hash = hashlib.sha256(b"cookie value").hexdigest()
+    at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    with engine.begin() as conn:
+        conn.execute(
+            insert(panel_sessions).values(
+                session_id=session_id, token_hash=cookie_hash, created_at=at, last_seen_at=at, expires_at=at
+            )
+        )
+        conn.execute(
+            insert(action_proposals).values(
+                proposal_id="prop_1", project_id="p1", token_id=issued.info.token_id, rationale="r",
+                evidence="[]", created_at=at, expires_at=at,
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(proposal_actions).values(
+                action_id="act_1", proposal_id="prop_1", seq=1, project_id="p1", connection_id="conn-g",
+                source="google_ads", entity="campaign/1", entity_kind="campaign", campaign_id="1",
+                action_type="set_status", params="{}", before_state="{}", after_state="{}", inverse="{}",
+                warnings="[]", live_read_at=at, payload_digest="d" * 64, status="rejected", updated_at=at,
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(action_events).values(
+                action_id="act_1", at=at, from_status="pending_approval", to_status="rejected",
+                actor=f"panel:{session_id}", detail="not now", reason_code="not_now",
+            )
+        )  # fmt: skip
+        token_hash = conn.execute(select(mcp_tokens.c.token_hash)).scalar_one()
+    AuditLog(engine).record(
+        tool="project_overview",
+        arguments={"project": "p1"},
+        token_id=issued.info.token_id,
+        duration_ms=1,
+        called_at=now - timedelta(minutes=1),
+        project="p1",
+    )
+    service = ActivityToolService(lambda: engine)
+    texts = [
+        "".join(render_export(activity_events(engine), "csv")),
+        "".join(render_export(activity_events(engine), "jsonl")),
+    ]
+    for caller in (
+        Caller("tok-all", ("read", "admin"), None),
+        Caller(issued.info.token_id, ("read",), ("p1",)),
+    ):
+        for export_format in (None, "csv", "jsonl"):
+            texts.append(service.list(caller, limit=100, export_format=export_format).model_dump_json())
+    everything = "\n".join(texts)
+    assert "Admin" in everything
+    assert "agent token created" in everything.lower()
+    assert re.search(r"mia_[A-Za-z0-9_-]{20,}", everything) is None
+    for leak in (issued.token, token_hash, session_id, cookie_hash, link.link_id, link.link_hash):
+        assert leak not in everything
+    engine.dispose()

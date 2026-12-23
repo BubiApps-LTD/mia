@@ -217,6 +217,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "settings_set",
             "logs_get",
             "mcp_calls_list",
+            "activity_list",  # P24.03
             "tokens_list",
             "token_revoke",
             "mcp_token_create",  # P17.21

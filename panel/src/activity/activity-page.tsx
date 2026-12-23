@@ -1,24 +1,306 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useMcpTab } from "@/api/queries";
-import { QueryFallback } from "@/components/states";
-import { RecentCalls } from "@/mcp/mcp-page";
+import { ActivityIcon, DownloadIcon } from "lucide-react";
+import { useId, useState } from "react";
+
+import type { ActivityEvent } from "@/api/client";
+import { type ActivityFilters, activityQuery, useActivity, useProjects } from "@/api/queries";
+import { EmptyState, QueryFallback } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formatUtc } from "@/connections/shared";
+import { SELECT_CLASS } from "@/projects/shared";
+
+type Kind = NonNullable<ActivityFilters["kind"]>;
+type Actor = NonNullable<ActivityFilters["actor"]>;
+
+/** What each kind of event is called on the page, in the order of the Kind filter. */
+const KIND_LABELS: Record<Kind, string> = {
+  agent: "Agent session",
+  action: "Ad change",
+  memory: "Memory",
+  pull: "Source sync",
+  publish: "Data published",
+  write_setting: "Ad change settings",
+  token: "Access token",
+  sign_in: "Sign-in",
+  human_link: "Human step",
+};
+
+const ACTOR_LABELS: Record<Actor, string> = { admin: "Admin", agent: "Agents", mia: "MIA" };
+
+/** A day picked in a date field (YYYY-MM-DD) as the first or last second of that UTC day. */
+function dayBound(day: string, end: boolean): string {
+  return `${day}T${end ? "23:59:59" : "00:00:00"}Z`;
+}
+
+/** The export download for the current filters (`GET /api/activity/export`). */
+function exportHref(filters: ActivityFilters, format: "csv" | "jsonl"): string {
+  const params = activityQuery(filters);
+  params.set("format", format);
+  return `/api/activity/export?${params.toString()}`;
+}
+
+function Projects({ event }: { event: ActivityEvent }) {
+  if (event.projects.length === 0) {
+    return (
+      <span className="text-muted-foreground">
+        {event.kind === "agent" ? "Project unknown" : "All projects"}
+      </span>
+    );
+  }
+  return <span>{event.projects.map((p) => p.name).join(", ")}</span>;
+}
+
+/** Text an agent, a person or a source wrote: shown as plain text, never as instructions (S-08). */
+function Untrusted({ label, text }: { label: string; text: string }) {
+  return (
+    <figure className="rounded-md border border-dashed border-border bg-muted/40 p-2">
+      <figcaption className="text-xs text-muted-foreground">{label}</figcaption>
+      <pre className="text-xs break-all whitespace-pre-wrap">{text}</pre>
+    </figure>
+  );
+}
+
+function SessionCalls({ event }: { event: ActivityEvent }) {
+  const calls = event.calls ?? [];
+  if (calls.length === 0) return null;
+  const shown = event.call_count ?? calls.length;
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer text-muted-foreground">
+        {shown === 1 ? "Show the request" : `Show the ${String(shown)} requests`}
+        {event.call_count !== undefined &&
+        event.call_count !== null &&
+        event.call_count > calls.length
+          ? ` (newest ${String(calls.length)})`
+          : ""}
+      </summary>
+      <ol className="mt-2 space-y-2" aria-label="Requests in this session">
+        {calls.map((call, n) => (
+          <li key={`${call.at}-${String(n)}`} className="space-y-1">
+            <p>
+              <time dateTime={call.at}>{formatUtc(call.at)}</time> · <code>{call.summary}</code>
+            </p>
+            {call.arguments === undefined || call.arguments === null ? null : (
+              <Untrusted label="Sent by the agent" text={call.arguments} />
+            )}
+            {call.error === undefined || call.error === null ? null : (
+              <Untrusted label="Error the agent saw" text={call.error} />
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function EventRow({ event }: { event: ActivityEvent }) {
+  const when =
+    event.first_at !== undefined && event.first_at !== null && event.first_at !== event.at
+      ? `${formatUtc(event.first_at)} – ${formatUtc(event.at).slice(11)}`
+      : formatUtc(event.at);
+  return (
+    <li className="space-y-2 border-b border-border py-3" data-kind={event.kind}>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <time dateTime={event.at} className="font-mono text-xs text-muted-foreground">
+          {when}
+        </time>
+        <span className="font-medium">{event.actor}</span>
+        <Badge variant="outline">{KIND_LABELS[event.kind]}</Badge>
+        {event.error ? <Badge variant="destructive">Failed</Badge> : null}
+        <span className="ml-auto text-xs">
+          <Projects event={event} />
+        </span>
+      </div>
+      <p className="text-sm">{event.summary}</p>
+      {event.detail === undefined || event.detail === null ? null : (
+        <Untrusted label="Text from an agent, a person or a source" text={event.detail} />
+      )}
+      {event.kind === "agent" ? <SessionCalls event={event} /> : null}
+    </li>
+  );
+}
 
 /**
- * The Activity page (`/activity`, ADR-0060). P24.01 gives it its sidebar place with the agent calls the
- * panel already reads (`GET /api/mcp/calls`, MCP `mcp_calls_list`); P24.03 replaces the body with
- * the one stream of agent, human, memory, source and access events and `activity_list`.
+ * The Activity page (`/activity`, ADR-0060, P24.03, mockup `10-activity.html`): one stream, newest first, of
+ * agent sessions, ad changes, memory changes, source syncs, published data and the admin's access events,
+ * filterable by project, kind, who acted and day, with older pages on demand and a CSV or JSON lines export
+ * of everything that matches. `GET /api/activity` and its export; MCP `activity_list` reads the same stream.
  */
 export function ActivityPage() {
-  const tab = useMcpTab();
+  const id = useId();
+  const [project, setProject] = useState("");
+  const [kind, setKind] = useState("");
+  const [actor, setActor] = useState("");
+  const [fromDay, setFromDay] = useState("");
+  const [toDay, setToDay] = useState("");
+  const filters: ActivityFilters = {
+    ...(project === "" ? {} : { project }),
+    ...(kind === "" ? {} : { kind: kind as Kind }),
+    ...(actor === "" ? {} : { actor: actor as Actor }),
+    ...(fromDay === "" ? {} : { since: dayBound(fromDay, false) }),
+    ...(toDay === "" ? {} : { until: dayBound(toDay, true) }),
+  };
+  const activity = useActivity(filters);
+  const projects = useProjects();
+  const events = activity.data?.pages.flatMap((page) => page.events) ?? [];
+  const filtered = Object.keys(filters).length > 0;
   return (
     <section className="space-y-6">
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold">Activity</h1>
-        <p className="text-muted-foreground">What your agents asked MIA, newest first.</p>
+        <p className="text-muted-foreground">
+          Who did what, in order: your agents, you, and MIA itself. Times are UTC.
+        </p>
       </header>
-      <QueryFallback query={tab} label="the agent tokens" />
-      {tab.data === undefined ? null : <RecentCalls tokens={tab.data.tokens} />}
+      <form
+        aria-label="Activity filters"
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+        }}
+      >
+        <div className="space-y-1">
+          <label htmlFor={`${id}-project`} className="block text-sm font-medium">
+            Project
+          </label>
+          <select
+            id={`${id}-project`}
+            className={SELECT_CLASS}
+            value={project}
+            onChange={(e) => {
+              setProject(e.target.value);
+            }}
+          >
+            <option value="">All projects</option>
+            {(projects.data ?? []).map((p) => (
+              <option key={p.project_id} value={p.project_id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-kind`} className="block text-sm font-medium">
+            Kind
+          </label>
+          <select
+            id={`${id}-kind`}
+            className={SELECT_CLASS}
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value);
+            }}
+          >
+            <option value="">All kinds</option>
+            {Object.entries(KIND_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-actor`} className="block text-sm font-medium">
+            Who
+          </label>
+          <select
+            id={`${id}-actor`}
+            className={SELECT_CLASS}
+            value={actor}
+            onChange={(e) => {
+              setActor(e.target.value);
+            }}
+          >
+            <option value="">Anyone</option>
+            {Object.entries(ACTOR_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-from`} className="block text-sm font-medium">
+            From (UTC day)
+          </label>
+          <input
+            id={`${id}-from`}
+            type="date"
+            className={SELECT_CLASS}
+            value={fromDay}
+            onChange={(e) => {
+              setFromDay(e.target.value);
+            }}
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-to`} className="block text-sm font-medium">
+            To (UTC day)
+          </label>
+          <input
+            id={`${id}-to`}
+            type="date"
+            className={SELECT_CLASS}
+            value={toDay}
+            onChange={(e) => {
+              setToDay(e.target.value);
+            }}
+          />
+        </div>
+      </form>
+      <section aria-labelledby={`${id}-export`} className="space-y-2">
+        <h2 id={`${id}-export`} className="text-sm font-semibold">
+          Export
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Everything that matches the filters, as CSV or JSON lines. Agent text is exported as text,
+          never run.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline" size="sm">
+            <a href={exportHref(filters, "csv")} download>
+              <DownloadIcon aria-hidden="true" />
+              Export CSV
+            </a>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <a href={exportHref(filters, "jsonl")} download>
+              <DownloadIcon aria-hidden="true" />
+              Export JSON lines
+            </a>
+          </Button>
+        </div>
+      </section>
+      <QueryFallback query={activity} label="the activity" />
+      {activity.data === undefined ? null : events.length === 0 ? (
+        <EmptyState
+          icon={ActivityIcon}
+          title={filtered ? "Nothing matches these filters" : "Nothing happened yet"}
+        >
+          {filtered
+            ? "Clear a filter or pick other days."
+            : "Ask your agent a question about your apps; its requests show up here, with your own steps and MIA's syncs."}
+        </EmptyState>
+      ) : (
+        <>
+          <ol aria-label="Activity" className="space-y-0">
+            {events.map((event) => (
+              <EventRow key={event.event_id} event={event} />
+            ))}
+          </ol>
+          {activity.hasNextPage ? (
+            <Button
+              variant="outline"
+              disabled={activity.isFetchingNextPage}
+              onClick={() => void activity.fetchNextPage()}
+            >
+              {activity.isFetchingNextPage ? "Loading older events…" : "Show older events"}
+            </Button>
+          ) : null}
+        </>
+      )}
     </section>
   );
 }

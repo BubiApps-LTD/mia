@@ -55,6 +55,7 @@ from mia.manage.setup import DemoLoader, load_demo
 from mia.manage.write_credentials import store_write_credential
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.admin_tools import (
+    ActivityToolService,
     AuditToolService,
     OAuthToolService,
     OpsToolService,
@@ -674,6 +675,8 @@ def create_app(
         ),
         # P17.19: the Settings > Logs view and the MCP tab's recent calls, through mia.manage.audit
         audit_tools=AuditToolService(lambda: app_state.get("engine"), logs=lambda: log_buffer),
+        # P24.03: the Activity page's stream and export, through mia.manage.activity
+        activity_tools=ActivityToolService(lambda: app_state.get("engine")),
         # P17.20: the Agents page's token list, revoke and bundle, through mia.manage.tokens
         # P17.21: mcp_token_create seals its request under a token reveal link (the vault)
         token_tools=TokenToolService(

@@ -136,6 +136,9 @@ describe("panel copy (P13.14)", () => {
         .filter(
           ({ line }) => !/function formatUtc\(|\btitle\b|`Published \$\{formatUtc\(/.test(line),
         )
+        // P24.03 (P24 binding rule "Times are UTC in one format"): the Activity stream says who did
+        // what and when in UTC, the same times its export and activity_list carry
+        .filter(({ at }) => !at.startsWith("src/activity/"))
         .map(({ at, line }) => `${at}: ${line.trim()}`),
     );
     expect(offending).toEqual([]);

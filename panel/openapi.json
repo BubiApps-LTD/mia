@@ -579,6 +579,248 @@
         "title": "ActionsList",
         "type": "object"
       },
+      "ActivityCall": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The redacted argument summary; null when the caller may not see it.",
+            "title": "Arguments"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The error the agent saw; null on success or hidden.",
+            "title": "Error"
+          },
+          "summary": {
+            "description": "The tool name and validated identifiers only.",
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool name the agent called; untrusted (S-08).",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "tool",
+          "summary"
+        ],
+        "title": "ActivityCall",
+        "type": "object"
+      },
+      "ActivityEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "description": "'Admin', 'MIA' or the agent token's name (untrusted, S-08).",
+            "title": "Actor",
+            "type": "string"
+          },
+          "actor_kind": {
+            "enum": [
+              "admin",
+              "agent",
+              "mia"
+            ],
+            "title": "Actor Kind",
+            "type": "string"
+          },
+          "at": {
+            "description": "ISO 8601 UTC; a session's last call.",
+            "title": "At",
+            "type": "string"
+          },
+          "call_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A session's number of calls.",
+            "title": "Call Count"
+          },
+          "calls": {
+            "description": "A session's newest calls first.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent, human or source text: untrusted (S-08).",
+            "title": "Detail"
+          },
+          "error": {
+            "default": false,
+            "description": "True for a failed pull, call or step.",
+            "title": "Error",
+            "type": "boolean"
+          },
+          "error_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A session's calls that ended in an error.",
+            "title": "Error Count"
+          },
+          "event_id": {
+            "description": "Stable within its kind; never a token, session or link ID.",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "first_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A session's first call.",
+            "title": "First At"
+          },
+          "kind": {
+            "enum": [
+              "agent",
+              "action",
+              "memory",
+              "pull",
+              "publish",
+              "write_setting",
+              "token",
+              "sign_in",
+              "human_link"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "projects": {
+            "description": "The projects the event belongs to; empty = installation-wide or project unknown.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityProject"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "summary": {
+            "description": "Built from kinds, statuses and validated identifiers only.",
+            "title": "Summary",
+            "type": "string"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent token; null when not the caller's to see.",
+            "title": "Token Id"
+          }
+        },
+        "required": [
+          "event_id",
+          "at",
+          "kind",
+          "actor_kind",
+          "actor",
+          "projects",
+          "summary"
+        ],
+        "title": "ActivityEvent",
+        "type": "object"
+      },
+      "ActivityPage": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass it as cursor for the next, older page; null at the end.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "events",
+          "next_cursor"
+        ],
+        "title": "ActivityPage",
+        "type": "object"
+      },
+      "ActivityProject": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Typed by a person: untrusted (S-08).",
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "ActivityProject",
+        "type": "object"
+      },
       "AdminPassword": {
         "additionalProperties": false,
         "properties": {
@@ -9742,6 +9984,313 @@
         "tags": [
           "panel",
           "actions"
+        ]
+      }
+    },
+    "/api/activity": {
+      "get": {
+        "description": "One page of who did what and when, newest first.",
+        "operationId": "listActivity",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "agent",
+                    "action",
+                    "memory",
+                    "pull",
+                    "publish",
+                    "write_setting",
+                    "token",
+                    "sign_in",
+                    "human_link"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "admin",
+                    "agent",
+                    "mia"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Activity",
+        "tags": [
+          "panel",
+          "activity"
+        ]
+      }
+    },
+    "/api/activity/export": {
+      "get": {
+        "description": "Every event that matches the filters as CSV or JSON lines, newest first.",
+        "operationId": "exportActivity",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csv",
+                "jsonl"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "agent",
+                    "action",
+                    "memory",
+                    "pull",
+                    "publish",
+                    "write_setting",
+                    "token",
+                    "sign_in",
+                    "human_link"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "admin",
+                    "agent",
+                    "mia"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {},
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Activity",
+        "tags": [
+          "panel",
+          "activity"
         ]
       }
     },

@@ -103,11 +103,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mia import __version__
 from mia.mcp.action_tools import ActionToolService, register_action_tools
 from mia.mcp.admin_tools import (
+    ActivityToolService,
     AuditToolService,
     OAuthToolService,
     OpsToolService,
     SettingsToolService,
     TokenToolService,
+    register_activity_tools,
     register_admin_tools,
     register_audit_tools,
     register_oauth_tools,
@@ -222,6 +224,21 @@ def _error_text(result: CallToolResult | InputRequiredResult) -> str | None:
     return text or "error"
 
 
+def _audited_project(arguments: dict[str, Any]) -> str | None:
+    """The call's ``project`` argument for the audit row (P24.03, X-23), only when the token may read it.
+
+    ``AuditLog.record`` then keeps it only if it names an existing project; ``portfolio`` is no project.
+    """
+    project = arguments.get("project")
+    if not isinstance(project, str) or not project or project == PORTFOLIO:
+        return None
+    token = get_access_token()
+    allowed = getattr(token, "projects", ()) if isinstance(token, MiaAccessToken) else ()
+    if allowed is not None and project not in allowed:
+        return None
+    return project
+
+
 class MiaMCPServer(MCPServer):
     """``MCPServer`` with deterministic list methods (ordered by name) and audited tool calls."""
 
@@ -322,6 +339,7 @@ class MiaMCPServer(MCPServer):
         log = self.audit() if self.audit is not None else None
         if log is None:
             return
+        project = _audited_project(arguments)
         duration_ms = round((time.perf_counter() - started) * 1000)
         try:
             await anyio.to_thread.run_sync(
@@ -333,6 +351,7 @@ class MiaMCPServer(MCPServer):
                     duration_ms=duration_ms,
                     row_count=row_count,
                     error=error,
+                    project=project,
                 )
             )
         except Exception:
@@ -367,6 +386,7 @@ def build_server(
     unassigned: UnassignedToolService | None = None,
     settings: SettingsToolService | None = None,
     audit_tools: AuditToolService | None = None,
+    activity_tools: ActivityToolService | None = None,
     token_tools: TokenToolService | None = None,
     oauth_tools: OAuthToolService | None = None,
     ops_tools: OpsToolService | None = None,
@@ -423,6 +443,8 @@ def build_server(
         register_admin_tools(server, settings)
     if audit_tools is not None:
         register_audit_tools(server, audit_tools)
+    if activity_tools is not None:
+        register_activity_tools(server, activity_tools)
     if token_tools is not None:
         register_token_tools(server, token_tools)
     if oauth_tools is not None:

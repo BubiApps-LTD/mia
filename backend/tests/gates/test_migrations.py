@@ -255,3 +255,34 @@ def test_older_rejections_upgrade_with_null_reason_codes(tmp_path: Path) -> None
         assert conn.execute("SELECT decision_note, decision_code FROM memory_proposals").fetchall() == [
             ("wrong note", None)
         ]
+
+
+# --- 4. revision 0044 (P24.03, X-23): calls audited before it read "project unknown" ------------------------
+
+
+def test_older_calls_upgrade_with_a_null_project(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0043")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        assert "project_id" not in {row[1] for row in conn.execute('PRAGMA table_info("mcp_calls")')}
+        _insert_minimal(
+            conn,
+            "mcp_calls",
+            {"called_at": "2026-12-01T09:00:00Z", "tool": "sql_query", "arguments": '{"project": "p1"}'},
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    upgrade_engine(engine)  # a second upgrade is a no-op
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT tool, arguments, project_id FROM mcp_calls").fetchall() == [
+            ("sql_query", '{"project": "p1"}', None)
+        ]

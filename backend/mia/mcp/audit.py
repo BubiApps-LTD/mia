@@ -12,6 +12,10 @@ token ID is stored. Before a row is written, the argument summary and the error 
 redactor (S-01), so a credential value the vault knows is replaced by ``[REDACTED]`` even if an agent pasted
 it into an argument. Text other than the SQL is shortened (``TEXT_MAX`` characters per value, ``LIST_MAX``
 items per list) so that one call cannot flood the table; the SQL text is kept whole up to ``SQL_MAX``.
+
+The call's project (revision 0044, P24.03, X-23) is stored only once validated: the ``project`` argument the
+server passes (only when the token may read that project, ``mia.mcp.server``) must name an existing project;
+anything else (no project, ``portfolio``, an unknown or foreign name) is stored as NULL, "project unknown".
 """
 
 import json
@@ -22,7 +26,7 @@ from typing import Any, Final
 
 from sqlalchemy import Engine, insert, select
 
-from mia.state.schema import mcp_calls, mcp_tokens
+from mia.state.schema import mcp_calls, mcp_tokens, projects
 from mia.vault.redact import REDACTOR, Redactor
 
 FULL_TEXT_ARGUMENTS: Final = frozenset({"sql"})
@@ -49,6 +53,7 @@ class CallRecord:
     duration_ms: int
     row_count: int | None
     error: str | None
+    project_id: str | None = None
 
 
 def _iso(moment: datetime) -> str:
@@ -115,8 +120,9 @@ class AuditLog:
         row_count: int | None = None,
         error: str | None = None,
         called_at: datetime | None = None,
+        project: str | None = None,
     ) -> int:
-        """Store one call; returns its ``call_id``."""
+        """Store one call; returns its ``call_id``. ``project`` is kept only when it names a project."""
         row = {
             "called_at": _iso(called_at if called_at is not None else self._clock()),
             "token_id": token_id,
@@ -127,6 +133,11 @@ class AuditLog:
             "error": None if error is None else _shorten(self._redactor.redact(error), ERROR_MAX),
         }
         with self._engine.begin() as conn:
+            if isinstance(project, str) and project:
+                known = conn.execute(
+                    select(projects.c.project_id).where(projects.c.project_id == project)
+                ).scalar_one_or_none()
+                row["project_id"] = known
             result = conn.execute(insert(mcp_calls).values(**row))
             key = result.inserted_primary_key
             if key is None:  # pragma: no cover - SQLite always reports the rowid
@@ -161,6 +172,7 @@ class AuditLog:
                 duration_ms=r["duration_ms"],
                 row_count=r["row_count"],
                 error=r["error"],
+                project_id=r["project_id"],
             )
             for r in rows
         ]

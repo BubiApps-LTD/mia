@@ -74,6 +74,7 @@ TOOLS: tuple[str, ...] = (
     "settings_set",
     "logs_get",
     "mcp_calls_list",
+    "activity_list",
     "tokens_list",
     "token_revoke",
     "mcp_bundle_get",
@@ -141,7 +142,8 @@ and the installation tools ``system_doctor``, ``backup_create`` and ``backups_li
 ``memory_log``, ``memory_archive``, ``memory_restore``, ``memory_revert`` and ``memory_delete`` (P18.13)
 with ``memory_import`` (P19.07, ``mia.mcp.memory_write_tools.MEMORY_WRITE_TOOLS``) and the memory settings
 tools ``memory_settings_get`` and ``memory_settings_set`` (P19.05,
-``mia.mcp.memory_tools.MEMORY_SETTINGS_TOOLS``)."""
+``mia.mcp.memory_tools.MEMORY_SETTINGS_TOOLS``) and the Activity stream ``activity_list`` (P24.03,
+``mia.mcp.admin_tools.ACTIVITY_TOOLS``, scope ``read``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),

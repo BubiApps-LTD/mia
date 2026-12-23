@@ -403,6 +403,8 @@ mcp_calls = Table(
     Column("duration_ms", Integer, nullable=False),
     Column("row_count", Integer),  # rows returned on a result page; NULL for other results
     Column("error", Text),  # the error the agent saw; NULL on success
+    # revision 0044 (P24.03, X-23): the call's validated ``project`` argument; NULL = none or project unknown
+    Column("project_id", Text),
     Index("ix_mcp_calls_token_id", "token_id", "call_id"),
 )
 

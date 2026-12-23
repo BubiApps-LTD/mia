@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import {
   type ActionsList,
+  type ActivityPage,
   type AuthStatus,
   type ConnectionDetail,
   type ConnectionSummary,
@@ -478,6 +479,43 @@ export function useMcpTab() {
     queryFn: async (): Promise<McpTab> => {
       const { data, error } = await client.GET("/api/mcp");
       if (data === undefined) throw new Error(errorMessage(error, "The MCP tab is not available."));
+      return data;
+    },
+  });
+}
+
+/** The Activity page's filters (P24.03): every one optional; `since`/`until` are ISO 8601 UTC times. */
+export interface ActivityFilters {
+  project?: string;
+  kind?: ActivityPage["events"][number]["kind"];
+  actor?: ActivityPage["events"][number]["actor_kind"];
+  since?: string;
+  until?: string;
+}
+
+/** The query string of the Activity filters, set values only, in a fixed order (list and export alike). */
+export function activityQuery(filters: ActivityFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const key of ["project", "kind", "actor", "since", "until"] as const) {
+    const value = filters[key];
+    if (value !== undefined && value !== "") params.set(key, value);
+  }
+  return params;
+}
+
+/** The Activity stream (`GET /api/activity`), newest first, one page per "Show older" (cursor). */
+export function useActivity(filters: ActivityFilters) {
+  const client = useApi();
+  return useInfiniteQuery({
+    queryKey: ["activity", filters] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: ActivityPage) => last.next_cursor,
+    queryFn: async ({ pageParam }): Promise<ActivityPage> => {
+      const { data, error } = await client.GET("/api/activity", {
+        params: { query: { ...filters, ...(pageParam === null ? {} : { cursor: pageParam }) } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The activity is not available."));
       return data;
     },
   });
