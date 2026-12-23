@@ -208,7 +208,7 @@ case "$mode" in
     changed_has '^(site/|docs/assets/brand/|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
       && run "site:check" $G site:check
     # P25.01 (ADR-0061): README and landing media, their generators, the brand tokens, the panel and the demo.
-    changed_has '^(docs/assets/|README\.md|site/src/content/docs/index\.mdx|site/(public/)?recordings/|infra/scripts/(session_recording|readme_hero|readme_figures|media|brand_build|forbidden_names)\.py|infra/scripts/forbidden-names|panel/src/|backend/mia/demo/)' \
+    changed_has '^(docs/assets/|README\.md|site/src/content/docs/index\.mdx|site/(public/)?recordings/|infra/scripts/(session_recording|readme_hero|readme_figures|video|media|brand_build|forbidden_names)\.py|infra/scripts/forbidden-names|panel/src/|backend/mia/demo/)' \
       && run "media:check" $G media:check
     # P22 root cause: a test or fixture that spells a demo app name passed K1 (the task's own tests only) and turned
     # K2 red; a change under the name guard's caller roots, or to the name constants, runs that guard in K1.

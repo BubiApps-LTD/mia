@@ -1,0 +1,5 @@
+# Renders and staged copies (P25.07): rebuilt by `python3 infra/scripts/video.py render`, never committed.
+build/
+*/assets/
+*/renders/
+*/.hyperframes/

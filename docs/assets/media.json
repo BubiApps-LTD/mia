@@ -547,6 +547,85 @@
    },
    "readme": true,
    "alt": "MIA's Memory page for a demo project: the decisions note the agent saved, with its revision, author and the decision it holds."
+  },
+  {
+   "id": "video-demo",
+   "files": {
+    "film": "docs/assets/video/demo/index.html",
+    "captions": "docs/assets/video/captions.json"
+   },
+   "transcript": "docs/assets/recordings/REC-2.json",
+   "inputs": {
+    "docs/assets/recordings/REC-0.json": "sha256:6b3099544682999e24f944e7fdb966fd71134d7f967acaeb854fd9a8944306d4",
+    "docs/assets/recordings/REC-2.json": "sha256:37ca49e34414e5626b2390a9bd583205a9639766c886c83fc751c351cf874ed1",
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
+    "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
+    "docs/assets/readme/panel-memory-dark.png": "sha256:c08e8a8b20bca54d5f11d15da7e1fb8d0149d5c0e86fdb31b610e19d85a3337e",
+    "docs/assets/readme/panel-approvals-dark.png": "sha256:266f3d6726011f9d13e6a69b6ec9a8de4c0b053b0012b271081ff63409dd9bb8",
+    "docs/assets/readme/sources-dark.svg": "sha256:025297b8513997393fb0f9e4245e915b96d7c2ecbfee58d3c1c00863368f9eab",
+    "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f",
+    "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
+    "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
+   },
+   "claims": [
+    "Release 4.12.0 broke the trial button on Android."
+   ],
+   "renders": {
+    "mp4": "docs/assets/video/build/demo.mp4",
+    "seconds": [
+     60,
+     90
+    ],
+    "budget_bytes": 10485760,
+    "upload": "owner action: a GitHub release asset"
+   },
+   "alt": "An 80 s silent film recorded on MIA's demo data: an agent sets MIA up, finds why Saffron Ladder earns less (release 4.12.0 broke the Android trial button), saves a decision to memory and waits for the admin's approval of a paused campaign.",
+   "generator": "python3 infra/scripts/video.py",
+   "kind": "video",
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 26,
+    "phone": 26
+   },
+   "renderer": "hyperframes@0.10.46 (HYPERFRAMES_NO_TELEMETRY=1)"
+  },
+  {
+   "id": "video-loop",
+   "files": {
+    "loop": "docs/assets/video/loop15/index.html"
+   },
+   "transcript": "docs/assets/recordings/REC-1.json",
+   "inputs": {
+    "docs/assets/recordings/REC-1.json": "sha256:a4a91b173411245c73d803a28e4c1bd69633df847ae960328655202c5d3ac7d0",
+    "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
+    "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c"
+   },
+   "claims": [
+    "Saffron Ladder made about 4,210 EUR net in July and 3,331 EUR in September"
+   ],
+   "renders": {
+    "mp4": "docs/assets/video/build/loop15.mp4",
+    "poster": "docs/assets/video/build/loop15-poster.png",
+    "seconds": [
+     15,
+     15
+    ],
+    "budget_bytes": 3145728,
+    "upload": "owner action: a GitHub release asset"
+   },
+   "alt": "A 15 s loop: the agent asks MIA why Saffron Ladder earns less, reads four tables and finds it made about 4,210 EUR in July and 3,331 EUR in September 2026.",
+   "generator": "python3 infra/scripts/video.py",
+   "kind": "video",
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 26,
+    "phone": 26
+   },
+   "renderer": "hyperframes@0.10.46 (HYPERFRAMES_NO_TELEMETRY=1)"
   }
  ]
 }

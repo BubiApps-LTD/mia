@@ -368,7 +368,7 @@ pnpm -C panel budget
 ### Tasks
 - [x] ⛓P25.01,P25.02,P24.04,P24.05 **P25.04 — Section visuals from recordings and the scripted panel walk (J-35).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2504).
 - [ ] ⛓P21.06,P22.07,P23.01,P24.01,P24.02,P24.03,P24.04,P24.05,P24.06,P24.07,P24.08,P24.09,P25.02,P25.03,P25.04,P25.05,P20.07,P23.04,P25.07,P25.08 **P25.06 — README swap behind the truth gate (last README change of the round).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2506).
-- [ ] ⛓P25.02,P25.04 **P25.07 — Video (60–90 s) and a 15 s loop from real recordings and the panel.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2507).
+- [x] ⛓P25.02,P25.04 **P25.07 — Video (60–90 s) and a 15 s loop from real recordings and the panel.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2507).
 - [ ] ⛓P25.03,P25.05,P25.07 **P25.08 — Site landing, comparison page, `llms.txt` and the MCP registry file.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2508).
 - [ ] ⛓P25.06,P25.08 **P25.09 — Launch kit: description, topics, directory checklist and fact skeletons (nothing sent).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2509).
 - [ ] ⏸M43 ⛓P25.06 **P25.10 — Apply the owner's picks of approval point 2.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2510).

@@ -12,7 +12,8 @@ appear verbatim in the transcript or an input, and in every file of the asset); 
 `min_font_px` ({"desktop": px, "phone": px}: smallest font-size x display width / viewBox width); `alt`; and
 optionally `display_px` ({"desktop": 838, "phone": 324} by default), `kind` ("screenshot": an input drift
 is a warning unless --strict, so a CSS fix does not wait for a capture run; K2 runs --strict; a screenshot has no
-re-render check, its capture spec asserts the state), `fold` (true: the asset loads on the README's first screen)
+re-render check, its capture spec asserts the state; "video": a HyperFrames project from video.py, P25.07, whose
+renders are git-ignored and named under `renders`), `fold` (true: the asset loads on the README's first screen)
 and `readme` (true: a README asset, counted in the README total before the README references it; P25.04).
 
 The check fails on: an image the README or the landing references that is not in the manifest, or a manifest
@@ -239,6 +240,9 @@ def _renderers(root, entry):
         import readme_figures
         name = words[words.index('--name') + 1] if '--name' in words else None
         return readme_figures.expected(root, name)
+    if script.endswith('video.py'):
+        import video
+        return {rel: text for rel, text in video.expected(root).items() if rel in entry['files'].values()}
     if entry.get('kind') == 'screenshot':
         return {}  # a browser capture: its spec asserts the state; the input hashes say when it is stale
     if script.endswith('brand_build.py'):
@@ -497,6 +501,13 @@ def problems(root=REPO, strict=False):
             figures = (words[words.index('--name') + 1],) if '--name' in words else readme_figures.NAMES
             try:
                 found += readme_figures.problems(root, figures)
+            except (OSError, KeyError, ValueError, SystemExit) as e:
+                found.append(f'{MANIFEST}: "{aid}" cannot be checked ({e})')
+        # the video's own rules: quoted captions, still vendor marks, no audio, and the renders that exist (P25.07)
+        if 'video.py' in (a['generator'] or '') and 'captions' in a['files']:
+            import video
+            try:
+                found += video.problems(root)
             except (OSError, KeyError, ValueError, SystemExit) as e:
                 found.append(f'{MANIFEST}: "{aid}" cannot be checked ({e})')
         # claims, transcript tools and hygiene
