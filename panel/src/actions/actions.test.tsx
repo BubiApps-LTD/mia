@@ -14,7 +14,7 @@ import {
   setCsrfToken,
   type WriteSettings,
 } from "@/api/client";
-import { masterOffCallout } from "@/actions/inbox";
+import { decisionsText, masterOffCallout } from "@/actions/inbox";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -504,6 +504,43 @@ describe("Approvals pages past the first 50 proposals (P24.21)", () => {
     expect(within(kinds).getByRole("button", { name: "Ad changes 3+" })).toBeInTheDocument();
     // the memory edits are all loaded: their count is exact
     expect(within(kinds).getByRole("button", { name: "Memory edits 1" })).toBeInTheDocument();
+  });
+
+  it("says the summary is a lower bound while older pages of manual changes wait (P24.46)", async () => {
+    // 51 proposals each needing a manual change: the chips said '50+' but the summary said exactly 50
+    const server = new FakeActions();
+    server.pending = 1;
+    server.setStatus("act_pause", "manual_required");
+    server.setStatus("act_cut", "manual_required");
+    server.older = { proposals: [], pending_approval: 1, next_before: null };
+    renderPanel(server, "/actions");
+    await screen.findByRole("list", { name: "Inbox" });
+    expect(
+      await screen.findByText("4+ decisions wait for you: 3+ ad changes and 1 memory edit."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^4 decisions wait/)).not.toBeInTheDocument();
+    // once every page is loaded, the count is exact again
+    fireEvent.click(screen.getByRole("button", { name: "Show older ad changes" }));
+    expect(
+      await screen.findByText("4 decisions wait for you: 3 ad changes and 1 memory edit."),
+    ).toBeInTheDocument();
+  });
+
+  it("words every summary count as a lower bound only while older pages wait (P24.46)", () => {
+    expect(decisionsText(50, 0, 0, true)).toBe("50+ decisions wait for you: 50+ ad changes.");
+    expect(decisionsText(1, 1, 1, true)).toBe(
+      "2+ decisions wait for you: 1+ ad changes and 1 memory edit. 1+ more changes are being sent or checked.",
+    );
+    expect(decisionsText(0, 0, 50, true)).toBe(
+      "No loaded decision waits for you. 50+ changes are being sent or checked.",
+    );
+    expect(decisionsText(0, 0, 0, true)).toBeNull();
+    expect(decisionsText(1, 0, 1)).toBe(
+      "1 decision waits for you: 1 ad change. 1 more change is being sent or checked.",
+    );
+    expect(decisionsText(0, 0, 2)).toBe(
+      "No decision waits for you. 2 changes are being sent or checked.",
+    );
   });
 
   it("offers no older page when the list fits on one page", async () => {

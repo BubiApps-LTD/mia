@@ -171,7 +171,13 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
   const waiting =
     list.data === undefined
       ? null
-      : decisionsText(list.data.pending_approval + manual, heldCount, inProgress);
+      : decisionsText(
+          list.data.pending_approval + manual,
+          heldCount,
+          inProgress,
+          // P24.46: older pages may hold more manual changes, so the summary says "50+" like the chips
+          view === "open" && list.hasNextPage,
+        );
   const base: InboxSearch = {
     ...(view === "history" ? { view: "history" as const } : {}),
     ...(kind === "all" ? {} : { kind }),

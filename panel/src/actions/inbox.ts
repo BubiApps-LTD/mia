@@ -219,31 +219,40 @@ export function actorName(actor: string, proposedBy: string): string {
   return "MIA";
 }
 
-function plural(n: number, one: string, many: string): string {
-  return `${String(n)} ${n === 1 ? one : many}`;
+function plural(n: number, one: string, many: string, atLeast = false): string {
+  // P24.46: a count read from the loaded pages only is a lower bound, "50+ ad changes"
+  return atLeast ? `${String(n)}+ ${many}` : `${String(n)} ${n === 1 ? one : many}`;
 }
 
 /**
  * "4 decisions wait for you: 3 ad changes and 1 memory edit. 1 more change is being sent or checked.";
  * the second sentence names the listed open actions that wait on MIA, so the count adds up to the
- * Pending list (P24.24). Null when nothing is open (the empty state says it).
+ * Pending list (P24.24). Null when nothing is open (the empty state says it). With `morePages`, older
+ * pages of ad changes are not loaded yet, so the ad and in-progress counts read "50+" like the kind
+ * chips (P24.46); the memory edits are all loaded and stay exact.
  */
-export function decisionsText(ads: number, edits: number, inProgress = 0): string | null {
+export function decisionsText(
+  ads: number,
+  edits: number,
+  inProgress = 0,
+  morePages = false,
+): string | null {
   const total = ads + edits;
   if (total <= 0) {
-    return inProgress > 0
-      ? `No decision waits for you. ${plural(inProgress, "change is", "changes are")} being sent or checked.`
-      : null;
+    if (inProgress <= 0) return null;
+    // older pages may still hold a decision, so only the loaded ones are said to have none
+    const none = morePages ? "No loaded decision waits for you." : "No decision waits for you.";
+    return `${none} ${plural(inProgress, "change is", "changes are", morePages)} being sent or checked.`;
   }
   const more =
     inProgress > 0
-      ? `${plural(inProgress, "more change is", "more changes are")} being sent or checked.`
+      ? `${plural(inProgress, "more change is", "more changes are", morePages)} being sent or checked.`
       : null;
   const parts = [
-    ads > 0 ? plural(ads, "ad change", "ad changes") : null,
+    ads > 0 ? plural(ads, "ad change", "ad changes", morePages) : null,
     edits > 0 ? plural(edits, "memory edit", "memory edits") : null,
   ].filter((p): p is string => p !== null);
-  const decisions = `${plural(total, "decision waits", "decisions wait")} for you: ${parts.join(" and ")}.`;
+  const decisions = `${plural(total, "decision waits", "decisions wait", morePages)} for you: ${parts.join(" and ")}.`;
   return more === null ? decisions : `${decisions} ${more}`;
 }
 
