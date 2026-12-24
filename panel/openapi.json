@@ -1572,6 +1572,42 @@
         "title": "BackupUpdate",
         "type": "object"
       },
+      "BackupsState": {
+        "additionalProperties": false,
+        "properties": {
+          "backups": {
+            "$ref": "#/components/schemas/BackupSettings"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackupJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "generation",
+          "backups",
+          "job"
+        ],
+        "title": "BackupsState",
+        "type": "object"
+      },
       "BindingCreate": {
         "additionalProperties": false,
         "properties": {
@@ -16020,6 +16056,27 @@
       }
     },
     "/api/settings/backups": {
+      "get": {
+        "description": "The local backups, the current generation and the newest backup job (``backups_list``'s read): the\npage reads it until a Back up now job is done or failed.",
+        "operationId": "getBackups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupsState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Backups",
+        "tags": [
+          "panel",
+          "settings"
+        ]
+      },
       "put": {
         "description": "How many daily local backups ``<data dir>/backups`` keeps.",
         "operationId": "setBackupSettings",

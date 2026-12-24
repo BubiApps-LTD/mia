@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
-import type { BackupRequest, SettingsState } from "@/api/client";
+import type { BackupJob, BackupRequest, SettingsState } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { Field } from "@/components/form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -118,26 +118,52 @@ function NextBackup({ backups }: { backups: SettingsState["backups"] }) {
   );
 }
 
-function backupOutcome(asked: BackupRequest): { saved: string | null; error: string | null } {
-  const job = asked.job;
-  if (job.status === "failed") return { saved: null, error: job.error ?? asked.note };
+type JobOutcome = { saved: string | null; error: string | null };
+
+function jobOutcome(job: BackupJob, note?: string): JobOutcome {
+  if (job.status === "failed")
+    return { saved: null, error: job.error ?? note ?? "The backup failed." };
   if (job.status === "done" && job.file) return { saved: `Done: ${job.file}`, error: null };
   if (job.status === "running") return { saved: "Backup running", error: null };
   return { saved: "Backup queued", error: null };
 }
 
-/** Back up now (P24.39): the same job as the agent's backup_create, one backup per generation. */
+/** How often the page reads a queued or running Back up now job until it ends (P24 review r1). */
+export const BACKUP_POLL_MS = 1500;
+
+/**
+ * Back up now (P24.39): the same job as the agent's backup_create, one backup per generation. P24 review r1:
+ * while the job is queued or running, the page reads it (`getBackups`, backups_list's read) until it is done
+ * or failed, then shows the outcome and re-reads the archive list.
+ */
 function BackUpNow() {
   const client = useApi();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<{ saved: string | null; error: string | null }>({
-    saved: null,
-    error: null,
+  const [following, setFollowing] = useState(false);
+  const [outcome, setOutcome] = useState<JobOutcome>({ saved: null, error: null });
+  useQuery({
+    queryKey: [...SETTINGS_QUERY_KEY, "backups", "job"] as const,
+    enabled: following,
+    refetchInterval: following ? BACKUP_POLL_MS : false,
+    queryFn: async (): Promise<BackupJob | null> => {
+      const { data, error } = await client.GET("/api/settings/backups");
+      if (data === undefined) throw new Error(errorMessage(error, "The backup job was not read."));
+      const read = data.job ?? null;
+      if (read !== null) {
+        setOutcome(jobOutcome(read));
+        if (read.status === "done" || read.status === "failed") {
+          setFollowing(false);
+          void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
+        }
+      }
+      return read;
+    },
   });
 
   async function run() {
     setBusy(true);
+    setFollowing(false);
     setOutcome({ saved: null, error: null });
     const { data, error: failure } = await client.POST("/api/settings/backups/run");
     setBusy(false);
@@ -145,8 +171,16 @@ function BackUpNow() {
       setOutcome({ saved: null, error: errorMessage(failure, "The backup was not started.") });
       return;
     }
-    setOutcome(backupOutcome(data));
+    const asked: BackupRequest = data;
+    setOutcome(jobOutcome(asked.job, asked.note));
     void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
+    if (asked.job.status === "queued" || asked.job.status === "running") {
+      queryClient.removeQueries({
+        queryKey: [...SETTINGS_QUERY_KEY, "backups", "job"],
+        exact: true,
+      });
+      setFollowing(true);
+    }
   }
 
   return (

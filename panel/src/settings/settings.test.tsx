@@ -37,6 +37,8 @@ class FakeSettings {
     },
     note: "queued in MIA's writer process; backups_list shows its progress",
   };
+  /** P24 review r1: the job each GET /api/settings/backups answers, in order (the last one repeats). */
+  jobReads: (Record<string, unknown> & { status: string; file?: string })[] = [];
   state: SettingsState = {
     public_url: {
       public_url: null,
@@ -170,6 +172,19 @@ class FakeSettings {
         local_url: "http://127.0.0.1:8790",
       };
       return json(this.state.public_url);
+    }
+    if (path === "/api/settings/backups" && request.method === "GET") {
+      // P24 review r1: backups_list's read; each read takes the next job state the test planned
+      const job = this.jobReads.length > 1 ? this.jobReads.shift() : this.jobReads[0];
+      if (job?.status === "done" && job.file) {
+        const file = { name: job.file, size_bytes: 4096, modified_at: "2026-10-31T09:01:00Z" };
+        if (!this.state.backups.files.some((f) => f.name === file.name))
+          this.state.backups = {
+            ...this.state.backups,
+            files: [file, ...this.state.backups.files],
+          };
+      }
+      return json({ generation: 4, backups: this.state.backups, job: job ?? null });
     }
     if (path === "/api/settings/backups") {
       this.state.backups = { ...this.state.backups, keep: (body as { keep: number }).keep };
@@ -590,6 +605,44 @@ describe("settings page", () => {
     fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
     expect(await within(backups).findByText(/the panel is starting/)).toBeInTheDocument();
   });
+
+  it("follows a Back up now job to its end and lists the new archive (P24 review r1)", async () => {
+    const server = new FakeSettings();
+    const job = { generation: 4, requested_by: "panel", queued_at: "2026-10-31T09:00:00Z" };
+    server.jobReads = [
+      { ...job, status: "running" },
+      { ...job, status: "done", file: "mia-backup-20261031T090100Z.tar" },
+    ];
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText("Done: mia-backup-20261031T090100Z.tar", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeInTheDocument();
+    const list = within(backups).getByRole("list", { name: "Local backups" });
+    expect(
+      await within(list).findByText("mia-backup-20261031T090100Z.tar", undefined, {
+        timeout: 4000,
+      }),
+    ).toBeInTheDocument();
+  }, 15000);
+
+  it("shows the error of a Back up now job that failed later (P24 review r1)", async () => {
+    const server = new FakeSettings();
+    const job = { generation: 4, requested_by: "panel", queued_at: "2026-10-31T09:00:00Z" };
+    server.jobReads = [{ ...job, status: "failed", error: "no space left on the backup disk" }];
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText(/no space left on the backup disk/, undefined, {
+        timeout: 8000,
+      }),
+    ).toBeInTheDocument();
+    expect(within(backups).queryByText("Backup queued")).toBeNull();
+  }, 15000);
 
   it("shows the built-in repo read deny list and saves the owner's patterns", async () => {
     const server = new FakeSettings();

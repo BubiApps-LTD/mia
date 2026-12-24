@@ -243,6 +243,29 @@ def test_back_up_now_queues_one_backup_per_generation(data_dir: Path) -> None:
         assert len(local_backups(data_dir)) == 1
 
 
+def test_the_backup_job_is_read_back_until_it_ends(data_dir: Path) -> None:
+    """P24 review r1: Back up now answered once ('Backup queued') and the page never learnt the job's end;
+    GET /api/settings/backups is backups_list's read (the newest job and the archives) for the page to poll."""
+    with TestClient(create_app()) as c:
+        assert c.get("/api/settings/backups").status_code == 401
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        before = c.get("/api/settings/backups")
+        assert before.status_code == 200
+        assert (before.json()["job"], before.json()["backups"]["files"]) == (None, [])
+        assert c.post("/api/settings/backups/run", headers=_csrf(c)).status_code == 200
+        done = c.app.state.backup_jobs.wait(30)  # type: ignore[attr-defined]
+        assert done is not None and done.status == "done"
+        body = c.get("/api/settings/backups").json()
+        assert (body["job"]["status"], body["job"]["file"], body["job"]["requested_by"]) == (
+            "done",
+            done.file,
+            "panel",
+        )
+        assert [f["name"] for f in body["backups"]["files"]] == [done.file]
+
+
 def test_retention_and_compaction(client: TestClient) -> None:
     saved = _put(client, "retention", {"deep_mode_months": 13, "compaction": False})
     assert saved.status_code == 200

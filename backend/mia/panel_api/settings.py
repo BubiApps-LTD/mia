@@ -6,6 +6,8 @@
   rotate it), the update check and "about", in one read.
 - ``PUT /api/settings/public-url``: set (``https://`` only, S-09) or clear the public URL; the MCP
   Host/Origin allowlist follows at once (``apply_public_url``).
+- ``GET /api/settings/backups`` (``getBackups``, P24 review r1): the backups part with the newest backup job,
+  ``backups_list``'s read, so the page follows Back up now to its end.
 - ``PUT /api/settings/backups``: how many daily local backups are kept.
 - ``POST /api/settings/backups/run`` (``runBackup``, P24.39): Back up now, the job ``backup_create`` queues
   (``mia.manage.ops.BackupJobs``, shared with MCP): one local backup per generation, in this process.
@@ -33,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.manage.audit import LogLevel, LogList, log_list
-from mia.manage.ops import BackupJobs, BackupRequest
+from mia.manage.ops import BackupJobs, BackupRequest, BackupsState, backup_list
 from mia.manage.settings import (
     MAX_DEEP_MODE_MONTHS,
     BackupSchedule,
@@ -156,6 +158,20 @@ async def put_public_url(body: PublicUrlUpdate, request: Request) -> PublicUrlSe
     return public_url_settings(engine)
 
 
+def _backup_jobs(request: Request) -> BackupJobs:
+    jobs = getattr(request.app.state, "backup_jobs", None)
+    if not isinstance(jobs, BackupJobs):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
+    return jobs
+
+
+@router.get("/backups", operation_id="getBackups")
+async def get_backups(request: Request) -> BackupsState:
+    """The local backups, the current generation and the newest backup job (``backups_list``'s read): the
+    page reads it until a Back up now job is done or failed."""
+    return backup_list(_engine(request), _data_dir(request), _backup_jobs(request), schedule=_schedule(request))
+
+
 @router.put("/backups", operation_id="setBackupSettings")
 async def put_backups(body: BackupUpdate, request: Request) -> BackupSettings:
     """How many daily local backups ``<data dir>/backups`` keeps."""
@@ -175,9 +191,7 @@ async def run_backup(request: Request) -> BackupRequest:
     running or already holds it (the job of ``backup_create``)."""
     engine = _engine(request)
     folder = _data_dir(request)
-    jobs = getattr(request.app.state, "backup_jobs", None)
-    if not isinstance(jobs, BackupJobs):
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
+    jobs = _backup_jobs(request)
     asked = await anyio.to_thread.run_sync(jobs.request, engine, folder, PANEL_REQUESTER)
     log.info("backup now: %s", "queued" if asked.queued else "nothing queued")
     return asked

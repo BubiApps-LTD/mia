@@ -81,6 +81,7 @@ export type DataFreshness = components["schemas"]["DataFreshness"];
 export type SettingsState = components["schemas"]["SettingsState"];
 export type OutboundSource = components["schemas"]["OutboundSource"];
 export type BackupRequest = components["schemas"]["BackupRequest"];
+export type BackupJob = components["schemas"]["BackupJob"];
 export type LogList = components["schemas"]["LogList"];
 export type SessionInfo = components["schemas"]["SessionInfo"];
 export type McpTab = components["schemas"]["McpTab"];

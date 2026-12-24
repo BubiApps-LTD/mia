@@ -2000,7 +2000,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Backups
+         * @description The local backups, the current generation and the newest backup job (``backups_list``'s read): the
+         *     page reads it until a Back up now job is done or failed.
+         */
+        get: operations["getBackups"];
         /**
          * Put Backups
          * @description How many daily local backups ``<data dir>/backups`` keeps.
@@ -2893,6 +2898,13 @@ export interface components {
         BackupUpdate: {
             /** Keep */
             keep: number;
+        };
+        /** BackupsState */
+        BackupsState: {
+            backups: components["schemas"]["BackupSettings"];
+            /** Generation */
+            generation: number | null;
+            job: components["schemas"]["BackupJob"] | null;
         };
         /** BindingCreate */
         BindingCreate: {
@@ -9220,6 +9232,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsState"];
+                };
+            };
+        };
+    };
+    getBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsState"];
                 };
             };
         };
