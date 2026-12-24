@@ -29,18 +29,33 @@ const PROJECTS = [
 ];
 
 const LAYERS = ["core", "link", "hist", "meta", "raw"] as const;
-const TABLES = LAYERS.flatMap((layer) =>
-  Array.from({ length: 32 }, (_, i) => ({
-    table: `${layer}.${layer}_table_${String(i).padStart(2, "0")}`,
-    layer,
-    description: `Rows of the ${layer} layer, number ${String(i)}, as the source reports them; one row per day and key.`,
-    grain: "one row per day",
-    sources: [`demo/revenuecat/stream_${String(i % 4)}`],
-    last_pull: "2026-12-20T05:05:00Z",
+// P24.68 (XF-12): a long real name with a full UTC sync time, so the tree's wrapping is measured
+const WIDE_TABLE = "core.ad_perf_campaign_country_daily";
+const TABLES = [
+  {
+    table: WIDE_TABLE,
+    layer: "core",
+    description: "Ad delivery by campaign and country, one row per day.",
+    grain: "one row per campaign, country and day",
+    sources: ["demo/meta_ads/insights"],
+    last_pull: "2026-12-24T00:00:00Z",
     restatement_window: "The last 7 days are re-pulled on every sync because the source restates.",
     in_generation: true,
-  })),
-);
+  },
+  ...LAYERS.flatMap((layer) =>
+    Array.from({ length: 32 }, (_, i) => ({
+      table: `${layer}.${layer}_table_${String(i).padStart(2, "0")}`,
+      layer,
+      description: `Rows of the ${layer} layer, number ${String(i)}, as the source reports them; one row per day and key.`,
+      grain: "one row per day",
+      sources: [`demo/revenuecat/stream_${String(i % 4)}`],
+      last_pull: "2026-12-20T05:05:00Z",
+      restatement_window:
+        "The last 7 days are re-pulled on every sync because the source restates.",
+      in_generation: true,
+    })),
+  ),
+];
 
 const CONNECTIONS = Array.from({ length: 10 }, (_, i) => ({
   connection_id: `conn-${String(i)}`,
@@ -247,6 +262,13 @@ test("every tab fits in two screens, the sidebar keeps its width, and axe finds 
     await expect(pane.getByTestId("scope-chip").first()).toHaveText("Caf\u00e9 \u00d6deme");
   }
   expect(await pageHeight(page)).toBeLessThanOrEqual(TWO_SCREENS);
+  // P24.68: each last-sync time stays on one line, and the long name sits in the tree in full
+  await expect(page.locator(`[data-table="${WIDE_TABLE}"]`)).toBeVisible();
+  for (const field of await page.locator('[data-field="last-sync"]').all()) {
+    const box = await field.boundingBox();
+    if (box === null) continue;
+    expect(box.height).toBeLessThanOrEqual(20);
+  }
   // J-19 c: no page-only collapse
   expect(await sidebarWidth(page)).toBe(projectsSidebar);
   expect(await blockingFindings(page)).toEqual([]);

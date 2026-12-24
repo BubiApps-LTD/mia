@@ -2,7 +2,7 @@
 
 import { Link, useNavigate } from "@tanstack/react-router";
 import { DatabaseIcon } from "lucide-react";
-import { type SyntheticEvent, useId, useState } from "react";
+import { Fragment, type ReactNode, type SyntheticEvent, useId, useState } from "react";
 
 import type {
   CatalogTable,
@@ -37,7 +37,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UtcTime } from "@/components/utc-time";
 import { ageTitle, utcInText } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { FILTER_CHIP_PRESSED_CLASS } from "@/theme/controls";
+import { FILTER_CHIP_CLASS, FILTER_CHIP_PRESSED_CLASS } from "@/theme/controls";
 import { DEMO_FEED_TEXT } from "@/connections/feeds";
 import { StatusBadge } from "@/connections/parts";
 import { publishedText } from "@/connections/shared";
@@ -198,11 +198,30 @@ function ResultTable({ result, label }: { result: QueryRows; label: string }) {
   );
 }
 
+/**
+ * P24.68 (XF-12): a table name that may break only after an underscore, never inside a word. Each '_'
+ * is followed by a <wbr>, so the text (and what a copy picks up) stays the exact name; overflow-wrap
+ * anywhere on the element is the fallback for one segment wider than its column.
+ */
+function breakAtUnderscores(name: string): ReactNode {
+  const parts = name.split("_");
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {part}
+      {i < parts.length - 1 ? (
+        <>
+          _<wbr />
+        </>
+      ) : null}
+    </Fragment>
+  ));
+}
+
 function PaneHeader({ title, scope, id }: { title: string; scope: string; id?: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-      <h2 id={id} className="font-mono text-sm font-semibold break-all">
-        {title}
+      <h2 id={id} className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">
+        {breakAtUnderscores(title)}
       </h2>
       <ScopeChip label={scope} />
     </div>
@@ -251,7 +270,7 @@ function SyncFields({
   return (
     <dl className="grid grid-cols-[max-content_1fr] gap-x-2 text-xs text-muted-foreground">
       <dt>Last sync</dt>
-      <dd data-field="last-sync">
+      <dd data-field="last-sync" className="whitespace-nowrap">
         <When value={table.last_pull} />
       </dd>
       <dt>Refresh window</dt>
@@ -301,7 +320,12 @@ function SchemaTree({
         type="button"
         size="sm"
         variant="outline"
-        className={cn("h-7 px-2 font-mono text-xs", pressed && FILTER_CHIP_PRESSED_CLASS)}
+        className={cn(
+          "h-7 px-2 text-xs",
+          // P24.68: 'All' is a word in the sans font; the schema chips stay mono and lowercase
+          layer !== undefined && "font-mono",
+          pressed ? FILTER_CHIP_PRESSED_CLASS : FILTER_CHIP_CLASS,
+        )}
         aria-pressed={pressed}
         aria-label={name}
         onClick={() => {
@@ -331,7 +355,7 @@ function SchemaTree({
           />
         </div>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Layer">
-          {chip(undefined, "all", "All layers")}
+          {chip(undefined, "All", "All layers")}
           {LAYERS.map((l) => chip(l, l, `Only ${l}`))}
         </div>
         {groups.length === 0 ? (
@@ -377,13 +401,13 @@ function SchemaTree({
                         >
                           <button
                             type="button"
-                            className="text-left font-mono text-xs break-all underline"
+                            className="text-left font-mono text-xs [overflow-wrap:anywhere] underline"
                             aria-pressed={selected === t.table}
                             onClick={() => {
                               onSearch({ table: t.table });
                             }}
                           >
-                            {t.table}
+                            {breakAtUnderscores(t.table)}
                           </button>
                           <SyncFields table={t} connected={connected} />
                         </li>
@@ -557,12 +581,21 @@ function NotesPane({ table, scope }: { table: string; scope: string }) {
   );
 }
 
-function ChooseTable({ scope, title }: { scope: string; title: string }) {
+/**
+ * P24.68 (XF-12): before a table is chosen, one compact pane across the preview and notes columns
+ * instead of two near-empty full-height panes. Nothing is selected for the visitor, so no preview runs.
+ */
+function ChooseTable({ scope }: { scope: string }) {
+  const title = "Preview and column notes";
   return (
-    <section aria-label={title} data-testid="data-pane" className={PANE}>
+    <section
+      aria-label={title}
+      data-testid="data-pane"
+      className="flex min-w-0 flex-col self-start rounded-md border border-border bg-card lg:col-span-2"
+    >
       <PaneHeader title={title} scope={scope} />
       <p className="p-3 text-sm text-muted-foreground">
-        Choose a table to see a preview and its column notes.
+        Choose a table on the left to see its first 50 rows and its column notes.
       </p>
     </section>
   );
@@ -1008,7 +1041,7 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
             <TabsTrigger value="sql">SQL</TabsTrigger>
           </TabsList>
           <TabsContent value="tables">
-            <div className="grid gap-3 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,17rem)]">
+            <div className="grid gap-3 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)_minmax(0,17rem)]">
               <SchemaTree
                 tables={data.tables}
                 selected={search.table}
@@ -1018,10 +1051,7 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
                 onSearch={update}
               />
               {search.table === undefined ? (
-                <>
-                  <ChooseTable scope={scope} title="Preview" />
-                  <ChooseTable scope={scope} title="Column notes" />
-                </>
+                <ChooseTable scope={scope} />
               ) : (
                 <>
                   <PreviewPane

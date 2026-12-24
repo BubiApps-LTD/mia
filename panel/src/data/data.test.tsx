@@ -711,6 +711,76 @@ describe("data page: tables tab (P20.05)", () => {
   });
 });
 
+describe("data page: the table tree reads cleanly (P24.68, XF-12)", () => {
+  const WIDE = "core.ad_perf_campaign_country_daily";
+
+  function wideServer(): FakeData {
+    const server = new FakeData();
+    server.tables = [
+      ...server.tables,
+      catalogTable(WIDE, { last_pull: "2026-12-24T00:00:00Z", sources: ["meta_ads/insights"] }),
+    ];
+    return server;
+  }
+
+  it("the layer filter starts with All", async () => {
+    renderPanel(new FakeData());
+    const all = await screen.findByRole("button", { name: "All layers" });
+    expect(all).toHaveTextContent(/^All$/);
+    expect(all).not.toHaveClass("font-mono");
+    const core = screen.getByRole("button", { name: "Only core" });
+    expect(core).toHaveTextContent(/^core$/);
+    expect(core).toHaveClass("font-mono");
+  });
+
+  it("a table name breaks only after an underscore", async () => {
+    renderPanel(wideServer());
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    const button = within(entry(tree, WIDE)).getByRole("button", { name: WIDE });
+    expect(button.textContent).toBe(WIDE);
+    const underscores = WIDE.split("_").length - 1;
+    expect(button.innerHTML.match(/<wbr>/g) ?? []).toHaveLength(underscores);
+    expect(button.className).not.toMatch(/break-all/);
+  });
+
+  it("the pane header of a chosen table breaks only after an underscore", async () => {
+    renderPanel(wideServer(), `/data?table=${WIDE}`);
+    const heading = await screen.findByRole("heading", { name: WIDE });
+    expect(heading.textContent).toBe(WIDE);
+    expect(heading.className).not.toMatch(/break-all/);
+    expect(heading.querySelectorAll("wbr").length).toBe(WIDE.split("_").length - 1);
+  });
+
+  it("the last sync stays on one line", async () => {
+    renderPanel(wideServer());
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    const field = entry(tree, WIDE).querySelector('[data-field="last-sync"]');
+    expect(field).toHaveTextContent("2026-12-24 00:00 UTC");
+    expect(field).toHaveClass("whitespace-nowrap");
+  });
+
+  it("with no table chosen one hint pane spans preview and notes", async () => {
+    const server = new FakeData();
+    renderPanel(server);
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    // the SQL console stays mounted (hidden) with its own pane; count the Tables tab's panes
+    const tab = screen.getByRole("tabpanel", { name: "Tables" });
+    expect(within(tab).getAllByTestId("data-pane")).toHaveLength(2);
+    const hint = screen.getByRole("region", { name: "Preview and column notes" });
+    expect(hint).toHaveTextContent(
+      "Choose a table on the left to see its first 50 rows and its column notes.",
+    );
+    expect(hint).toHaveClass("lg:col-span-2");
+    expect(screen.queryByRole("region", { name: "Column notes, scrollable" })).toBeNull();
+    // no auto-selection: no preview runs on a visit
+    expect(server.previewRequests()).toHaveLength(0);
+    fireEvent.click(within(entry(tree, "core.ad_campaigns")).getByRole("button"));
+    await screen.findByRole("region", { name: "Column notes, scrollable" });
+    expect(within(tab).getAllByTestId("data-pane")).toHaveLength(3);
+    expect(screen.queryByRole("region", { name: "Preview and column notes" })).toBeNull();
+  });
+});
+
 describe("data page: freshness tab (P20.05)", () => {
   it("groups feeds by connection, named by display name and project", async () => {
     const server = new FakeData();
