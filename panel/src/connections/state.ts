@@ -234,16 +234,27 @@ export function historyLine(sync: SyncInfo): string | null {
   return `Importing history: ${String(h.done)} of ${String(total)} parts (${String(percent)}%)${failed}`;
 }
 
+/** A demo connection's Sync line (P13.27). */
+export const DEMO_NO_SYNC = "Sample data, never syncs";
+
+/**
+ * A demo connection of a source MIA cannot connect for real in this version (Meta Ads, TikTok Ads, P24.55):
+ * its Sync line and its catalog tile say so instead of a bare "Demo data".
+ */
+export const DEMO_ONLY_TEXT = "Demo data only: not available in this version";
+
 /**
  * Why a connection has no next sync, or `null` when it has one or a sync is under way (P13.25, R-02):
  * "Waits for Google sign-in", "Paused" (every data feed off), "Waits for a working key"…, never a bare
  * "Not scheduled".
  */
 export function noSyncReason(
-  c: HealthInput & Pick<ConnectionSummary, "source">,
+  c: HealthInput &
+    Pick<ConnectionSummary, "source"> &
+    Partial<Pick<ConnectionSummary, "available_in_this_version">>,
   now: Date = new Date(),
 ): string | null {
-  if (c.demo) return "Sample data, never syncs";
+  if (c.demo) return c.available_in_this_version === false ? DEMO_ONLY_TEXT : DEMO_NO_SYNC;
   if (c.sync.activity !== "idle" || c.sync.next_run_at !== null) return null;
   const health = connectionHealth(c, now);
   switch (health.kind) {

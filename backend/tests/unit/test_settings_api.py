@@ -29,6 +29,7 @@ from mia.manage.settings import backup_settings
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import SqliteRecordStore
 from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+from mia.state.demo import mark_demo_connections
 from mia.state.migrations import head_revision
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
@@ -43,6 +44,7 @@ from mia.state.settings import (
     set_update_check_enabled,
     update_check_enabled,
 )
+from mia.state.setup import MODE_KEY
 from mia.vault.envelope import KeyFence
 from mia.vault.redact import REDACTOR
 from tests._admin_setup import setup_code
@@ -470,6 +472,7 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
         "connections": 0,
         "last_pull_finished_at": None,
         "on": False,
+        "off_reason": "not_added",
         "refused": [],
     }
     assert rows["update_check"] == {
@@ -479,6 +482,7 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
         "connections": 0,
         "last_pull_finished_at": None,
         "on": False,
+        "off_reason": "switched_off",
         "refused": [],
     }
 
@@ -499,13 +503,15 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
         "connections": 1,
         "last_pull_finished_at": "2026-12-20T08:00:00Z",
         "on": True,
+        "off_reason": None,
         "refused": [],
     }
     assert "api.revenuecat.com" in rows["revenuecat"]["hosts"]
-    assert (rows["update_check"]["on"], rows["update_check"]["last_pull_finished_at"]) == (
-        True,
-        "2026-12-21T07:00:00Z",
-    )
+    assert (
+        rows["update_check"]["on"],
+        rows["update_check"]["off_reason"],
+        rows["update_check"]["last_pull_finished_at"],
+    ) == (True, None, "2026-12-21T07:00:00Z")
     # no other source without a connection gets a row
     assert "google_ads" not in rows
 
@@ -528,9 +534,69 @@ def test_outbound_built_in_ecb_is_on_with_its_built_in_connection(client: TestCl
     assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == [BUILTIN_ECB_FX]
     _pull(engine, 1, BUILTIN_ECB_FX, "done", "2026-12-22T06:00:00.000000Z", None)
     row = _rows(client)["ecb_fx"]
-    assert (row["display_name"], row["connections"], row["on"], row["last_pull_finished_at"]) == (
-        "ECB exchange rates (built-in)",
-        1,
-        True,
-        "2026-12-22T06:00:00Z",
+    assert (
+        row["display_name"],
+        row["connections"],
+        row["on"],
+        row["off_reason"],
+        row["last_pull_finished_at"],
+    ) == ("ECB exchange rates (built-in)", 1, True, None, "2026-12-22T06:00:00Z")
+
+
+# --- P24.55: every Off row says why ------------------------------------------------------------------------
+
+
+def _state(rows: dict[str, Any], source: str) -> tuple[bool, str | None]:
+    return rows[source]["on"], rows[source]["off_reason"]
+
+
+def test_outbound_demo_rows_are_off_and_say_why(client: TestClient) -> None:
+    """A demo install pulls no ECB rates and its demo connections never leave the process: each row reads
+    Off with the reason ``demo``, never on. The panel and ``settings_get`` serve the same reason."""
+    engine = _engine(client)
+    set_setting(engine, MODE_KEY, "demo")
+    projects = ProjectStore(engine)
+    projects.add_connection(
+        "conn-meta_ads", source="meta_ads", level="account", display_name="Meta Ads", status="active"
     )
+    projects.add_connection(
+        "conn-google_ads", source="google_ads", level="account", display_name="Google Ads", status="active"
+    )
+    mark_demo_connections(engine, ["conn-meta_ads", "conn-google_ads"])
+    rows = _rows(client)
+    assert _state(rows, "ecb_fx") == (False, "demo")
+    assert _state(rows, "meta_ads") == (False, "demo")
+    assert _state(rows, "google_ads") == (False, "demo")
+    assert _state(rows, "update_check") == (False, "switched_off")
+
+    # one real (non-demo) active connection of the same source turns its row on
+    projects.add_connection(
+        "ads-own", source="google_ads", level="account", display_name="Own", status="active"
+    )
+    assert _state(_rows(client), "google_ads") == (True, None)
+
+
+def test_outbound_real_rows_say_why_they_are_off(client: TestClient) -> None:
+    engine = _engine(client)
+    # a real install before the scheduler added the built-in connection
+    assert _state(_rows(client), "ecb_fx") == (False, "not_added")
+    projects = ProjectStore(engine)
+    projects.add_connection(
+        "rc-gone", source="revenuecat", level="account", display_name="RC", status="disconnected"
+    )
+    projects.add_connection(
+        "asc-new", source="app_store_connect", level="account", display_name="ASC", status="untested"
+    )
+    rows = _rows(client)
+    assert _state(rows, "revenuecat") == (False, "no_active_connection")
+    assert _state(rows, "app_store_connect") == (False, "no_active_connection")
+    # the built-in active: on, no reason
+    ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+    assert _state(_rows(client), "ecb_fx") == (True, None)
+    # a disconnected built-in has a connection, so it is not "not added"
+    projects.set_connection_status(BUILTIN_ECB_FX, "disconnected")
+    assert _state(_rows(client), "ecb_fx") == (False, "no_active_connection")
+    set_update_check_enabled(engine, True)
+    assert _state(_rows(client), "update_check") == (True, None)
+    set_update_check_enabled(engine, False)
+    assert _state(_rows(client), "update_check") == (False, "switched_off")

@@ -25,6 +25,7 @@ from mia.connectors.base.errors import hold_hint
 from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.manage.credentials import CredentialField, credential_fields
+from mia.manage.guardrails import connectable
 from mia.manage.publish import Published, WarehousePublish, warehouse_publish
 from mia.scheduler.history import max_history_depth
 from mia.scheduler.manual import needs_sign_in, unscheduled_streams, uses_service_account, waiting_part
@@ -47,7 +48,7 @@ from mia.state.connections import (
 from mia.state.demo import demo_connections
 from mia.state.holds import StreamHold, StreamHoldStore
 from mia.state.part_names import PartNameStore
-from mia.state.projects import Connection, ProjectSnapshot, ProjectStore
+from mia.state.projects import REPO_SOURCE, Connection, ProjectSnapshot, ProjectStore
 from mia.vault import REDACTED, REDACTOR, Vault
 
 __all__ = [
@@ -206,6 +207,10 @@ class ConnectionSummary(_Body):
     """The source has write actions (an ad network): the connection page offers "Enable writes"."""
     writes_enabled: bool
     """A separate write credential is saved ("Enable writes" completed, D-13); never the credential."""
+    available_in_this_version: bool
+    """MIA can connect its source for real in this version (P24.55): the shipped connector syncs on a schedule
+    (``mia.manage.guardrails.connectable``); the built-in ECB rates and GitHub too. False for Meta Ads and
+    TikTok Ads, which ship as demo data only."""
     projects: list[ConnectionProject]
     streams_on: int
     streams_total: int
@@ -527,6 +532,7 @@ def _summary(
         needs_sign_in=signed_out,
         writes_available=c.source in PLATFORMS,
         writes_enabled=c.source in PLATFORMS and writes_enabled(engine, c.connection_id),
+        available_in_this_version=c.source == REPO_SOURCE or connectable(c.source),
         projects=[
             ConnectionProject(project_id=pid, name=names.get(pid, pid), parts=count)
             for pid, count in sorted(parts.items())

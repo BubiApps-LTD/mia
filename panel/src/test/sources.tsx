@@ -17,6 +17,7 @@ import {
   type ConnectionTestResult,
   createApiClient,
   type DiscoveredPartInfo,
+  type OutboundSource,
   type SourceCard,
 } from "@/api/client";
 import { ApiContext } from "@/api/context";
@@ -126,6 +127,8 @@ export class FakeSources {
   cards: SourceCard[] = [adsCard()];
   /** `GET /api/connections`: the connection summaries (P14.06: the built-in ECB connection). */
   summaries: ConnectionSummary[] = [];
+  /** `GET /api/settings`'s Outbound calls rows (P24.55: the ECB tile's reason); `null` answers 500. */
+  outbound: OutboundSource[] | null = null;
   projectId: string | null = "p-snap";
   projects = [{ project_id: "p-snap", name: "Snap Notes", apps: [] as unknown[] }];
   requests: { route: string; body: unknown }[] = [];
@@ -227,6 +230,11 @@ export class FakeSources {
         return json(this.cards);
       case "GET /api/connections":
         return json(this.summaries);
+      case "GET /api/settings":
+        // only the part the ECB tile reads
+        return this.outbound === null
+          ? json({ detail: "unexpected" }, 500)
+          : json({ outbound: this.outbound });
       case "GET /api/projects":
         return json(this.projects);
       case "POST /api/sources/example_ads/connections":

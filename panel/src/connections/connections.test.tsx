@@ -68,6 +68,8 @@ class FakeConnections {
   credential: Record<string, string> | null = null;
   writeCredential: Record<string, string> | null = null;
   writesAvailable = true;
+  /** P24.55: Meta Ads and TikTok Ads ship as demo data only. */
+  availableInThisVersion = true;
   startBodies: unknown[] = [];
   userOAuth = false;
   /** P13.25: a saved OAuth client whose read sign-in has not happened yet. */
@@ -151,6 +153,7 @@ class FakeConnections {
       demo_data: this.demo,
       writes_available: this.writesAvailable,
       writes_enabled: this.writeCredential !== null,
+      available_in_this_version: this.availableInThisVersion,
       projects: [
         { project_id: "p-run", name: "Run Club", parts: 1 },
         { project_id: "p-snap", name: "Snap Notes", parts: 2 },
@@ -573,6 +576,55 @@ describe("connections", () => {
     expect(within(row).getByText("Demo data")).toBeInTheDocument();
     expect(row).toHaveTextContent("Sample data, never syncs");
     expect(row).not.toHaveTextContent("No credential");
+  });
+
+  it("says a demo Meta Ads row is demo data only and a demo ad row changes nothing (P24.55)", async () => {
+    const server = new FakeConnections();
+    const base = server.summary();
+    const demo = { ...base, credential_set: false, demo: true, demo_data: true };
+    server.listed = [
+      {
+        ...demo,
+        connection_id: "c-meta",
+        source: "meta_ads",
+        display_name: "Demo Meta",
+        writes_available: true,
+        available_in_this_version: false,
+      },
+      {
+        ...demo,
+        connection_id: "c-gads",
+        source: "google_ads",
+        display_name: "Demo Google",
+        writes_available: true,
+      },
+      {
+        ...demo,
+        connection_id: "c-rc",
+        source: "revenuecat",
+        display_name: "Demo RC",
+        writes_available: false,
+      },
+    ];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const row = (name: RegExp) => within(table).getByRole("row", { name });
+    const meta = row(/Demo Meta/);
+    expect(
+      within(meta).getByText("Demo data only: not available in this version"),
+    ).toBeInTheDocument();
+    expect(
+      within(meta).getByText("Demo sandbox: nothing is sent to Meta Ads."),
+    ).toBeInTheDocument();
+    expect(meta).not.toHaveTextContent("Sample data, never syncs");
+    const google = row(/Demo Google/);
+    expect(within(google).getByText("Sample data, never syncs")).toBeInTheDocument();
+    expect(
+      within(google).getByText("Demo sandbox: nothing is sent to Google Ads."),
+    ).toBeInTheDocument();
+    const rc = row(/Demo RC/);
+    expect(within(rc).getByText("Sample data, never syncs")).toBeInTheDocument();
+    expect(rc).not.toHaveTextContent("Demo sandbox");
   });
 
   it("groups the list by state, failing first, with a count per group (P24.05, mockup 05a)", async () => {

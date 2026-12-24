@@ -2629,6 +2629,10 @@
         "additionalProperties": false,
         "description": "A connection without any credential (U-08): only whether one is saved.",
         "properties": {
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "connection_id": {
             "title": "Connection Id",
             "type": "string"
@@ -2772,6 +2776,7 @@
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -6992,6 +6997,23 @@
               }
             ],
             "title": "Last Pull Finished At"
+          },
+          "off_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "demo",
+                  "not_added",
+                  "no_active_connection",
+                  "switched_off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Off Reason"
           },
           "on": {
             "title": "On",

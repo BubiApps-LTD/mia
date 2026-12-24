@@ -38,6 +38,7 @@ from mia.connectors.base.spec import ConnectorSpec
 from mia.mcp.tokens import endpoint_url, local_origin
 from mia.runtime import open_file_limit
 from mia.state import SqliteRecordStore
+from mia.state.demo import demo_connections
 from mia.state.generations import GenerationStore
 from mia.state.migrations import current_revision
 from mia.state.schema import connections, jobs
@@ -56,6 +57,7 @@ from mia.state.settings import (
     set_update_check_enabled,
     update_check_enabled,
 )
+from mia.state.setup import MODE_KEY
 from mia.upgrade import LAKE_FORMAT_VERSION, lake_format
 from mia.vault.master import LoadedMasterKey, MasterKeySource
 
@@ -192,6 +194,10 @@ class OutboundRefusal(_Body):
     """When the refused pull ended (UTC ``Z``)."""
 
 
+OffReason = Literal["demo", "not_added", "no_active_connection", "switched_off"]
+"""Why an outbound row is off (P24.55)."""
+
+
 class OutboundSource(_Body):
     source: str
     """The connector id; ``update_check`` for MIA's own release check."""
@@ -204,7 +210,13 @@ class OutboundSource(_Body):
     """The newest done pull, backfill or gap fill of any of its connections (UTC ``Z``); for the update
     check the last check's time. ``None``: none yet. MIA records jobs, not single requests."""
     on: bool
-    """At least one connection is active; for the update check, whether the check is on."""
+    """At least one connection outside the demo set is active; for the update check, whether the check is
+    on. A demo connection never leaves the process, so a source with only demo connections is off."""
+    off_reason: OffReason | None = None
+    """Why the row is off (P24.55); ``None`` when on. ``demo``: demo data only (on a demo install the ECB
+    rates too: the demo uses sample rates); ``not_added``: the built-in ECB connection is not added yet (the
+    scheduler adds it at start); ``no_active_connection``: none of its connections is active;
+    ``switched_off``: the update check is off in Settings, General."""
     refused: list[OutboundRefusal]
     """Connections whose newest pull that failed because a host was not allowed (``error_kind`` ``egress``)
     has no later done pull."""
@@ -364,6 +376,8 @@ def outbound_sources(
     """Every source that may call out, with its allowed hosts (P24.41, U-05): one row per shipped source with
     at least one connection, the built-in ECB exchange rates and the update check, in the registry's order."""
     shipped = _shipped_specs() if specs is None else specs
+    demo_install = get_setting(engine, MODE_KEY) == "demo"  # the condition mia.doctor's ECB check uses
+    demo = demo_connections(engine)
     with engine.connect() as conn:
         rows = conn.execute(
             select(connections.c.connection_id, connections.c.source, connections.c.status)
@@ -400,6 +414,15 @@ def outbound_sources(
             for c in mine
             if c in last_refused and (c not in last_done or last_done[c] < last_refused[c])
         ]
+        reason: OffReason | None = None
+        if not mine:
+            reason = "demo" if demo_install else "not_added"  # only a built-in source has a row without one
+        elif all(c in demo for c in mine):
+            reason = "demo"  # demo connections never leave the process
+        elif not any(
+            r.status == "active" and r.connection_id not in demo for r in rows if r.source == source
+        ):
+            reason = "no_active_connection"
         out.append(
             OutboundSource(
                 source=source,
@@ -407,7 +430,8 @@ def outbound_sources(
                 hosts=sorted(spec.egress_domains),
                 connections=len(mine),
                 last_pull_finished_at=_job_time(max(finished)) if finished else None,
-                on=any(r.status == "active" for r in rows if r.source == source),
+                on=reason is None,
+                off_reason=reason,
                 refused=refused,
             )
         )
@@ -420,6 +444,7 @@ def outbound_sources(
             connections=0,
             last_pull_finished_at=check.checked_at,
             on=check.enabled,
+            off_reason=None if check.enabled else "switched_off",
             refused=[],
         )
     )

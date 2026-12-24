@@ -3,6 +3,7 @@
 import { Link } from "@tanstack/react-router";
 import { InboxIcon, PlugIcon } from "lucide-react";
 
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import type { ConnectionSummary } from "@/api/client";
 import { useConnections, useProjects, useUnassigned } from "@/api/queries";
 import { PublishBanner } from "@/components/publish-banner";
@@ -178,13 +179,19 @@ export function ConnectionsList() {
                       <TableCell className="py-2 pr-3 whitespace-normal">
                         <span className="flex items-center gap-3">
                           <ConnectionMark connection={c} />
-                          <Link
-                            to="/connections/$connectionId"
-                            params={{ connectionId: c.connection_id }}
-                            className="font-medium underline-offset-4 hover:underline"
-                          >
-                            {c.display_name}
-                          </Link>
+                          <span className="min-w-0">
+                            <Link
+                              to="/connections/$connectionId"
+                              params={{ connectionId: c.connection_id }}
+                              className="font-medium underline-offset-4 hover:underline"
+                            >
+                              {c.display_name}
+                            </Link>
+                            {/* P24.55: a demo ad connection's changes run on the demo sandbox */}
+                            {c.writes_available && c.demo ? (
+                              <DemoSandboxNote source={c.source} />
+                            ) : null}
+                          </span>
                         </span>
                       </TableCell>
                       <TableCell className="pr-3 whitespace-normal">

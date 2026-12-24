@@ -4,7 +4,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
-import type { ConnectionSummary } from "@/api/client";
+import type { ConnectionSummary, OutboundSource } from "@/api/client";
 import { cardHealth, connectionHealth } from "@/connections/state";
 import { SourceCatalog, SourceCatalogDialog } from "@/sources/source-catalog";
 import { expectAccessible } from "@/test/axe";
@@ -311,6 +311,76 @@ describe("tile state", () => {
     expect(connectionHealth(data, NOW)).toEqual({ kind: "data", text: "Data available" });
   });
 
+  it("says why the ECB tile is off and never claims always on (P24.55)", async () => {
+    const ecbRow = (reason: OutboundSource["off_reason"]): OutboundSource => ({
+      source: "ecb_fx",
+      display_name: "ECB exchange rates (built-in)",
+      hosts: ["data-api.ecb.europa.eu"],
+      connections: 0,
+      last_pull_finished_at: null,
+      on: false,
+      off_reason: reason ?? null,
+      refused: [],
+    });
+    const demo = catalogFake();
+    demo.outbound = [ecbRow("demo")];
+    const view = renderWithApi(demo, <SourceCatalog projectId={demo.projectId} />);
+    const tile = () =>
+      screen
+        .getByRole("list", { name: "Sources" })
+        .querySelector<HTMLElement>('[data-source="ecb_fx"]');
+    await within(await screen.findByRole("list", { name: "Sources" })).findByText(
+      "Built in · off in the demo",
+    );
+    expect(tile()).not.toHaveTextContent("always on");
+    view.unmount();
+
+    const fresh = catalogFake();
+    fresh.outbound = [ecbRow("not_added")];
+    renderCatalog(fresh);
+    await within(await screen.findByRole("list", { name: "Sources" })).findByText(
+      "Built in · starts with MIA's scheduler",
+    );
+    expect(tile()).not.toHaveTextContent("always on");
+  });
+
+  it("says Built in while the outbound rows load", async () => {
+    const fake = catalogFake();
+    fake.hold("GET /api/settings");
+    renderCatalog(fake);
+    const list = await screen.findByRole("list", { name: "Sources" });
+    const tile = list.querySelector<HTMLElement>('[data-source="ecb_fx"]') as HTMLElement;
+    expect(within(tile).getByText("Built in")).toBeInTheDocument();
+    expect(tile).not.toHaveTextContent("always on");
+  });
+
+  it("says a demo Meta Ads tile is demo data only, in two clamped lines (P24.55)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [
+      {
+        ...adsCard([connection({ connection_id: "conn-meta_ads", credential_set: false })]),
+        source: "meta_ads",
+        display_name: "Meta Ads",
+        syncs: false,
+      },
+    ];
+    fake.summaries = [
+      {
+        ...connectionSummary("conn-meta_ads"),
+        source: "meta_ads",
+        credential_set: false,
+        demo: true,
+        demo_data: true,
+        available_in_this_version: false,
+      },
+    ];
+    renderCatalog(fake);
+    const tile = await screen.findByRole("button", { name: /Meta Ads/ });
+    const text = await within(tile).findByText("Demo data only: not available in this version");
+    expect(text.className).toContain("line-clamp-2");
+    expect(tile).not.toHaveTextContent(/Demo data$/);
+  });
+
   it("reads the data state from the connection summaries when they are loaded", () => {
     const summary = {
       ...connectionSummary("conn-new"),
@@ -346,6 +416,7 @@ function connectionSummary(id: string): ConnectionSummary {
     demo_data: false,
     writes_available: false,
     writes_enabled: false,
+    available_in_this_version: true,
     projects: [],
     streams_on: 1,
     streams_total: 1,

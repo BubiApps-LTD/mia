@@ -235,6 +235,24 @@ function TwoFactorSummary({ enabled }: { enabled: boolean }) {
 
 // --- outbound calls ------------------------------------------------------------------------------------
 
+/** Why an outbound row is off (P24.55), the same reason `settings_get` serves the agent. */
+const OFF_TEXT: Record<NonNullable<OutboundSource["off_reason"]>, string> = {
+  demo: "Off: demo data; nothing is called",
+  not_added: "Off: MIA adds it when its scheduler starts",
+  no_active_connection: "Off: no active connection",
+  switched_off: "Off: turned off in Settings › General",
+};
+
+/** The demo's ECB row says what the demo uses instead of the real rates. */
+const DEMO_ECB_OFF_TEXT = "Off: the demo uses sample exchange rates; nothing is synced";
+
+function offText(row: OutboundSource): string {
+  const reason = row.off_reason ?? null;
+  if (reason === null) return "Off";
+  if (reason === "demo" && row.source === "ecb_fx") return DEMO_ECB_OFF_TEXT;
+  return OFF_TEXT[reason];
+}
+
 /** The U-05 allowlist per source (P24.41): the hosts MIA may call, the newest finished pull and the
  * connections whose newest pull was blocked for a host not allowed. MIA records jobs, not single requests,
  * so there is no call log here. The egress fix of a connection links to this section (`#outbound`). */
@@ -259,7 +277,7 @@ function OutboundSection({ sources }: { sources: OutboundSource[] }) {
             <TableRow key={row.source} data-outbound={row.source}>
               <TableCell className="whitespace-normal">
                 {row.display_name}
-                {row.on ? null : <span className="text-muted-foreground"> · Off</span>}
+                {row.on ? null : <span className="text-muted-foreground"> · {offText(row)}</span>}
               </TableCell>
               <TableCell className="whitespace-normal">
                 <ul className="space-y-0.5">

@@ -3247,6 +3247,8 @@ export interface components {
          * @description A connection without any credential (U-08): only whether one is saved.
          */
         ConnectionSummary: {
+            /** Available In This Version */
+            available_in_this_version: boolean;
             /** Connection Id */
             connection_id: string;
             /** Credential Set */
@@ -4632,6 +4634,8 @@ export interface components {
             hosts: string[];
             /** Last Pull Finished At */
             last_pull_finished_at: string | null;
+            /** Off Reason */
+            off_reason?: ("demo" | "not_added" | "no_active_connection" | "switched_off") | null;
             /** On */
             on: boolean;
             /** Refused */

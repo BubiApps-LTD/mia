@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 500,972 bytes, about 166,991 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -6560,6 +6560,10 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -6633,6 +6637,7 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -8037,6 +8042,10 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -8110,6 +8119,7 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -9318,6 +9328,10 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -9391,6 +9405,7 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -10456,6 +10471,10 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -10529,6 +10548,7 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -23261,6 +23281,24 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
             "title": "On",
             "type": "boolean"
           },
+          "off_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "demo",
+                  "not_added",
+                  "no_active_connection",
+                  "switched_off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Off Reason"
+          },
           "refused": {
             "items": {
               "$ref": "#/$defs/OutboundRefusal"
@@ -23484,7 +23522,7 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
         "description": "Version, license, data folder, state and lake versions."
       },
       "outbound": {
-        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41).",
+        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a demo install the ECB rates too), not_added (the built-in ECB connection is added when the scheduler starts), no_active_connection or switched_off (the update check is off).",
         "items": {
           "$ref": "#/$defs/OutboundSource"
         },
@@ -26676,6 +26714,10 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -26749,6 +26791,7 @@ Context cost: `tools/list`: 499,986 bytes, about 166,662 tokens (measured 2026-1
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",

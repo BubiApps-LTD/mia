@@ -121,6 +121,7 @@ class FakeProjects {
       last_sync_at: null,
       writes_available: false,
       writes_enabled: false,
+      available_in_this_version: true,
       streams_on: 1,
       streams_total: 1,
       sync_every: "3h",

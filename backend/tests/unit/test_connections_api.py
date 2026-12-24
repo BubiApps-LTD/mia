@@ -1321,3 +1321,30 @@ def test_a_key_saved_before_the_demo_marker_is_never_tested_against_the_provider
         assert answer.status_code == 409, (path, answer.text)
         assert DEMO_CREDENTIAL_REFUSAL in answer.text
     assert counting.calls == 0
+
+
+# --- P24.55: a demo source MIA cannot connect for real in this version says so --------------------------
+
+
+def test_each_connection_says_whether_its_source_is_available_in_this_version(data_dir: Path) -> None:
+    """Meta Ads and TikTok Ads ship as demo data only (``schedulable = False``): their connections say
+    ``available_in_this_version`` false; Google Ads, RevenueCat, the built-in ECB rates and GitHub true."""
+    with TestClient(create_app()) as c:
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
+        register_projects(store, build_world())
+        store.add_connection("rc-own", source="revenuecat", level="account", display_name="RC")
+        store.add_connection("builtin-ecb-fx", source="ecb_fx", level="account", display_name="ECB")
+        store.add_connection("gh-own", source="github", level="account", display_name="GitHub")
+        by_source = {x["source"]: x["available_in_this_version"] for x in c.get("/api/connections").json()}
+        assert {s: by_source[s] for s in ("meta_ads", "tiktok_ads", "google_ads", "revenuecat")} == {
+            "meta_ads": False,
+            "tiktok_ads": False,
+            "google_ads": True,
+            "revenuecat": True,
+        }
+        assert (by_source["ecb_fx"], by_source["github"]) == (True, True)
+        detail = c.get("/api/connections/conn-meta_ads").json()["connection"]
+        assert detail["available_in_this_version"] is False

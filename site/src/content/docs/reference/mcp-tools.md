@@ -7350,6 +7350,10 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -7423,6 +7427,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -8888,6 +8893,10 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -8961,6 +8970,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -10200,6 +10210,10 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -10273,6 +10287,7 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -11361,6 +11376,10 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -11434,6 +11453,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",
@@ -25424,7 +25444,7 @@ None.
 | `security` | SecuritySettings | Two-factor sign-in and the master key's id, source and rotation state with the rotate command (run in a shell on the host); never key material. |
 | `update_check` | UpdateCheckSettings | The opt-in update check and its last answer. |
 | `about` | AboutInfo | Version, license, data folder, state and lake versions. |
-| `outbound` | array of OutboundSource | Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). |
+| `outbound` | array of OutboundSource | Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a demo install the ECB rates too), not_added (the built-in ECB connection is added when the scheduler starts), no_active_connection or switched_off (the update check is off). |
 
 <details>
 <summary>JSON schemas</summary>
@@ -25736,6 +25756,24 @@ None.
             "title": "On",
             "type": "boolean"
           },
+          "off_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "demo",
+                  "not_added",
+                  "no_active_connection",
+                  "switched_off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Off Reason"
+          },
           "refused": {
             "items": {
               "$ref": "#/$defs/OutboundRefusal"
@@ -25959,7 +25997,7 @@ None.
         "description": "Version, license, data folder, state and lake versions."
       },
       "outbound": {
-        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41).",
+        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a demo install the ECB rates too), not_added (the built-in ECB connection is added when the scheduler starts), no_active_connection or switched_off (the update check is off).",
         "items": {
           "$ref": "#/$defs/OutboundSource"
         },
@@ -29451,6 +29489,10 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             "title": "Writes Enabled",
             "type": "boolean"
           },
+          "available_in_this_version": {
+            "title": "Available In This Version",
+            "type": "boolean"
+          },
           "projects": {
             "items": {
               "$ref": "#/$defs/ConnectionProject"
@@ -29524,6 +29566,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           "needs_sign_in",
           "writes_available",
           "writes_enabled",
+          "available_in_this_version",
           "projects",
           "streams_on",
           "streams_total",

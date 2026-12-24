@@ -282,3 +282,35 @@ async def test_connection_get_returns_recent_runs(site: TestClient) -> None:
     other = await _data(site, ALL, "connection_get", {"project": PROJECT_B, "connection": RC_B})
     assert len(other["recent_runs"]) == 3
     assert [r["stream"] for r in other["recent_runs"]] == ["s02", "s01", "s00"]  # B's own runs only
+
+
+# --- P24.55: available_in_this_version, the same over MCP as in the panel --------------------------------
+
+
+async def test_connections_list_says_whether_a_source_is_available_in_this_version(site: TestClient) -> None:
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    store = ProjectStore(engine)
+    for cid, source in (
+        ("meta-a", "meta_ads"),
+        ("tiktok-a", "tiktok_ads"),
+        ("gads-a", "google_ads"),
+        ("builtin-ecb-fx", "ecb_fx"),
+    ):
+        store.add_connection(cid, source=source, level="account", display_name=cid, status="active")
+    data = await _data(site, ALL, "connections_list", {"project": "portfolio"})
+    got = {c["connection_id"]: c["available_in_this_version"] for c in data["connections"]}
+    panel = {c["connection_id"]: c["available_in_this_version"] for c in site.get("/api/connections").json()}
+    assert got == panel
+    assert got == {
+        "meta-a": False,
+        "tiktok-a": False,
+        "gads-a": True,
+        "builtin-ecb-fx": True,
+        RC_A: True,
+        RC_B: True,
+        ADS_SHARED: True,
+        ADS_FREE: True,
+        GH: True,
+    }
+    detail = await _data(site, ALL, "connection_get", {"project": "portfolio", "connection": "meta-a"})
+    assert detail["connection"]["available_in_this_version"] is False

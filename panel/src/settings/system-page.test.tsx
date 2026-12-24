@@ -68,6 +68,7 @@ class FakeSystem {
       connections: 0,
       last_pull_finished_at: null,
       on: false,
+      off_reason: "switched_off",
       refused: [],
     },
   ];
@@ -419,5 +420,52 @@ describe("Outbound calls (P24.41)", () => {
     expect(link).toHaveAttribute("href", "/connections/rc-1");
     expect(link.textContent).toContain("2026-12-22 09:30 UTC");
     expect(rc.querySelector('[data-system-state="warn"]')).not.toBeNull();
+  });
+});
+
+describe("Outbound calls: each Off row says why (P24.55)", () => {
+  const off = (
+    source: string,
+    display_name: string,
+    reason: NonNullable<OutboundSource["off_reason"]>,
+  ): OutboundSource => ({
+    source,
+    display_name,
+    hosts: [`${source}.example`],
+    connections: reason === "not_added" ? 0 : 1,
+    last_pull_finished_at: null,
+    on: false,
+    off_reason: reason,
+    refused: [],
+  });
+
+  it("a demo install names the demo rows Off with the reason, never on", async () => {
+    const server = new FakeSystem();
+    server.outbound = [
+      off("ecb_fx", "ECB exchange rates (built-in)", "demo"),
+      off("meta_ads", "Meta Ads", "demo"),
+      off("revenuecat", "RevenueCat", "no_active_connection"),
+      off("update_check", "Update check", "switched_off"),
+    ];
+    renderPage(server);
+    const card = await region("Outbound calls");
+    const text = (source: string) =>
+      (card.querySelector(`[data-outbound="${source}"] td`) as HTMLElement).textContent;
+    expect(text("ecb_fx")).toBe(
+      "ECB exchange rates (built-in) · Off: the demo uses sample exchange rates; nothing is synced",
+    );
+    expect(text("meta_ads")).toBe("Meta Ads · Off: demo data; nothing is called");
+    expect(text("revenuecat")).toBe("RevenueCat · Off: no active connection");
+    expect(text("update_check")).toBe("Update check · Off: turned off in Settings › General");
+  });
+
+  it("a real install before the scheduler started says MIA adds the ECB rates", async () => {
+    const server = new FakeSystem();
+    server.outbound = [off("ecb_fx", "ECB exchange rates (built-in)", "not_added")];
+    renderPage(server);
+    const card = await region("Outbound calls");
+    expect((card.querySelector('[data-outbound="ecb_fx"] td') as HTMLElement).textContent).toBe(
+      "ECB exchange rates (built-in) · Off: MIA adds it when its scheduler starts",
+    );
   });
 });

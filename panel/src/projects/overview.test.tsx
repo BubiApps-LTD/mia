@@ -108,6 +108,7 @@ function connection(
     demo_data: false,
     writes_available: false,
     writes_enabled: false,
+    available_in_this_version: true,
     projects: [],
     streams_on: 1,
     streams_total: 1,

@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import type { ConnectionSummary, SourceCard } from "@/api/client";
-import { useConnections, useSourceCards } from "@/api/queries";
+import { useConnections, useSettings, useSourceCards } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,8 +18,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
-import { StatusText } from "@/connections/parts";
-import { builtinHealth, cardHealth } from "@/connections/state";
+import { StatusIcon, StatusText } from "@/connections/parts";
+import { builtinHealth, cardHealth, DEMO_ONLY_TEXT } from "@/connections/state";
 import { STATUS_PULSE_CLASS, useJustChanged } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { NOT_SYNCING, ProviderDialog } from "@/sources/provider-dialog";
@@ -38,7 +38,7 @@ import { CONTROL_BOUNDARY_CLASS, FOCUS_RING_CLASS } from "@/theme/controls";
 
 type Filter = SourceCard["category"] | "code" | "all";
 
-/** The built-in ECB reference rates: no credential, always on, so a tile without a dialog. */
+/** The built-in ECB reference rates: no credential, so a tile without a dialog (on once MIA adds it). */
 const ECB_WORDS = ["ecb", "european central bank", "exchange rates", "currency", "built in"];
 
 /** Where most studios start (P13.22, V-25): tagged "Recommended" in the wizard's catalog. */
@@ -400,7 +400,15 @@ function Tile({
           <span className="flex min-w-0 items-center text-xs font-medium">
             {/* an expiring key still works: the screen reader hears that before the warning */}
             {state.kind === "expiring" ? <span className="sr-only">Key verified, </span> : null}
-            <StatusText health={state} className="[&_svg]:size-3.5" />
+            {state.kind === "demo" && !card.syncs ? (
+              // P24.55: a demo source MIA cannot connect for real yet says so, in two clamped lines
+              <span className="flex min-w-0 items-start gap-1 [&_svg]:size-3.5">
+                <StatusIcon health={state} />
+                <span className="line-clamp-2 leading-tight">{DEMO_ONLY_TEXT}</span>
+              </span>
+            ) : (
+              <StatusText health={state} className="[&_svg]:size-3.5" />
+            )}
           </span>
         )}
       </span>
@@ -409,12 +417,24 @@ function Tile({
 }
 
 /**
- * P14.06: the built-in ECB connection's real state (Syncing, Data available, Needs attention) once its
- * summary is loaded; "Built in · always on" before the app has added it (and on a demo install).
+ * P14.06, P24.55: the built-in ECB connection's real state (Syncing, Data available, Needs attention) once
+ * its summary is loaded. Without one it says why from the Outbound calls row of Settings: off on a demo
+ * install (the demo uses sample rates), or added when MIA's scheduler starts; "Built in" while loading.
  */
 function EcbTile({ summaries }: { summaries: readonly ConnectionSummary[] | undefined }) {
+  const settings = useSettings();
+  const reason = settings.data?.outbound.find((row) => row.source === "ecb_fx")?.off_reason ?? null;
   const builtin = summaries?.find((c) => c.source === "ecb_fx" && !c.demo);
-  const state = builtin === undefined ? null : builtinHealth(builtin.sync);
+  const state =
+    builtin === undefined || reason === "demo" || reason === "not_added"
+      ? null
+      : builtinHealth(builtin.sync);
+  const text =
+    reason === "demo"
+      ? "Built in · off in the demo"
+      : reason === "not_added"
+        ? "Built in · starts with MIA's scheduler"
+        : "Built in";
   return (
     <div className={TILE_CLASS} data-source="ecb_fx">
       <ProviderMark provider="ecb_fx" />
@@ -423,7 +443,7 @@ function EcbTile({ summaries }: { summaries: readonly ConnectionSummary[] | unde
         {state === null ? (
           <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap text-muted-foreground">
             <CircleCheck aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="truncate">Built in · always on</span>
+            <span className="truncate">{text}</span>
           </span>
         ) : (
           <span className="flex min-w-0 items-center text-xs font-medium">

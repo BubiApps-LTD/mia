@@ -30,14 +30,18 @@ from mia.backup import local_backups
 from mia.mcp.reader import Caller
 from mia.mcp.tools import TOOL_SCOPES
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.state.demo import mark_demo_connections
+from mia.state.projects import ProjectStore
 from mia.state.settings import (
     backup_keep,
     compaction_enabled,
     deep_mode_retention_months,
     public_url,
+    set_setting,
     set_update_check_enabled,
     update_check_enabled,
 )
+from mia.state.setup import MODE_KEY
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
@@ -101,6 +105,11 @@ async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> No
     # P24.41: the same outbound list as the panel's System & security card
     assert [row["source"] for row in got["outbound"]] == ["ecb_fx", "update_check"]
     assert got["outbound"][1]["hosts"] == ["api.github.com"]
+    # P24.55: every Off row says why, the same reason as the panel
+    assert [(r["on"], r["off_reason"]) for r in got["outbound"]] == [
+        (False, "not_added"),
+        (False, "switched_off"),
+    ]
     assert got["security"]["master_key"]["rotate_command"].startswith("docker exec mia mia rotate-key")
     material = site.app.state.master_key.key.material()  # type: ignore[attr-defined]
     text = json.dumps(got)
@@ -252,3 +261,20 @@ async def test_the_backup_schedule_and_back_up_now_match_the_panel(data_dir: Pat
         assert created["queued"] is False
         assert [p.name for p in local_backups(data_dir)] == [newest.name]
         assert folder.is_dir()
+
+
+async def test_settings_get_outbound_says_why_a_demo_row_is_off(site: TestClient) -> None:
+    """P24.55: on a demo install the ECB row and a demo Meta Ads row are Off with the reason ``demo``."""
+    engine = _engine(site)
+    set_setting(engine, MODE_KEY, "demo")
+    ProjectStore(engine).add_connection(
+        "conn-meta_ads", source="meta_ads", level="account", display_name="Meta Ads", status="active"
+    )
+    mark_demo_connections(engine, ["conn-meta_ads"])
+    got = await _data(site, ADMIN_ALL, "settings_get", {})
+    assert got["outbound"] == site.get("/api/settings").json()["outbound"]
+    assert {r["source"]: (r["on"], r["off_reason"]) for r in got["outbound"]} == {
+        "ecb_fx": (False, "demo"),
+        "meta_ads": (False, "demo"),
+        "update_check": (False, "switched_off"),
+    }

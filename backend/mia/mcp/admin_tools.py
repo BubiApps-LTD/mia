@@ -332,7 +332,10 @@ class SettingsGetResult(_Out):
     about: AboutInfo = Field(description="Version, license, data folder, state and lake versions.")
     outbound: list[OutboundSource] = Field(
         description="Every source that may call out with its allowed hosts (the U-05 allowlist), its newest "
-        "finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41)."
+        "finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). "
+        "A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a "
+        "demo install the ECB rates too), not_added (the built-in ECB connection is added when the "
+        "scheduler starts), no_active_connection or switched_off (the update check is off)."
     )
 
 
