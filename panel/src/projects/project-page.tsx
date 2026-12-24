@@ -371,6 +371,7 @@ export function ProjectMemoryTab({
   edit = false,
   kind,
   history = false,
+  revision,
   review = false,
   view,
 }: {
@@ -378,6 +379,7 @@ export function ProjectMemoryTab({
   edit?: boolean;
   kind?: string | undefined;
   history?: boolean;
+  revision?: number | undefined;
   review?: boolean;
   view?: MemoryView | undefined;
 }) {
@@ -389,6 +391,7 @@ export function ProjectMemoryTab({
       edit={edit}
       kind={kind}
       history={history}
+      revision={revision}
       review={review}
       view={view}
       key={project.project_id}

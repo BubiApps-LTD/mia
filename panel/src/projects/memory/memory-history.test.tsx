@@ -318,6 +318,34 @@ describe("Memory tab: history drawer", () => {
     });
   });
 
+  it("opens on the revision the URL names, so a History row's View diff shows that revision (P24.19)", async () => {
+    const router = renderAt(
+      new FakeMemory(),
+      "/projects/p-1/memory?note=ads&history=true&revision=2",
+    );
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(await within(drawer).findByRole("heading", { name: "Revision r2" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "r2 · update" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(drawer).getByRole("list", { name: "Changes from r1 to r2" })).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ note: "ads", history: true, revision: 2 });
+    // another choice in the drawer still works
+    fireEvent.click(within(drawer).getByRole("button", { name: "r3 · update" }));
+    expect(await within(drawer).findByRole("heading", { name: "Revision r3" })).toBeInTheDocument();
+  });
+
+  it("opens on the current revision when the URL's revision is malformed or not kept", async () => {
+    renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads&history=true&revision=9");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(await within(drawer).findByRole("heading", { name: "Revision r3" })).toBeInTheDocument();
+    cleanup();
+    renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads&history=true&revision=x");
+    const again = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(await within(again).findByRole("heading", { name: "Revision r3" })).toBeInTheDocument();
+  });
+
   it("lists the revisions newest first and diffs two revisions side by side", async () => {
     renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads&history=true");
     const drawer = await screen.findByRole("dialog", { name: "History of Ads" });

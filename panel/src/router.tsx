@@ -277,6 +277,8 @@ interface MemoryRouteSearch {
   edit?: boolean;
   kind?: string;
   history?: boolean;
+  /** P24.19: the revision the history drawer opens on (a History row's "View diff"). */
+  revision?: number;
   review?: boolean;
   view?: "brief" | "runlog" | "history";
 }
@@ -290,23 +292,29 @@ const projectMemoryRoute = createRoute({
   // P24.05: `view=brief|runlog|history` opens that view of the tab; Notes is the default (no `view`).
   validateSearch: (search: Record<string, unknown>): MemoryRouteSearch => {
     const out: MemoryRouteSearch = {};
-    const { note, edit, kind, history, review, view } = search;
+    const { note, edit, kind, history, revision, review, view } = search;
     if (typeof note === "string" && note !== "" && note.length <= 64) out.note = note;
     if (edit === true || edit === "true") out.edit = true;
     if (typeof kind === "string" && /^[a-z-]{1,20}$/.test(kind)) out.kind = kind;
     if (out.note !== undefined && (history === true || history === "true")) out.history = true;
+    // P24.19: only with the drawer open, and only a positive whole number
+    const rev =
+      typeof revision === "string" && /^[1-9]\d{0,8}$/.test(revision) ? Number(revision) : revision;
+    if (out.history === true && typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0)
+      out.revision = rev;
     if (out.note === undefined && (review === true || review === "true")) out.review = true;
     if (view === "brief" || view === "runlog" || view === "history") out.view = view;
     return out;
   },
   component: preloading(function ProjectMemoryRoute() {
-    const { note, edit, kind, history, review, view } = projectMemoryRoute.useSearch();
+    const { note, edit, kind, history, revision, review, view } = projectMemoryRoute.useSearch();
     return (
       <ProjectMemoryTab
         note={note}
         edit={edit === true}
         kind={kind}
         history={history === true}
+        revision={revision}
         review={review === true}
         view={view}
       />

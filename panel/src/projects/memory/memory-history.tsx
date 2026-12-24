@@ -407,13 +407,23 @@ function RevisionList({
   );
 }
 
-function HistoryBody({ projectId, slug }: { projectId: string; slug: string }) {
+function HistoryBody({
+  projectId,
+  slug,
+  initial,
+}: {
+  projectId: string;
+  slug: string;
+  /** P24.19: the revision to open on (from the URL); the current one when absent or not kept. */
+  initial: number | undefined;
+}) {
   const history = useMemoryHistory(projectId, slug, true);
-  const [chosen, setChosen] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<number | null>(initial ?? null);
   const [view, setView] = useState<"inline" | "side">("inline");
   if (history.data === undefined) return <QueryFallback query={history} label="the history" />;
   const { revisions, current_revision: current } = history.data;
-  const selected = chosen ?? current;
+  const selected =
+    chosen !== null && revisions.some((r) => r.revision === chosen) ? chosen : current;
   const index = revisions.findIndex((r) => r.revision === selected);
   const revision = revisions[index];
   if (revision === undefined)
@@ -451,10 +461,13 @@ export function HistoryDrawer({
   projectId,
   note,
   open,
+  revision,
 }: {
   projectId: string;
   note: MemoryNoteView;
   open: boolean;
+  /** P24.19: open on this revision (`?revision=`), e.g. from a History row's "View diff". */
+  revision?: number | undefined;
 }) {
   const navigate = useNavigate();
   return (
@@ -477,7 +490,14 @@ export function HistoryDrawer({
             restoring writes a new revision and keeps the history.
           </SheetDescription>
         </SheetHeader>
-        {open ? <HistoryBody projectId={projectId} slug={note.slug} /> : null}
+        {open ? (
+          <HistoryBody
+            projectId={projectId}
+            slug={note.slug}
+            initial={revision}
+            key={revision ?? "current"}
+          />
+        ) : null}
       </SheetContent>
     </Sheet>
   );

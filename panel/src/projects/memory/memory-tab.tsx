@@ -141,6 +141,7 @@ export function MemoryTab({
   edit = false,
   kind,
   history = false,
+  revision,
   review = false,
   view,
 }: {
@@ -149,6 +150,8 @@ export function MemoryTab({
   edit?: boolean;
   kind?: string | undefined;
   history?: boolean;
+  /** P24.19: the revision the history drawer opens on. */
+  revision?: number | undefined;
   review?: boolean;
   view?: MemoryView | undefined;
 }) {
@@ -264,7 +267,13 @@ export function MemoryTab({
                     need it.
                   </p>
                 ) : (
-                  <Reader projectId={projectId} slug={note} history={history} key={note} />
+                  <Reader
+                    projectId={projectId}
+                    slug={note}
+                    history={history}
+                    revision={revision}
+                    key={note}
+                  />
                 ))}
             </div>
           )}
@@ -369,9 +378,10 @@ function Runlog({
   );
 }
 
-/** A memory revision's summary ("edited ads (revision 3)", P24.33) names the note it changed. */
+/** A memory revision's summary ("edited ads (revision 3)", P24.33) names the note and revision it
+ * wrote; "View diff" opens that revision (P24.19). */
 const REVISION =
-  /^(?:created|edited|archived|restored|reverted|deleted|confirmed|changed) ([a-z0-9][a-z0-9-]*) \(revision \d+\)$/;
+  /^(?:created|edited|archived|restored|reverted|deleted|confirmed|changed) ([a-z0-9][a-z0-9-]*) \(revision ([1-9]\d{0,8})\)$/;
 
 /**
  * P24.05 (ux-audit X-10): what changed in this project's memory, newest first, across notes: one row per
@@ -400,7 +410,9 @@ function Changes({ projectId }: { projectId: string }) {
         <>
           <ul aria-label="Memory changes" className="divide-y divide-border">
             {events.map((e) => {
-              const slug = REVISION.exec(e.summary)?.[1];
+              const match = REVISION.exec(e.summary);
+              const slug = match?.[1];
+              const revision = Number(match?.[2]);
               return (
                 <li key={e.event_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
                   <span className="min-w-0 flex-1 text-sm break-words">
@@ -411,7 +423,7 @@ function Changes({ projectId }: { projectId: string }) {
                     <Link
                       to="/projects/$projectId/memory"
                       params={{ projectId }}
-                      search={{ note: slug, history: true }}
+                      search={{ note: slug, history: true, revision }}
                       aria-label={`View diff of ${slug}`}
                       className="text-sm text-primary underline-offset-4 hover:underline"
                     >
@@ -603,10 +615,12 @@ function Reader({
   projectId,
   slug,
   history,
+  revision,
 }: {
   projectId: string;
   slug: string;
   history: boolean;
+  revision?: number | undefined;
 }) {
   const read = useMemoryNote(projectId, slug);
   const titleId = useId();
@@ -629,7 +643,7 @@ function Reader({
         <p className="text-xs text-muted-foreground">{provenance(note)}</p>
         <Badges flags={note.flags} />
         <NoteActions projectId={projectId} note={note} />
-        <HistoryDrawer projectId={projectId} note={note} open={history} />
+        <HistoryDrawer projectId={projectId} note={note} open={history} revision={revision} />
       </header>
       <div className={PROSE}>{renderMarkdown(note.body, { wikilink })}</div>
       {note.backlinks.length === 0 ? null : (

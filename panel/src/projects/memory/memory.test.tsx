@@ -494,10 +494,10 @@ describe("Memory tab: views (P24.05)", () => {
     expect(rows[0]).toHaveTextContent("2026-12-21 14:02 UTC");
     expect(
       within(rows[0] as HTMLElement).getByRole("link", { name: "View diff of ads" }),
-    ).toHaveAttribute("href", "/projects/p-1/memory?note=ads&history=true");
+    ).toHaveAttribute("href", "/projects/p-1/memory?note=ads&history=true&revision=3");
     expect(
       within(rows[1] as HTMLElement).getByRole("link", { name: "View diff of campaign-naming" }),
-    ).toHaveAttribute("href", "/projects/p-1/memory?note=campaign-naming&history=true");
+    ).toHaveAttribute("href", "/projects/p-1/memory?note=campaign-naming&history=true&revision=1");
     // a held write is decided in Approvals, so it links there, not to a diff
     expect(within(rows[2] as HTMLElement).queryByRole("link", { name: /View diff/ })).toBeNull();
     expect(
