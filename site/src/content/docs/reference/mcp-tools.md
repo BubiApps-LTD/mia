@@ -6896,7 +6896,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
-| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -7537,7 +7537,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -7622,6 +7622,17 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -7633,7 +7644,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -8139,7 +8151,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -8379,7 +8391,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
-| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -9063,7 +9075,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -9148,6 +9160,17 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -9159,7 +9182,8 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -9665,7 +9689,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -9722,7 +9746,7 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
-| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -10363,7 +10387,7 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -10448,6 +10472,17 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -10459,7 +10494,8 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -10965,7 +11001,7 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -28925,7 +28961,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
-| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -29602,7 +29638,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -29687,6 +29723,17 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -29698,7 +29745,8 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -30204,7 +30252,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },

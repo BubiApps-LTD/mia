@@ -325,3 +325,42 @@ def test_older_events_upgrade_with_a_null_read_back(tmp_path: Path) -> None:
         assert conn.execute("SELECT to_status, detail, read_back FROM action_events").fetchall() == [
             ("applied", "read-back at 2026-12-01T09:00:00Z matches every changed field", None)
         ]
+
+
+# --- 6. revision 0046 (P24.18): jobs finished before MIA kept a pull's rows read NULL -----------------------
+
+
+def test_older_jobs_upgrade_with_a_null_row_count(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0045")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        assert "row_count" not in {row[1] for row in conn.execute('PRAGMA table_info("jobs")')}
+        _insert_minimal(
+            conn,
+            "jobs",
+            {
+                "kind": "pull",
+                "source_id": "conn-old",
+                "stream": "insights_daily",
+                "status": "done",
+                "dedupe_key": "pull:conn-old:insights_daily",
+                "started_at": "2026-12-01T09:00:00Z",
+                "finished_at": "2026-12-01T09:00:30Z",
+            },
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    upgrade_engine(engine)  # a second upgrade is a no-op
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT source_id, status, row_count FROM jobs").fetchall() == [
+            ("conn-old", "done", None)
+        ]

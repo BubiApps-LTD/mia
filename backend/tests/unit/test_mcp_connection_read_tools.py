@@ -255,10 +255,26 @@ async def test_connection_get_returns_recent_runs(site: TestClient) -> None:
     assert LEAKED not in json.dumps(got)  # redacted (S-01), in errors too
     assert newest["error"] == f"401 from the API: bad key {REDACTED} rejected"
     assert all(r["status"] == "done" and r["error"] is None for r in runs[1:])
+    assert all(r["rows"] is None for r in runs)  # P24.18: no recorded pull, no count
     assert "recent_runs[].error" in got["untrusted"]["fields"]
     panel = site.get(f"/api/connections/{RC_A}").json()
     assert LEAKED not in json.dumps(panel)
     assert [r["stream"] for r in panel["recent_runs"]] == [r["stream"] for r in runs]
+
+    # P24.18: a pull job that recorded a pull of 3 rows serves rows 3, in the panel and over MCP
+    from sqlalchemy import update
+
+    from mia.state.schema import jobs
+
+    with engine.begin() as conn:
+        conn.execute(update(jobs).where(jobs.c.dedupe_key == f"{RC_A}:23").values(row_count=3))
+    counted = (await _data(site, ONLY_A, "connection_get", args))["recent_runs"]
+    assert [(r["stream"], r["rows"]) for r in counted[:3]] == [("s24", None), ("s23", 3), ("s22", None)]
+    assert [r["rows"] for r in site.get(f"/api/connections/{RC_A}").json()["recent_runs"][:3]] == [
+        None,
+        3,
+        None,
+    ]
 
     # another project's connection: its runs are never served (U-09)
     with pytest.raises(ToolError, match="not found"):

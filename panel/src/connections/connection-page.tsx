@@ -1392,8 +1392,8 @@ function oldestOpenFailure(errors: readonly SyncError[]): string | null {
 
 /**
  * P24.05: the connection's last runs (`recent_runs`, the same list `connection_get` serves): when, which
- * feed, which kind of pull, the outcome and a failed run's error kind and source text. Queue state only;
- * MIA stores no row count per run, so none is shown (U-01).
+ * feed, which kind of pull, the outcome, the rows the run's pull recorded as the source returned them
+ * (P24.18; "—" when unknown, nothing computed, U-01) and a failed run's error kind and source text.
  */
 function RecentRuns({ detail }: { detail: ConnectionDetail }) {
   const runs = detail.recent_runs ?? [];
@@ -1414,6 +1414,7 @@ function RecentRuns({ detail }: { detail: ConnectionDetail }) {
               <TableHead>Data feed</TableHead>
               <TableHead>Kind</TableHead>
               <TableHead>Result</TableHead>
+              <TableHead className="text-right">Rows</TableHead>
               <TableHead>Note</TableHead>
             </TableRow>
           </TableHeader>
@@ -1445,6 +1446,9 @@ function RecentRuns({ detail }: { detail: ConnectionDetail }) {
                     >
                       {runStatusText(r.status)}
                     </Badge>
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">
+                    {r.rows === null ? "—" : r.rows.toLocaleString("en-US")}
                   </TableCell>
                   <TableCell className="text-sm break-words">
                     {kindText === null ? null : <span className="font-medium">{kindText}</span>}

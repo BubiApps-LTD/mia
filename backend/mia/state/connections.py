@@ -322,6 +322,9 @@ class JobRun:
     finished_at: datetime | None
     error_kind: str | None
     error: str | None
+    rows: int | None = None
+    """The rows of the lake pulls the job recorded, as the source returned them (P24.18); ``None`` when it
+    recorded none, for another kind and for a job older than revision 0046."""
 
 
 @dataclass(frozen=True)
@@ -537,6 +540,7 @@ class ConnectionStreamStore:
                     j.finished_at,
                     j.error_kind,
                     j.error,
+                    j.row_count,
                 )
                 .where(j.source_id == connection_id, j.started_at.is_not(None))
                 .order_by(moment.desc(), j.job_id.desc())
@@ -554,6 +558,7 @@ class ConnectionStreamStore:
                 finished_at=from_text(r.finished_at) if r.finished_at is not None else None,
                 error_kind=r.error_kind,
                 error=r.error,
+                rows=None if r.row_count is None else int(r.row_count),
             )
             for r in rows
         )

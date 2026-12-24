@@ -5012,7 +5012,8 @@ export interface components {
         /**
          * RunInfo
          * @description One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s
-         *     ``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).
+         *     ``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:
+         *     nothing computed).
          */
         RunInfo: {
             /** Error */
@@ -5023,6 +5024,8 @@ export interface components {
             finished_at: string | null;
             /** Kind */
             kind: string;
+            /** Rows */
+            rows: number | null;
             /** Started At */
             started_at: string | null;
             /**

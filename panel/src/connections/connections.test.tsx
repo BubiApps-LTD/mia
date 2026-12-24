@@ -1007,6 +1007,7 @@ describe("connections", () => {
         finished_at: failedAt,
         error_kind: "transient_exhausted",
         error: "503 try later",
+        rows: null,
       },
     ];
     const view = renderPanel(server, "/connections/conn-ex");
@@ -1198,6 +1199,7 @@ describe("connections", () => {
         finished_at: "2026-12-21T09:58:01Z",
         error_kind: "auth",
         error: "HTTP 401 \u00b7 \u201cInvalid API key.\u201d \u041e\u0448\u0438\u0431\u043a\u0430",
+        rows: null,
       },
       {
         stream: "campaigns",
@@ -1209,6 +1211,7 @@ describe("connections", () => {
         finished_at: "2026-12-21T07:58:42Z",
         error_kind: null,
         error: null,
+        rows: 3,
       },
     ];
     renderPanel(server, "/connections/conn-ex");
@@ -1225,6 +1228,15 @@ describe("connections", () => {
     expect(rows[1]).toHaveTextContent("History import");
     expect(rows[1]).toHaveTextContent("Done");
     expect(rows[1]).toHaveTextContent("2026-01-01 to 2026-01-30");
+    // P24.18: the rows the run's pull recorded, "—" when unknown (a run older than the count)
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    const rowsAt = headers.indexOf("Rows");
+    expect(rowsAt).toBeGreaterThan(-1);
+    const rowsCells = rows.map((row) => within(row).getAllByRole("cell")[rowsAt]);
+    expect(rowsCells[0]).toHaveTextContent(/^—$/);
+    expect(rowsCells[1]).toHaveTextContent(/^3$/);
   });
 
   it("lists open sync errors first and folds resolved ones with a badge and time (P15)", async () => {

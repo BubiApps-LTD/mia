@@ -8269,7 +8269,7 @@
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "error": {
             "anyOf": [
@@ -8307,6 +8307,17 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           },
           "started_at": {
             "anyOf": [
@@ -8365,7 +8376,8 @@
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"

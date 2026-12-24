@@ -119,6 +119,7 @@ export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): 
       window_end: e["window_end"] ?? null,
       error: e["error"] ?? null,
       error_kind: e["error_kind"] ?? null,
+      rows: null,
     }));
   const done = streams
     .filter((s) => s["enabled"] === true)
@@ -132,6 +133,7 @@ export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): 
       window_end: null,
       error: null,
       error_kind: null,
+      rows: null,
     }));
   const at = (run: Json) => Date.parse(String(run["finished_at"]));
   return [...failed, ...done].sort((a, b) => at(b) - at(a)).slice(0, RUNS_LIMIT);

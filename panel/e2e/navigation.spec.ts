@@ -958,6 +958,7 @@ const P2405_API: Record<string, unknown> = {
         window_end: "2026-12-21",
         error: "401 key rejected",
         error_kind: "auth",
+        rows: null,
       },
       {
         kind: "pull",
@@ -969,6 +970,7 @@ const P2405_API: Record<string, unknown> = {
         window_end: "2026-12-21",
         error: null,
         error_kind: null,
+        rows: 42,
       },
     ],
   },

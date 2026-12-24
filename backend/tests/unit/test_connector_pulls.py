@@ -280,6 +280,43 @@ async def test_the_scheduled_pull_rereads_from_its_own_last_day(
     assert dirty.marks == 2
 
 
+async def test_a_pull_job_keeps_the_rows_its_pull_recorded(
+    engine: Engine, data_dir: Path, master_key_file: Path
+) -> None:
+    """P24.18: the run history's Rows is the source-reported row count of the pull the job wrote; a job
+    that recorded no pull, like every job older than revision 0046, reads ``None``."""
+    store = ProjectStore(engine)
+    store.add_connection("conn-a", source=SPEC.id, level="account", display_name="A")
+    _vault(engine, master_key_file).put(credential_record_id("conn-a"), Secret('{"token": "t"}'))
+    pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()})
+    stream = SPEC.stream("insights_daily_country")
+    queue = JobQueue(engine)
+    now = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
+    window = (date(2026, 10, 1), date(2026, 10, 3))  # three days: the fake returns one row per day
+    job_id = queue.enqueue(
+        JobKind.BACKFILL, "conn-a", stream.name, priority=Priority.BACKFILL, now=now, window=window
+    )
+    assert job_id is not None
+    assert queue.claim(job_id, now)
+    await pulls.handle(
+        Job(job_id, JobKind.BACKFILL, "conn-a", stream.name, *window, 40, 1, JobStatus.RUNNING)
+    )
+    queue.complete(job_id, now)
+    assert sum(r.rows for r in LakeIndex.read(data_dir / "lake").pulls) == 3
+
+    # a job finished without a recorded pull (as every job before revision 0046 reads): no count
+    old = (date(2026, 9, 1), date(2026, 9, 3))
+    old_id = queue.enqueue(
+        JobKind.BACKFILL, "conn-a", stream.name, priority=Priority.BACKFILL, now=now, window=old
+    )
+    assert old_id is not None
+    assert queue.claim(old_id, now)
+    queue.complete(old_id, now + timedelta(seconds=1))
+
+    runs = {r.job_id: r.rows for r in ConnectionStreamStore(engine).recent_runs("conn-a")}
+    assert runs == {job_id: 3, old_id: None}
+
+
 async def test_a_rejected_credential_holds_the_connection(
     engine: Engine, data_dir: Path, master_key_file: Path
 ) -> None:

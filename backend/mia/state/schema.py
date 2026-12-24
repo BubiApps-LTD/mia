@@ -74,6 +74,9 @@ jobs = Table(
     # the first passed connection test after a failed job's auth/permission error (revision 0037, P15.31;
     # ISO 8601 UTC, seconds); a later test never moves it; NULL = none yet, or another kind of job
     Column("credential_checked_at", Text),
+    # the rows of the lake pulls a pull/backfill/gap-fill job recorded, as the source returned them (revision
+    # 0046, P24.18; ``PullRecord.rows``, nothing computed, U-01); NULL = it recorded none, or another kind
+    Column("row_count", Integer),
     Index("ix_jobs_ready", "status", "priority", "not_before"),
     Index(
         "ux_jobs_active_dedupe",

@@ -449,7 +449,8 @@ class ConnectionGetResult(BaseModel):
     recent_runs: list[RunInfo] = Field(
         description="The connection's last 10 started runs, newest first, as the panel's run history shows "
         "them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error "
-        "summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies."
+        "summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count "
+        "of the pulls the run recorded (P24.18; null when unknown). No raw error bodies."
     )
 
 

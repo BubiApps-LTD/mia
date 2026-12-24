@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 495,627 bytes, about 165,209 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -6749,7 +6749,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -6834,6 +6834,17 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -6845,7 +6856,8 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -7351,7 +7363,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -8214,7 +8226,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -8299,6 +8311,17 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -8310,7 +8333,8 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -8816,7 +8840,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -9483,7 +9507,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -9568,6 +9592,17 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -9579,7 +9614,8 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -10085,7 +10121,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -26829,7 +26865,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:\nnothing computed).",
         "properties": {
           "stream": {
             "title": "Stream",
@@ -26914,6 +26950,17 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
               }
             ],
             "title": "Error"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           }
         },
         "required": [
@@ -26925,7 +26972,8 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
           "started_at",
           "finished_at",
           "error_kind",
-          "error"
+          "error",
+          "rows"
         ],
         "title": "RunInfo",
         "type": "object"
@@ -27431,7 +27479,7 @@ Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },

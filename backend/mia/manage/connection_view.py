@@ -301,7 +301,8 @@ class ErrorInfo(_Body):
 
 class RunInfo(_Body):
     """One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s
-    ``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed)."""
+    ``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:
+    nothing computed)."""
 
     stream: str
     kind: str
@@ -316,6 +317,9 @@ class RunInfo(_Body):
     error: str | None
     """A failed run's error, first line, at most ``RUN_ERROR_CHARS`` characters, every credential shape
     masked (S-01; untrusted source text, S-08); ``None`` for a run without one."""
+    rows: int | None
+    """The rows of the lake pulls the run recorded, as the source returned them (P24.18); ``None`` when
+    unknown: a run that recorded no pull, a gap scan, a run older than this field."""
 
 
 RUN_ERROR_CHARS = 200
@@ -700,6 +704,7 @@ def connection_detail(view: ConnectionView, connection_id: str) -> ConnectionDet
                 finished_at=_iso(r.finished_at),
                 error_kind=r.error_kind,
                 error=_run_error(r.error),
+                rows=r.rows,
             )
             for r in streams_store.recent_runs(connection_id)
         ],

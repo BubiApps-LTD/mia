@@ -252,6 +252,7 @@ class _RecordingWriter(LakeWriter):
         self._now = clock
         self._pulled_at = clock()
         self.written = 0  # lake records this job committed (P11.62)
+        self.rows = 0  # the rows those records hold, as the source returned them (P24.18)
 
     def _stamp(self) -> datetime:
         return self._pulled_at
@@ -277,6 +278,7 @@ class _RecordingWriter(LakeWriter):
         record = super().write_pull(meta, schema, batches, pulled_at=self._pulled_at, stored=stored)
         mark_dirty(self._engine, self._marked(), record.pulled_at)
         self.written += 1
+        self.rows += record.rows
         return record
 
 
@@ -815,6 +817,8 @@ class ConnectionPulls:
         if restating:
             await anyio.to_thread.run_sync(self._restated, job.source_id, job.stream, start, end)
         await self._plan_requested(connector, job, spec)
+        if writer.written > 0:  # P24.18: the run history's Rows; a pull that recorded nothing keeps NULL
+            await anyio.to_thread.run_sync(JobQueue(self._engine).record_rows, job.job_id, writer.rows)
         # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
         return writer.written > 0
 
