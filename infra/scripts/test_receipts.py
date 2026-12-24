@@ -61,7 +61,7 @@ def runlog_row_problems(runlog, short=SHORT_RUNLOG_ROWS):
     for n, line in enumerate(runlog.splitlines(), 1):
         if not line.startswith('|') or line.startswith('|---'):
             continue
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        cells = [c.strip() for c in re.split(r'(?<!\\)\|', line.strip().strip('|'))]  # `\|` stays in its cell
         if width is None:
             width = len(cells)
             continue
@@ -83,6 +83,14 @@ def test_runlog_row_check_catches_a_truncated_row():
               '| t | P1.01 | K1 PASS | a.py | Next: P1.02 |\n| t | P1.02 | K1 PASS |\n| t | P1.03 | K1 PASS | b.py |  |\n')
     assert runlog_row_problems(runlog) == ['line 4: 3 cells, header has 5', 'line 5: empty Handoff cell'], \
         runlog_row_problems(runlog)
+
+
+def test_runlog_row_check_keeps_an_escaped_pipe_inside_its_cell():
+    # P24.63 regression: the row's summary wrote a literal pipe as `\\|` (a GFM escape, one cell when rendered)
+    # and the check split it into 10 cells
+    runlog = ('| UTC | Task | Summary | Handoff |\n|---|---|---|---|\n'
+              '| t | P1.01 | after / , ; \\| (wbr) | P1.02 |\n| t | P1.02 | a | b | P1.03 |\n')
+    assert runlog_row_problems(runlog) == ['line 4: 5 cells, header has 4'], runlog_row_problems(runlog)
 
 
 def test_runlog_row_check_exempts_only_a_named_short_row():
@@ -450,6 +458,7 @@ RUNLOG_APPEND_RATCHET = 1797034452
 # P23.03: e7206ac9 (P23.04) shortened the row 15a998bb added (2,486 bytes) to the line budget
 # P24.01: 12607d12 (P24.12 review) shortened the row 873d0197 added (2,091 bytes) to the line budget
 # P24: a39d57ec (P24 phase record) replaced a stray " | " cell break of the PHASE row 6932f56e added with "; "
+# P24.63: 17ee8da4 (P24.64) shortened the row 1bb19f68 added (2,295 bytes) to the line budget instead of appending
 REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
                          ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f',
                          ('P18.19', '2026-12-21T21:38Z'): 'e4e21532',
@@ -457,7 +466,8 @@ REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05',
                          ('P22.05', '2026-12-22T15:47Z'): '6ad722a6',
                          ('P23.03', '2026-12-22T22:01Z'): 'e7206ac9',
                          ('P24.01', '2026-12-22T23:56Z'): '12607d12',
-                         ('P24', '2026-12-24T03:44Z'): 'a39d57ec'}
+                         ('P24', '2026-12-24T03:44Z'): 'a39d57ec',
+                         ('P24.63', '2026-12-24T13:29Z'): '17ee8da4'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
