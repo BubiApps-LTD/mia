@@ -9,7 +9,10 @@ infra/scripts/forbidden-names.sha256 as hashes only: each line is `<kind> <sha25
            of non-letter, non-digit characters made one space. Every 1-6-word window of a file is hashed,
            across line breaks; a hit reports the line the window starts on.
   acronym  whole tokens of 2-6 uppercase letters (marks dropped, case kept), bounded by non-alphanumerics,
-           also in dotted form (`X.Y.Z.` reads as `XYZ`, also before a file extension: `X.Y.Z.md`).
+           also in dotted form (`X.Y.Z.` reads as `XYZ`, also before a file extension: `X.Y.Z.md`). In a
+           path every component is matched whole and on each stem left by stripping its extensions one at
+           a time (`X.Y.Z.tar.gz` -> `X.Y.Z.tar`, `X.Y.Z`), so no extension changes the result (P23.08); a
+           single uppercase letter after a dot is part of the name, not an extension (`X.Y.Z.A`).
   cjk      names in scripts written without spaces: every substring of 2-12 characters inside a run of
            CJK, Hangul or Kana characters, normalised by NFKC.
 Every tracked or new (not ignored) text file and every file path is scanned (a path reports line 0); binary
@@ -160,13 +163,35 @@ def _read_text(path):
         return None
 
 
+def _stems(component):
+    """The stems of one path component, longest first, without the component itself: each one drops one more
+    trailing extension (a dot and a non-empty run, not a lone uppercase letter); a stem is never empty."""
+    stem = component
+    while True:
+        head, dot, ext = stem.rpartition('.')
+        if not dot or not head or not ext or (len(ext) == 1 and ext.isupper()):
+            return
+        stem = head
+        yield stem
+
+
+def _scan_path(rel, entries, kinds):
+    """Entries hit by a path: the whole path with every kind, and each component's stems for acronyms, so a
+    dotted acronym is matched on the stem and on the full name alike (P23.08)."""
+    found = {entry for _, entry in _scan_text(rel, entries, kinds)}
+    if 'acronym' in kinds:
+        for component in rel.split('/'):
+            for stem in _stems(component):
+                found.update(entry for _, entry in _scan_text(stem, entries, {'acronym'}))
+    return found
+
+
 def _scan_files(args):
     root, files, entries = args
     kinds = {k for k, _ in entries}
     hits = set()
     for rel in files:
-        for line, entry in _scan_text(rel, entries, kinds):
-            hits.add(Hit(rel, 0, entry))
+        hits.update(Hit(rel, 0, entry) for entry in _scan_path(rel, entries, kinds))
         p = os.path.join(root, rel)
         if not os.path.isfile(p) or os.path.islink(p):
             continue

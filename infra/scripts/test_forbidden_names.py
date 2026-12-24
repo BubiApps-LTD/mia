@@ -100,6 +100,27 @@ def test_dotted_acronym_found_before_a_file_extension():
         assert [(h.path, h.line) for h in hits] == [('docs/X.Q.Z.md', 0)], hits
 
 
+def path_hits(rel):
+    with tempfile.TemporaryDirectory() as d:
+        entries = fake_list(d)
+        write(d, rel, 'plain text\n')
+        return [(h.path, h.line) for h in fn.scan(d, [rel], entries)]
+
+
+def test_file_name_stem_decides_whatever_the_extension():
+    # P23.08: a dotted acronym in a file name is matched on the stem as well as on the whole name, so no
+    # extension changes the result; `.c` and `.h` used to join the match (`X.Q.Z.c` read as `XQZc`)
+    suffixes = ('.md', '.c', '.h', '.tar.gz', '')
+    for stem in ('X.Q.Z', 'XQZ', 'XQZ-notes', 'notes-X.Q.Z', 'X.Q.Z.a'):
+        for ext in suffixes:
+            for rel in (f'docs/{stem}{ext}', f'docs/.{stem}{ext}', f'{stem}{ext}/inner.txt'):
+                assert path_hits(rel) == [(rel, 0)], f'not found in path {rel!r}'
+    for stem in ('X.Q.Z.A', 'XQZA', 'xqz', 'x.q.z', 'aX.Q.Z', 'X.Q.Zmd', 'notes'):
+        for ext in suffixes:
+            for rel in (f'docs/{stem}{ext}', f'docs/.{stem}{ext}'):
+                assert path_hits(rel) == [], f'false hit in path {rel!r}'
+
+
 def test_cjk_found_inside_a_sentence_without_spaces():
     assert hits_for(f'\u3053\u308c\u306f{FAKE_CJK}\u306e\u5831\u544a\u3067\u3059\u3002')
     assert not hits_for('\u3053\u308c\u306f\u4f8b\u793a\u4fe1\u53f7\u306e\u5831\u544a\u3067\u3059\u3002')
