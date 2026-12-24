@@ -16,7 +16,8 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 - ``replace`` (P16.29, P16 review r1) makes a printed replacement for an unused link, with the same binding
   and ``replaces`` naming the step's first link (revision 0042), in one statement that inserts nothing once
   that link was used, expired or retired, or once any link of its step was used (P16.31): a replacement
-  never outlives the step it stands in for.
+  never outlives the step it stands in for. It takes the write lock (``BEGIN IMMEDIATE``) before it reads
+  the clock (P16.33), so a call that waited on another writer past the link's expiry inserts nothing.
 - ``consume(..., retire_siblings=True)`` (P16.29) also ends every other unused link of the same step (the
   step's first link and its replacements), so a step that must run once (a token reveal) never runs again
   from a replacement printed link; an independent request with the same binding keeps its own link.
@@ -61,6 +62,7 @@ from sqlalchemy import (
     update,
 )
 
+from mia.state.db import immediate
 from mia.state.schema import HUMAN_LINK_OUTCOMES, HUMAN_LINK_PURPOSES, human_links, vault_records
 from mia.vault import REDACTOR
 
@@ -200,44 +202,47 @@ class HumanLinkStore:
         or is unknown, or once any link of its step was used (P16.31: another poll's replacement finished it).
 
         One ``INSERT ... SELECT`` checks and inserts, so a human who finishes the replaced link while the
-        replacement is being made either sees it retired with the step or never gets it (P16 review r1)."""
+        replacement is being made either sees it retired with the step or never gets it (P16 review r1).
+
+        The transaction takes the write lock first (``BEGIN IMMEDIATE``) and reads the clock after it
+        (P16.33): a call that waits on another writer past the link's expiry finds it expired."""
         h = human_links.c
-        moment = _now(now)
         link_id = secrets.token_urlsafe(32)
         hashed = link_hash(link_id)
         used = human_links.alias("used")
-        source = select(
-            literal(hashed),
-            h.purpose,
-            h.subject,
-            h.payload_digest,
-            h.principal,
-            h.project_id,
-            literal(_iso(moment)),
-            literal(_iso(moment + DEFAULT_TTL)),
-            literal("pending"),
-            literal(0),
-            func.coalesce(h.replaces, h.link_hash),
-        ).where(
-            h.link_hash == replaced,
-            h.used_at.is_(None),
-            h.expires_at > _iso(moment),
-            h.purpose != "admin_setup",
-            # P16.31: no link of the step was used, so a step another poll's replacement finished (its
-            # siblings retired with ``used_at`` null) never gets a second live link
-            ~exists(
-                select(literal(1))
-                .select_from(used)
-                .where(
-                    used.c.used_at.is_not(None),
-                    or_(
-                        used.c.link_hash == func.coalesce(h.replaces, h.link_hash),
-                        used.c.replaces == func.coalesce(h.replaces, h.link_hash),
-                    ),
-                )
-            ),
-        )
-        with self._engine.begin() as conn:
+        with immediate(self._engine).begin() as conn:
+            moment = _now(now)
+            source = select(
+                literal(hashed),
+                h.purpose,
+                h.subject,
+                h.payload_digest,
+                h.principal,
+                h.project_id,
+                literal(_iso(moment)),
+                literal(_iso(moment + DEFAULT_TTL)),
+                literal("pending"),
+                literal(0),
+                func.coalesce(h.replaces, h.link_hash),
+            ).where(
+                h.link_hash == replaced,
+                h.used_at.is_(None),
+                h.expires_at > _iso(moment),
+                h.purpose != "admin_setup",
+                # P16.31: no link of the step was used, so a step another poll's replacement finished (its
+                # siblings retired with ``used_at`` null) never gets a second live link
+                ~exists(
+                    select(literal(1))
+                    .select_from(used)
+                    .where(
+                        used.c.used_at.is_not(None),
+                        or_(
+                            used.c.link_hash == func.coalesce(h.replaces, h.link_hash),
+                            used.c.replaces == func.coalesce(h.replaces, h.link_hash),
+                        ),
+                    )
+                ),
+            )
             made = conn.execute(
                 insert(human_links).from_select(
                     [

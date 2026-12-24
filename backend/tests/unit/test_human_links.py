@@ -10,6 +10,8 @@ an expired link together with any vault record sealed for it (S-01, U-08).
 
 import hashlib
 import sqlite3
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +29,7 @@ from mia.mcp.reader import Caller
 from mia.mcp.tokens import TokenStore
 from mia.mcp.untrusted import escape
 from mia.state import SqliteRecordStore, open_state
+from mia.state import human_links as human_links_module
 from mia.state.db import create_state_engine
 from mia.state.human_links import (
     ADMIN_SETUP_TTL,
@@ -248,6 +251,38 @@ def test_a_replacement_is_still_made_while_its_step_is_open(tmp_path: Path) -> N
         assert store.replace(original.link_hash, now=at + timedelta(seconds=5)) is not None
         # an expired link has no step left to stand in for
         assert store.replace(original.link_hash, now=at + timedelta(minutes=16)) is None
+    finally:
+        engine.dispose()
+
+
+def test_a_replacement_checks_expiry_with_the_clock_read_after_the_write_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P16.33: a ``replace`` started at 09:14:59 whose insert waits on the SQLite write lock until past
+    09:15:00 (the link's expiry) makes no replacement: the expiry is checked against the clock read once
+    the write lock is held, not the one read when the call started."""
+    path = tmp_path / "state.sqlite"
+    engine = open_state(path)
+    try:
+        store = HumanLinkStore(engine)
+        at = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+        original = store.create("token_reveal", elicited=True, now=at, principal="tok", payload_digest="d1")
+        clock = [at + DEFAULT_TTL - timedelta(seconds=1)]  # 09:14:59, the link is still live
+        monkeypatch.setattr(human_links_module, "_now", lambda now: clock[0] if now is None else now)
+
+        blocker = sqlite3.connect(path, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")  # another writer holds the write lock
+        result: list[object] = []
+        caller = threading.Thread(target=lambda: result.append(store.replace(original.link_hash)))
+        caller.start()
+        time.sleep(0.5)  # the call has started and waits on the lock
+        clock[0] = at + DEFAULT_TTL + timedelta(seconds=1)  # 09:15:01: the link expired meanwhile
+        blocker.execute("COMMIT")
+        blocker.close()
+        caller.join(timeout=10)
+
+        assert result == [None]
+        assert len(_rows(path)) == 1  # nothing inserted
     finally:
         engine.dispose()
 
