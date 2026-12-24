@@ -9,8 +9,8 @@ key links reads it too (P24.02). A request is a ``human_links`` row (``mia.state
 ``credential`` (key entry, a write key when its digest is ``WRITE_KEY_MARK``), ``oauth`` (a source sign-in)
 or ``review`` (one action's review page) that is still unused and unexpired. Only pages a human can still
 open count (KARAR review r1): the pending OAuth sign-in a "Sign in with ..." writes for the provider's return
-(principal ``sign_in:...``) is no page, and a review link whose action was decided elsewhere (Approvals) no
-longer takes a decision.
+(principal ``sign_in:...``) is no page, a review link whose action was decided elsewhere (Approvals) no
+longer takes a decision, and a review link whose action is gone (its project was deleted, P24.20) is a 404.
 
 - **No link secret (U-08):** a request carries its purpose, requester, project, what it is for (the
   connection or the action) and when it was made and expires; never the link's clear ID, its hash or its
@@ -105,7 +105,9 @@ def open_requests(
         h.used_at.is_(None),
         h.expires_at > at,
         not_(h.principal.startswith(SIGN_IN_PREFIX, autoescape=True)),
-        or_(proposal_actions.c.status.is_(None), proposal_actions.c.status == PENDING),
+        # a review link is open only while its action exists and waits; a project delete removes the action
+        # but not the link, and the outer join's NULL status must not count it (P24.20: the page is a 404)
+        or_(h.purpose != "review", proposal_actions.c.status == PENDING),
     ]
     if project is not None:
         conditions.append(h.project_id == project)

@@ -302,6 +302,8 @@ async def test_open_requests_list_has_no_secret_and_respects_projects(data_dir: 
         hostile = tokens.create(HOSTILE_REQUESTER).info.token_id
         links = HumanLinkStore(engine)
         now = datetime.now(UTC)
+        for action_id in ("act_1", "act_2"):  # a review link is open only while its action waits (P24.20)
+            _action(engine, action_id, "pending_approval", now)
         key = links.create("credential", principal=agent, subject="conn-1", project_id="p1", now=now)
         review = links.create(
             "review", principal=agent, subject="act_1", payload_digest="d" * 64, project_id="p1",
@@ -398,7 +400,7 @@ async def test_open_requests_list_has_no_secret_and_respects_projects(data_dir: 
 _PROPOSER = "tok-a"
 
 
-def _action(engine: Engine, action_id: str, status: str, now: datetime) -> None:
+def _action(engine: Engine, action_id: str, status: str, now: datetime, project_id: str = "p1") -> None:
     """One proposal with one action in ``status``, written straight to the state tables."""
     from sqlalchemy import insert
 
@@ -409,13 +411,13 @@ def _action(engine: Engine, action_id: str, status: str, now: datetime) -> None:
     with engine.begin() as conn:
         conn.execute(
             insert(action_proposals).values(
-                proposal_id=f"prop-{action_id}", project_id="p1", token_id=_PROPOSER, rationale="",
+                proposal_id=f"prop-{action_id}", project_id=project_id, token_id=_PROPOSER, rationale="",
                 evidence="[]", created_at=at, expires_at=later,
             )
         )  # fmt: skip
         conn.execute(
             insert(proposal_actions).values(
-                action_id=action_id, proposal_id=f"prop-{action_id}", seq=1, project_id="p1",
+                action_id=action_id, proposal_id=f"prop-{action_id}", seq=1, project_id=project_id,
                 connection_id="conn-1", source="google_ads", entity="campaign/1", entity_kind="campaign",
                 campaign_id="1", action_type="set_status", params="{}", before_state="{}", after_state="{}",
                 inverse="{}", warnings="[]", live_read_at=at, payload_digest="d" * 64, status=status,
@@ -454,5 +456,39 @@ def test_open_requests_leave_out_pending_sign_ins_and_reviews_of_decided_actions
     rows = open_requests(engine, now=now).requests
     assert sorted((r.purpose, r.action_id or r.connection_id) for r in rows) == [
         ("oauth", "conn-1"),
+        ("review", "act_open"),
+    ]
+
+
+def test_open_requests_leave_out_a_review_link_whose_action_is_gone(tmp_path: Path) -> None:
+    """P24.20: deleting a project removes its actions but not the review links made for them. The outer join
+    then gives no action status and the Review page answers 404, so such a link is no open request. A review
+    of another project's pending action and a key link (which joins no action at all) stay listed."""
+    from mia.manage.human_requests import open_requests
+    from mia.state.project_deletion import delete_project
+
+    engine: Engine = open_state(tmp_path / "state.sqlite")
+    projects = ProjectStore(engine)
+    projects.create_project("Project One", project_id="p1")
+    projects.create_project("Project Two", project_id="p2")
+    projects.add_connection("conn-1", source="google_ads", level="account", display_name="Ads")
+    now = datetime.now(UTC)
+    _action(engine, "act_open", "pending_approval", now)
+    _action(engine, "act_deleted", "pending_approval", now, project_id="p2")
+    links = HumanLinkStore(engine)
+    links.create("credential", principal="tok-a", subject="conn-1", project_id="p1", now=now)
+    links.create(
+        "review", principal="tok-a", subject="act_open", payload_digest="d" * 64, project_id="p1", now=now
+    )
+    links.create(
+        "review", principal="tok-a", subject="act_deleted", payload_digest="d" * 64, project_id="p2", now=now
+    )
+    assert len(open_requests(engine, now=now).requests) == 3
+
+    delete_project(engine, "p2")
+
+    rows = open_requests(engine, now=now).requests
+    assert sorted((r.purpose, r.action_id or r.connection_id) for r in rows) == [
+        ("credential", "conn-1"),
         ("review", "act_open"),
     ]

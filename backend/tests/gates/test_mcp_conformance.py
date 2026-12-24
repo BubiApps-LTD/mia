@@ -86,7 +86,7 @@ from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.human_links import HumanLinkStore
 from mia.state.projects import ProjectStore
-from mia.state.schema import jobs
+from mia.state.schema import action_proposals, jobs, proposal_actions
 from mia.state.settings import set_public_url
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
@@ -354,6 +354,36 @@ def _plant(warehouse: str) -> str:
         con.close()
 
 
+PLANTED_PROPOSAL = "prop_planted"
+
+
+def _plant_action(engine: Any, token_id: str, source: str, connection_id: str) -> None:
+    """One pending PUZZLE action, ``act_planted``, written straight to the state tables (its review link)."""
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with engine.begin() as conn:
+        conn.execute(
+            insert(action_proposals).values(
+                proposal_id=PLANTED_PROPOSAL, project_id=PUZZLE, token_id=token_id, rationale="",
+                evidence="[]", created_at=at, expires_at=later,
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(proposal_actions).values(
+                action_id="act_planted", proposal_id=PLANTED_PROPOSAL, seq=1, project_id=PUZZLE,
+                connection_id=connection_id, source=source, entity="campaign/1", entity_kind="campaign",
+                campaign_id="1", action_type="set_status", params="{}", before_state="{}", after_state="{}",
+                inverse="{}", warnings="[]", live_read_at=at, payload_digest="d" * 64,
+                status="pending_approval", updated_at=at,
+            )
+        )  # fmt: skip
+
+
+def _unplanted(proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The proposals other than the one the fixture plants for its review link."""
+    return [p for p in proposals if p["proposal_id"] != PLANTED_PROPOSAL]
+
+
 @pytest.fixture(scope="module")
 def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     folder = tmp_path_factory.mktemp("conformance")
@@ -381,8 +411,8 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         shutil.copyfile(target, published)
         GenerationStore(engine).record_and_switch(1, published.stat().st_size)
         snapshot = store.snapshot()
-        source = next(
-            c.source
+        source, source_connection = next(
+            (c.source, c.connection_id)
             for b in snapshot.bindings
             if b.project_id == PUZZLE
             for c in snapshot.connections
@@ -401,7 +431,9 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         revoked = tokens.create("revoked")
         tokens.revoke(revoked.info.token_id)
         puzzle = tokens.create("puzzle", projects=[PUZZLE])
-        # P24.10: one open review page the puzzle token asked for; it outlives this module's run
+        # P24.10: one open review page the puzzle token asked for; it outlives this module's run. Its action
+        # exists and waits: a review link whose action is gone is no open request (P24.20)
+        _plant_action(engine, puzzle.info.token_id, source, source_connection)
         review = HumanLinkStore(engine).create(
             "review", principal=puzzle.info.token_id, subject="act_planted", payload_digest="d" * 64,
             project_id=PUZZLE, now=datetime.now(UTC) + timedelta(hours=2),
@@ -876,7 +908,7 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     caps = _ok(results[0])
     assert caps["master_switch"] == "off"
     assert all(not a["enabled"] for p in caps["platforms"] for a in p["actions"])
-    assert _ok(results[1])["proposals"] == []
+    assert _unplanted(_ok(results[1])["proposals"]) == []
     assert "one project" in _text(results[3])
     assert "unknown proposal" in _text(results[4])
     assert "no propose scope" in _text(results[5])  # a read token cannot propose
@@ -887,7 +919,8 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     assert "nothing recorded" in _text(proposer[0])
     # every catalog platform has write specs since P9.09: a fresh installation refuses on the master switch
     assert "master switch is off" in _text(proposer[0])
-    assert _ok((await _calls(site, "all", [("actions_list", {"project": PUZZLE})]))[0])["proposals"] == []
+    listed = _ok((await _calls(site, "all", [("actions_list", {"project": PUZZLE})]))[0])["proposals"]
+    assert _unplanted(listed) == []  # the refused proposal recorded nothing
 
 
 async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> None:
