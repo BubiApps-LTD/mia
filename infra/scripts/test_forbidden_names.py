@@ -87,6 +87,19 @@ def test_acronym_is_case_sensitive_and_whole_token():
         assert [(h.path, h.line) for h in hits] == [('docs/XQZ-notes.md', 0)], hits
 
 
+def test_dotted_acronym_found_before_a_file_extension():
+    # P23.05: the extension's first letter must not be taken into the dotted match
+    for text in ('see X.Q.Z.md', 'X.Q.Z.pdf here', '(X.Q.Z.txt)', 'end X.Q.Z.'):
+        assert hits_for(text), f'not found in {text!r}'
+    for text in ('X.Q.Zmd', 'aX.Q.Z.md', 'X.Q.Z.A'):
+        assert not hits_for(text), f'false hit in {text!r}'
+    with tempfile.TemporaryDirectory() as d:
+        entries = fake_list(d)
+        write(d, 'docs/X.Q.Z.md', 'plain text\n')
+        hits = fn.scan(d, ['docs/X.Q.Z.md'], entries)
+        assert [(h.path, h.line) for h in hits] == [('docs/X.Q.Z.md', 0)], hits
+
+
 def test_cjk_found_inside_a_sentence_without_spaces():
     assert hits_for(f'\u3053\u308c\u306f{FAKE_CJK}\u306e\u5831\u544a\u3067\u3059\u3002')
     assert not hits_for('\u3053\u308c\u306f\u4f8b\u793a\u4fe1\u53f7\u306e\u5831\u544a\u3067\u3059\u3002')

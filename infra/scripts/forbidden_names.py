@@ -9,7 +9,7 @@ infra/scripts/forbidden-names.sha256 as hashes only: each line is `<kind> <sha25
            of non-letter, non-digit characters made one space. Every 1-6-word window of a file is hashed,
            across line breaks; a hit reports the line the window starts on.
   acronym  whole tokens of 2-6 uppercase letters (marks dropped, case kept), bounded by non-alphanumerics,
-           also in dotted form (`X.Y.Z.` reads as `XYZ`).
+           also in dotted form (`X.Y.Z.` reads as `XYZ`, also before a file extension: `X.Y.Z.md`).
   cjk      names in scripts written without spaces: every substring of 2-12 characters inside a run of
            CJK, Hangul or Kana characters, normalised by NFKC.
 Every tracked or new (not ignored) text file and every file path is scanned (a path reports line 0); binary
@@ -43,8 +43,10 @@ CJK_LENGTHS = range(2, 13)
 NON_WORD = re.compile(r'[\W_]+')
 CJK_RUN = re.compile('[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff'
                      '\ua960-\ua97f\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]{2,}')
-# a dotted acronym (X.Y.Z. or X.Y.Z) or a plain run of letters; the boundary check is done in code
-ACRONYM = re.compile(r'(?:[^\W\d_]\.){1,5}[^\W\d_]\.?|[^\W\d_]+')
+# a dotted acronym (X.Y.Z. or X.Y.Z) or a plain run of letters; the boundary check is done in code. The
+# last letter is never followed by a letter and the trailing dot is taken only when no letter or digit follows
+# it, so `X.Y.Z.md` backtracks to `X.Y.Z` instead of swallowing the extension's first letter (P23.05)
+ACRONYM = re.compile(r'(?:[^\W\d_]\.){1,5}[^\W\d_](?![^\W\d_])(?:\.(?![^\W_]))?|[^\W\d_]+')
 SNIFF = 8192
 
 Hit = namedtuple('Hit', 'path line entry')
