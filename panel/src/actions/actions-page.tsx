@@ -192,8 +192,9 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
         />
       ) : (
         <StatusHeader
-          tone={decisions === 0 ? "fresh" : "attention"}
-          word={decisions === 0 ? "Nothing waits" : "Waiting for you"}
+          // P24 review r1: a change MIA is still sending or checking is not "Nothing waits"
+          tone={decisions > 0 ? "attention" : inProgress > 0 ? "quiet" : "fresh"}
+          word={decisions > 0 ? "Waiting for you" : inProgress > 0 ? "In progress" : "Nothing waits"}
           cause={waiting ?? "No ad change or memory edit waits for your decision."}
         />
       )}
@@ -238,7 +239,12 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
                   });
                 }}
               >
-                {label} <Badge variant="muted">{counts[value]}</Badge>
+                {label}{" "}
+                <Badge variant="muted">
+                  {counts[value]}
+                  {/* P24 review r1: older pages are not loaded yet, so the loaded rows are a lower bound */}
+                  {list.hasNextPage && value !== "memory" ? "+" : null}
+                </Badge>
               </Button>
             ))}
           </div>

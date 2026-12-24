@@ -473,6 +473,21 @@ describe("Approvals pages past the first 50 proposals (P24.21)", () => {
     expect(screen.queryByRole("button", { name: "Show older ad changes" })).not.toBeInTheDocument();
   });
 
+  it("counts the loaded page as at least that many while older pages wait (P24 review r1)", async () => {
+    // 51 waiting proposals: the first page lists 50, the banner counts all 51; the chips said 'All 50'
+    const server = new FakeActions();
+    server.older = { proposals: [], pending_approval: server.pending, next_before: null };
+    renderPanel(server, "/actions");
+    await screen.findByRole("list", { name: "Inbox" });
+    const kinds = screen.getByRole("group", { name: "Kind" });
+    await waitFor(() => {
+      expect(within(kinds).getByRole("button", { name: "All 4+" })).toBeInTheDocument();
+    });
+    expect(within(kinds).getByRole("button", { name: "Ad changes 3+" })).toBeInTheDocument();
+    // the memory edits are all loaded: their count is exact
+    expect(within(kinds).getByRole("button", { name: "Memory edits 1" })).toBeInTheDocument();
+  });
+
   it("offers no older page when the list fits on one page", async () => {
     renderPanel(new FakeActions(), "/actions?kind=ad");
     await screen.findByRole("list", { name: "Inbox" });
@@ -595,6 +610,28 @@ describe("Approvals page", () => {
     expect(screen.queryByText(/wait for you:/)).toBeNull();
     // the switch itself is no longer on the list page
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("does not say Nothing waits above a change that is being checked (P24 review r1)", async () => {
+    const server = new FakeActions();
+    const base = server.proposals.prop_1 as ProposalReview;
+    server.pending = 0;
+    server.oldHistory = false;
+    server.memory = [];
+    server.proposals = {
+      prop_checking: {
+        ...base,
+        proposal_id: "prop_checking",
+        statuses: { unknown: 1 },
+        actions: [action({ action_id: "act_u", seq: 1, entity: "campaign/c4", status: "unknown" })],
+      },
+    };
+    renderPanel(server);
+    expect(
+      await screen.findByText("No decision waits for you. 1 change is being sent or checked."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing waits")).toBeNull();
+    expect(screen.getByText("In progress")).toBeInTheDocument();
   });
 
   it("says that changes suggested before Off still wait here when some do (P24.24)", async () => {
