@@ -286,7 +286,9 @@ CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03
                          ('P24.03', '2026-12-23T01:25Z'),
                          # P24 review r1 (K2 r0): the P24.29 correction row said 09:00Z, its commit 6fd8faa3 is
                          # 2026-12-23T21:46:54Z; the P24.41 review row said 01:05Z, its commit 1bfb9074 is 00:51:07Z
-                         ('P24.29', '2026-12-24T09:00Z'), ('P24.41', '2026-12-24T01:05Z')}
+                         ('P24.29', '2026-12-24T09:00Z'), ('P24.41', '2026-12-24T01:05Z'),
+                         # P24 review r1 (K2 r0 rerun): the P24.67 correction row said 17:05Z, its commit is 16:59Z
+                         ('P24.67', '2026-12-24T17:05Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
