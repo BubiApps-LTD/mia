@@ -52,6 +52,11 @@ describe("source catalog", () => {
     renderCatalog(fake);
     const ga4 = await screen.findByRole("button", { name: /GA4 \(Firebase Analytics\)/ });
     expect(ga4).toHaveTextContent("Events and audiences via the GA4 API");
+    // R-15, P24.67: the hint is one clamped line; `block` would override line-clamp's -webkit-box display
+    // and let it take two lines, which pushed the catalog past one screen at 1280x720
+    const hint = within(ga4).getByText("Events and audiences via the GA4 API");
+    expect(hint.className).toContain("line-clamp-1");
+    expect(hint.className.split(" ")).not.toContain("block");
     const bq = screen.getByRole("button", { name: /Firebase raw events \(BigQuery\)/ });
     expect(bq).toHaveTextContent("Needs the BigQuery export");
     const name = within(bq).getByText("Firebase raw events (BigQuery)");
@@ -81,9 +86,20 @@ describe("source catalog", () => {
     renderCatalog(fake);
     const ads = await screen.findByRole("button", { name: /Example Ads/ });
     expect(ads).toHaveTextContent("Shared · ~15 min to set up");
-    const line = within(ads).getByText("Shared · ~15 min to set up");
+    const line = within(ads).getByText(
+      (_, node) =>
+        node?.textContent === "Shared · ~15 min to set up" &&
+        node.tagName === "SPAN" &&
+        node.children.length === 1,
+    );
     expect(line.className).not.toContain("truncate");
     expect(line.parentElement?.className).not.toContain("whitespace-nowrap");
+    // P24.67: on a tile narrower than 15rem (four columns at 1280x720) the level word is for screen
+    // readers only and the Share/Lock icon with the legend above names it, so the minutes keep one line
+    // and the catalog keeps one screen; a wider tile shows "Shared · " too
+    expect(ads.className).toContain("@container");
+    const level = within(line).getByText("Shared ·");
+    expect(level.className).toContain("@max-[15rem]:sr-only");
   });
 
   // P24.64: a narrow tile wraps "Not syncing in this version" instead of cutting it

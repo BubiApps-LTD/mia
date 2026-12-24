@@ -357,7 +357,8 @@ function Tile({
       className={cn(
         TILE_CLASS,
         FOCUS_RING_CLASS,
-        "transition-shadow hover:bg-accent hover:shadow-md",
+        // P24.67: a size container, so the setup line can drop its visible level word on a narrow tile
+        "@container transition-shadow hover:bg-accent hover:shadow-md",
         changed ? STATUS_PULSE_CLASS : null,
       )}
       data-source={card.source}
@@ -371,7 +372,7 @@ function Tile({
         </span>
         {TILE_SUBLINES[card.source] === undefined || state !== null ? null : (
           // R-15: one clamped line, so a long hint never makes its tile taller than one more line
-          <span className="line-clamp-1 block text-xs leading-tight text-muted-foreground">
+          <span className="line-clamp-1 text-xs leading-tight text-muted-foreground">
             {TILE_SUBLINES[card.source]}
           </span>
         )}
@@ -390,9 +391,20 @@ function Tile({
             )}
             <span className="min-w-0" {...(card.syncs ? {} : { "data-not-syncing": "" })}>
               {/* P14.08: a source MIA cannot pull on a schedule yet says so instead of its setup time */}
-              {card.syncs
-                ? `${level.name}${card.setup_minutes === null ? "" : ` · ~${String(card.setup_minutes)} min to set up`}`
-                : NOT_SYNCING}
+              {/* P24.67: below 15rem (four columns at 1280x720) the level word is for screen readers only;
+                  the Share/Lock icon and the legend above name it, and the minutes keep one line */}
+              {card.syncs ? (
+                card.setup_minutes === null ? (
+                  level.name
+                ) : (
+                  <>
+                    <span className="@max-[15rem]:sr-only">{`${level.name} · `}</span>
+                    {`~${String(card.setup_minutes)} min to set up`}
+                  </>
+                )
+              ) : (
+                NOT_SYNCING
+              )}
             </span>
           </span>
         ) : (
