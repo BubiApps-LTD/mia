@@ -126,6 +126,7 @@ from mia.manage.activity import (
     activity_page,
     encode_cursor,
     render_export,
+    stored_matchers,
 )
 from mia.manage.audit import (
     LogLevel,
@@ -903,8 +904,11 @@ def _fit_calls(
 class ActivityToolService:
     """Scope and project checks around the Activity stream (``mia.manage.activity``)."""
 
-    def __init__(self, engine: Callable[[], Engine | None]) -> None:
+    def __init__(
+        self, engine: Callable[[], Engine | None], *, vault: Callable[[], Vault | None] | None = None
+    ) -> None:
         self._engine = engine
+        self._vault = vault  # P24.15: free text is masked against every stored credential
 
     def list(
         self,
@@ -933,7 +937,8 @@ class ActivityToolService:
         filters = ActivityFilters(project=project, kind=kind, actor=actor, since=since, until=until)
         limit = max(1, min(int(limit), ACTIVITY_MAX))
         try:
-            page = activity_page(engine, viewer, filters, cursor=cursor, limit=limit)
+            matchers = stored_matchers(self._vault() if self._vault is not None else None)
+            page = activity_page(engine, viewer, filters, cursor=cursor, limit=limit, matchers=matchers)
         except ActivityCursorError as exc:
             raise ReadError(str(exc)) from exc
         measure: Callable[[ActivityEvent], int] = _json_bytes

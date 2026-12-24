@@ -52,6 +52,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine, select
 
 from mia.mcp.secret_guard import secret_shapes
+from mia.memory.screen import vault_matcher
 from mia.state.schema import (
     action_events,
     connections,
@@ -73,7 +74,7 @@ from mia.state.schema import (
 from mia.state.schema import (
     jobs as jobs_table,
 )
-from mia.vault import REDACTOR
+from mia.vault import REDACTOR, Redactor, Vault
 from mia.vault.redact import REDACTED
 
 __all__ = [
@@ -768,20 +769,30 @@ def _visible(event: ActivityEvent, viewer: Viewer) -> ActivityEvent | None:
     return event.model_copy(update=update) if update else event
 
 
-def scrub(text: str | None) -> str | None:
-    """``text`` with every value the process redactor knows and every credential shape masked (P24 r1)."""
+def stored_matchers(vault: Vault | None) -> tuple[Redactor, ...]:
+    """A matcher for every stored credential, whole values and each field of a connection's credential
+    (P24.15): free text saved before the reject routes screened it is masked from the vault itself, not only
+    from the values this process happened to open. No vault (the server is starting): none."""
+    return () if vault is None else (vault_matcher(vault),)
+
+
+def scrub(text: str | None, matchers: Iterable[Redactor] = ()) -> str | None:
+    """``text`` with every value the process redactor and ``matchers`` know and every credential shape
+    masked (P24 r1, P24.15)."""
     if text is None:
         return None
     text = REDACTOR.redact(text)
+    for matcher in matchers:
+        text = matcher.redact(text)
     for shape in secret_shapes():
         text = shape.sub(REDACTED, text)
     return text
 
 
-def _scrubbed(event: ActivityEvent) -> ActivityEvent:
+def _scrubbed(event: ActivityEvent, matchers: tuple[Redactor, ...] = ()) -> ActivityEvent:
     if event.detail is None:
         return event
-    clean = scrub(event.detail)
+    clean = scrub(event.detail, matchers)
     return event if clean == event.detail else event.model_copy(update={"detail": clean})
 
 
@@ -818,20 +829,27 @@ def decode_cursor(cursor: str) -> tuple[str, str]:
 
 
 def activity_events(
-    engine: Engine, viewer: Viewer = PANEL, filters: ActivityFilters | None = None, cursor: str | None = None
+    engine: Engine,
+    viewer: Viewer = PANEL,
+    filters: ActivityFilters | None = None,
+    cursor: str | None = None,
+    *,
+    matchers: Iterable[Redactor] = (),
 ) -> Iterator[ActivityEvent]:
-    """Every event ``viewer`` may see that matches ``filters``, newest first, after ``cursor``.
+    """Every event ``viewer`` may see that matches ``filters``, newest first, after ``cursor``; free text is
+    masked by the process redactor, ``matchers`` (:func:`stored_matchers`) and the credential shapes.
 
     A cursor names the last event of a page by its time and ID, not by its row, so a page after a deleted
     row continues from the next one.
     """
     filters = filters or ActivityFilters()
     after = decode_cursor(cursor) if cursor is not None else None
+    matchers = tuple(matchers)
     shown = []
     for event in _all_events(engine, filters):
         seen = _visible(event, viewer)
         if seen is not None and _matches(seen, filters) and (after is None or _key(seen) < after):
-            shown.append(_scrubbed(seen))
+            shown.append(_scrubbed(seen, matchers))
     shown.sort(key=_key, reverse=True)
     yield from shown
 
@@ -843,12 +861,13 @@ def activity_page(
     *,
     cursor: str | None = None,
     limit: int = PAGE_DEFAULT,
+    matchers: Iterable[Redactor] = (),
 ) -> ActivityPage:
     """One page of the stream, newest first, and the cursor of the next, older page."""
     limit = max(1, min(int(limit), PAGE_MAX))
     events: list[ActivityEvent] = []
     more = False
-    for event in activity_events(engine, viewer, filters, cursor):
+    for event in activity_events(engine, viewer, filters, cursor, matchers=matchers):
         if len(events) == limit:
             more = True
             break
@@ -898,10 +917,14 @@ def render_export(events: Iterable[ActivityEvent], export_format: ExportFormat) 
 
 
 def export_events(
-    engine: Engine, viewer: Viewer = PANEL, filters: ActivityFilters | None = None
+    engine: Engine,
+    viewer: Viewer = PANEL,
+    filters: ActivityFilters | None = None,
+    *,
+    matchers: Iterable[Redactor] = (),
 ) -> Iterator[ActivityEvent]:
     """The events an export holds: every match, newest first, at most ``EXPORT_MAX``."""
-    for n, event in enumerate(activity_events(engine, viewer, filters)):
+    for n, event in enumerate(activity_events(engine, viewer, filters, matchers=matchers)):
         if n >= EXPORT_MAX:
             return
         yield event

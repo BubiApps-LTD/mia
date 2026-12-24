@@ -595,3 +595,49 @@ def test_an_export_fits_the_tool_budget_after_its_own_escaping(engine: Engine, e
         if limit > 1:
             assert result.note is not None
             assert "older events left out to fit the token budget" in result.note
+
+
+# --- P24.15 -------------------------------------------------------------------------------------------------
+
+
+def test_a_stored_credential_field_in_an_old_reject_note_is_masked_in_every_reader(engine: Engine) -> None:
+    """P24.15: a reject note saved before the reject routes screened it against the vault keeps a field of a
+    stored connection credential (a refresh token no credential shape and no process redactor value knows).
+    The panel list, the panel export, ``activity_list`` and its export mask it from the vault itself."""
+    from fastapi import FastAPI
+
+    from mia.panel_api import activity
+    from mia.panel_api.auth import require_session
+    from mia.state.records import SqliteRecordStore, credential_record_id
+    from mia.vault import REDACTOR, MasterKey, Vault
+    from mia.vault.master import LoadedMasterKey, MasterKeySource
+
+    refresh = "plainrefresh" + "valueQ7vYp2Lm"
+    key = MasterKey.generate()
+    vault = Vault(key, SqliteRecordStore(engine))
+    vault.put(credential_record_id("conn-g"), json.dumps({"client_id": "cid-1", "refresh_token": refresh}))
+    REDACTOR.clear()  # a fresh process: nothing has opened the record yet
+    _nine_kinds(engine)
+    _put(engine, action_events, action_id="act_1", at=_iso(T0 + timedelta(minutes=9)),
+         from_status="pending_approval", to_status="rejected", actor="panel:sess-1",
+         detail=f"wrong account, use {refresh} instead", reason_code="other")  # fmt: skip
+    try:
+        app = FastAPI()
+        app.state.state_engine = engine
+        app.state.master_key = LoadedMasterKey(key=key, source=MasterKeySource.FILE, path=None)
+        app.include_router(activity.router, prefix="/api")
+        app.dependency_overrides[require_session] = lambda: None
+        client = TestClient(app)
+        texts = [
+            client.get("/api/activity").text,
+            client.get("/api/activity/export", params={"format": "csv"}).text,
+            client.get("/api/activity/export", params={"format": "jsonl"}).text,
+        ]
+        tools = ActivityToolService(lambda: engine, vault=lambda: vault)
+        texts.append(tools.list(Caller("tok-p1", ("read",), ("p1",))).model_dump_json())
+        texts.append(tools.list(Caller("tok-all", ("read",), None), export_format="csv").export or "")
+    finally:
+        REDACTOR.clear()
+    for text in texts:
+        assert refresh not in text
+        assert "wrong account, use [REDACTED] instead" in text

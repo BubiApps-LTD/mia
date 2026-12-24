@@ -32,8 +32,11 @@ from mia.manage.activity import (
     activity_page,
     export_events,
     render_export,
+    stored_matchers,
 )
 from mia.panel_api.auth import require_session
+from mia.state.records import SqliteRecordStore
+from mia.vault import Redactor, Vault
 
 __all__ = ["router"]
 
@@ -57,6 +60,14 @@ def _filters(
     return ActivityFilters(project=project, kind=kind, actor=actor, since=since, until=until)
 
 
+def _matchers(request: Request) -> tuple[Redactor, ...]:
+    """Every stored credential as a matcher (P24.15); none before the master key is loaded."""
+    loaded = getattr(request.app.state, "master_key", None)
+    if loaded is None:
+        return ()
+    return stored_matchers(Vault(loaded.key, SqliteRecordStore(_engine(request))))
+
+
 router = APIRouter(prefix="/activity", tags=["activity"], dependencies=[Depends(require_session)])
 
 
@@ -69,7 +80,9 @@ def list_activity(
 ) -> ActivityPage:
     """One page of who did what and when, newest first."""
     try:
-        return activity_page(_engine(request), filters=filters, cursor=cursor, limit=limit)
+        return activity_page(
+            _engine(request), filters=filters, cursor=cursor, limit=limit, matchers=_matchers(request)
+        )
     except ActivityCursorError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
@@ -86,7 +99,7 @@ def export_activity(
     export_format: Annotated[ExportFormat, Query(alias="format")],
 ) -> StreamingResponse:
     """Every event that matches the filters as CSV or JSON lines, newest first."""
-    events = list(export_events(_engine(request), filters=filters))
+    events = list(export_events(_engine(request), filters=filters, matchers=_matchers(request)))
     return StreamingResponse(
         render_export(events, export_format),
         media_type=MEDIA_TYPES[export_format],
