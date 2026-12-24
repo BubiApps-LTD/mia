@@ -378,3 +378,67 @@ def test_mcp_token_create_refuses_an_expiry_outside_the_choices() -> None:
                 select(human_links.c.link_hash).where(human_links.c.purpose == "token_reveal")
             )
             assert links.all() == []
+
+
+def test_the_first_client_sees_done_for_a_step_finished_on_its_printed_replacement() -> None:
+    """P16.34: a client with URL mode asked, a client without it polled and got a printed replacement, and the
+    human finished the replacement (which retired the first link); the first client's ``requestState`` poll
+    reports the step's outcome, ``done``, never ``expired``. A link of another step never answers for it."""
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+
+        def url_call(state: str | None = None, request: dict[str, Any] | None = None) -> dict[str, Any]:
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "elicit", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"url": {}}},
+            }
+            params: dict[str, Any] = {"name": TOOL, "arguments": request or REQUEST, "_meta": meta}
+            if state is not None:
+                params["requestState"] = state
+                params["inputResponses"] = {"token_reveal": {"action": "accept"}}
+            reply = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {admin}",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": TOOL,
+                },
+            )
+            assert reply.status_code == 200, reply.text
+            result: dict[str, Any] = reply.json()["result"]
+            assert result.get("isError") is not True, result
+            return result
+
+        asked = url_call()
+        assert asked["resultType"] == "input_required", asked
+        state = asked["requestState"]
+        [sent] = asked["inputRequests"].values()
+        original = sent["params"]["url"].rsplit("/", 1)[1]
+        # another step with the same binding, also asked over URL mode and left open
+        other_request = {"name": "other agent", "scopes": ["read"]}
+        other = url_call(request=other_request)
+        other_state = other["requestState"]
+
+        replacement = _printed(client, admin)
+        assert replacement != original
+        assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        revealed = client.post(f"/api/reveal/{replacement}", json={"scopes": ["read"]}, headers=headers)
+        assert revealed.status_code == 200, revealed.text
+        assert client.get(f"/api/reveal/{original}").status_code == 404  # retired with its step
+
+        polled = url_call(state)
+        assert polled["structuredContent"]["outcome"] == "done", polled
+        assert url_call(other_state, other_request)["structuredContent"]["outcome"] == "pending"

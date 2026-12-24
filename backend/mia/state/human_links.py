@@ -470,6 +470,8 @@ class HumanLinkStore:
                     h.used_at,
                     h.outcome,
                     h.outcome_reason,
+                    h.elicited,
+                    h.replaces,
                 ).where(h.link_hash == link_hash(link_id))
             ).one_or_none()
         if row is None:
@@ -478,7 +480,15 @@ class HumanLinkStore:
         used_at, outcome, reason = row[8], str(row[9]), row[10]
         if outcome == "pending" and link.expires_at <= _iso(_now(now)):
             outcome = "expired"
-        return LinkState(link=link, used=used_at is not None, outcome=outcome, reason=reason, used_at=used_at)
+        return LinkState(
+            link=link,
+            used=used_at is not None,
+            outcome=outcome,
+            reason=reason,
+            elicited=bool(row[11]),
+            used_at=used_at,
+            replaces=row[12],
+        )
 
     def outcome_reason(self, link_id: str) -> str | None:
         """The redacted reason of a failed step (untrusted source text, S-08)."""

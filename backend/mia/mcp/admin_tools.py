@@ -1278,6 +1278,21 @@ class _TokenCreate:
                 found.link.purpose != REVEAL_PURPOSE or found.link.principal != principal
             ):
                 raise ReadError("that link was not made for this token request and token")
+            if found is not None and not found.used and found.outcome == "expired":
+                # P16.34: another client's printed replacement of this link may have finished the step (its
+                # reveal retired this link); the step's outcome is that link's, never this link's expiry
+                opened = links.latest(
+                    purposes=(REVEAL_PURPOSE,),
+                    principal=principal,
+                    subject=found.link.subject,
+                    payload_digest=found.link.payload_digest,
+                    project_id=found.link.project_id,
+                    used_only=True,
+                    step=found.step,
+                    now=at,
+                )
+                if opened is not None:
+                    found = opened
             return self._result(None, found, at)
         request = self._request(caller, engine, name, scopes, projects, tables, expires_in_days)
         digest = request.digest()
