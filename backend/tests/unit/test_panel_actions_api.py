@@ -963,6 +963,47 @@ async def test_a_review_page_decision_returns_what_mia_read_back(panel: Panel) -
     ]
 
 
+async def test_an_approval_while_ad_account_changes_are_off_is_refused_and_the_change_waits(
+    panel: Panel,
+) -> None:
+    """P24.50: with the master switch off every approve path answers 409, nothing is approved and the
+    change stays pending; the review link is not spent."""
+    proposal = await panel.propose(PAUSE_C1, DECREASE_S1)
+    pause, decrease = [a["action_id"] for a in proposal["actions"]]
+    action = ProposalStore(panel.engine).action(decrease)
+    assert action is not None
+    link = HumanLinkStore(panel.engine).create(
+        "review",
+        principal="agent",
+        subject=decrease,
+        payload_digest=action.payload_digest,
+        project_id="p1",
+    )
+    assert panel.put("/api/actions/settings/master-switch", {"on": False}).status_code == 200
+
+    one = panel.post(f"/api/actions/{pause}/approve", {})
+    assert one.status_code == 409
+    assert "ad account changes are off: nothing was approved" in one.json()["detail"]
+    every = panel.post(
+        f"/api/actions/proposals/{proposal['proposal_id']}/approve-all",
+        {"action_ids": [pause, decrease], "seen": True},
+    )
+    assert every.status_code == 409
+    assert "ad account changes are off" in every.json()["detail"]
+    review = panel.post(f"/api/review/{link.link_id}", {"decision": "approve", "password": PASSWORD})
+    assert review.status_code == 409
+    assert "ad account changes are off" in review.json()["detail"]
+    assert panel.client.get(f"/api/review/{link.link_id}").status_code == 200  # the link still works
+    assert (panel.status(pause), panel.status(decrease)) == ("pending_approval", "pending_approval")
+    assert _approvals(panel.engine) == []
+    assert panel.platform.sent == []
+
+    assert panel.put("/api/actions/settings/master-switch", {"on": True}).status_code == 200
+    again = panel.post(f"/api/review/{link.link_id}", {"decision": "approve", "password": PASSWORD})
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "applied"
+
+
 def test_the_mcp_actions_list_and_get_schemas_carry_the_same_fields() -> None:
     """P24.49 (R-MCP): the agent reads the outcome kind and each read-back field's outcome too."""
     from mia.mcp.action_tools import GetResult, ListResult

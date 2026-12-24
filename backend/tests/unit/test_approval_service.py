@@ -864,3 +864,27 @@ async def test_a_guardrail_refusal_at_execute_starts_with_the_guardrail_prefix(s
     assert detail.startswith(GUARDRAIL_PREFIX)
     assert detail.endswith("; nothing was sent")
     assert kept is None
+
+
+# --- the master switch at approval (P24.50) ----------------------------------------------------------------
+
+
+async def test_approve_while_the_master_switch_is_off_leaves_the_action_pending(site: Site) -> None:
+    """P24.50: with ad account changes off nothing is approved; the change waits, and once the switch is
+    on the same action approves and applies."""
+    (action_id,) = await proposed(site, PAUSE_C1)
+    site.proposals.guardrails().set_master_switch(False, actor="test")
+    with pytest.raises(ApprovalError, match="ad account changes are off: nothing was approved"):
+        site.approvals.approve(action_id, session_id=SESSION)
+    assert status(site, action_id) == "pending_approval"
+    with site.engine.connect() as conn:
+        rows = conn.execute(
+            select(action_approvals.c.approval_id).where(action_approvals.c.action_id == action_id)
+        ).all()
+    assert rows == []
+    assert site.approvals.approval_of(action_id) is None
+    assert site.platform.sent == []
+    site.proposals.guardrails().set_master_switch(True, actor="test")
+    approval_id = site.approvals.approve(action_id, session_id=SESSION)
+    assert (await site.approvals.execute(approval_id)).status == "applied"
+    assert len(site.platform.sent) == 1

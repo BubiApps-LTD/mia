@@ -23,11 +23,13 @@ import {
   statusLabel,
   UNDO_NOTICE,
   useCampaignNames,
+  useWritesOff,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
 import { actorName, adState, engineDetail } from "@/actions/inbox";
 import { useRejectChoice } from "@/actions/reject-choice";
 import { StatusBadge } from "@/actions/status-badge";
+import { WritesOffNote } from "@/actions/writes-off";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -216,6 +218,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
   const [rejecting, setRejecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
+  const writesOff = useWritesOff();
   const path = { params: { path: { action_id: action.action_id } } };
 
   async function run(
@@ -302,8 +305,9 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
               </div>
             </>
           ) : null}
+          {writesOff ? <WritesOffNote /> : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy} aria-label={`Approve ${label}`}>
+            <Button type="submit" disabled={busy || writesOff} aria-label={`Approve ${label}`}>
               Approve and apply
             </Button>
             <Button
@@ -494,6 +498,7 @@ function ApproveAll({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ActionOutcome[] | null>(null);
+  const writesOff = useWritesOff();
   const eligible = proposal.actions.filter((a) => a.approve_all_eligible);
   if (eligible.length < 2 && outcomes === null) return null;
 
@@ -574,7 +579,8 @@ function ApproveAll({
                   </li>
                 ))}
               </ul>
-              <Button disabled={busy} onClick={() => void approveAll()}>
+              {writesOff ? <WritesOffNote /> : null}
+              <Button disabled={busy || writesOff} onClick={() => void approveAll()}>
                 Approve and apply these {eligible.length} changes
               </Button>
             </>

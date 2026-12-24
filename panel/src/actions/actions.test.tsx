@@ -688,6 +688,7 @@ describe("Approvals page", () => {
 
   it("approves one action and shows its outcome", async () => {
     const server = new FakeActions();
+    server.settings.master_switch = true; // P24.50: an approval needs ad account changes on
     renderPanel(server, "/actions/prop_1");
     fireEvent.click(await screen.findByRole("button", { name: "Approve action 1" }));
     expect(await screen.findByText("Applied")).toBeInTheDocument();
@@ -698,6 +699,7 @@ describe("Approvals page", () => {
 
   it("asks for the password before a high-risk action", async () => {
     const server = new FakeActions();
+    server.settings.master_switch = true; // P24.50
     renderPanel(server, "/actions/prop_1");
     const password = await screen.findByLabelText("Password for action 3");
     expect(screen.getByLabelText("Authenticator code for action 3")).toBeInTheDocument();
@@ -716,6 +718,7 @@ describe("Approvals page", () => {
 
   it("approves all only after the list was expanded, with exactly the listed actions", async () => {
     const server = new FakeActions();
+    server.settings.master_switch = true; // P24.50
     renderPanel(server, "/actions/prop_1");
     const show = await screen.findByRole("button", { name: "Show the 2 changes it covers" });
     expect(screen.queryByRole("button", { name: "Approve and apply these 2 changes" })).toBeNull();
@@ -1496,10 +1499,10 @@ describe("Approvals inbox (P24.04)", () => {
       "Ad account changes are off, so MIA sends nothing. Turn them on in Guardrails (Approvals > Guardrails) to approve this change.",
     );
     expect(pending).not.toHaveTextContent("System & security");
-    expect(within(pending).getByRole("link", { name: "Guardrails" })).toHaveAttribute(
-      "href",
-      "/actions/guardrails",
-    );
+    // P24.50: the disabled Apply carries its own Guardrails link beside the callout's
+    for (const link of within(pending).getAllByRole("link", { name: "Guardrails" })) {
+      expect(link).toHaveAttribute("href", "/actions/guardrails");
+    }
   });
 
   it("reads a failed read-back as 'Apply failed' in the row, the badge and the trail (P24.24)", async () => {
@@ -1523,6 +1526,7 @@ describe("Approvals inbox (P24.04)", () => {
 
   it("never applies on Enter; Space opens the dialog with Cancel focused, which leads to the review page", async () => {
     const server = new FakeActions();
+    server.settings.master_switch = true; // P24.50
     const { router } = renderPanel(server, "/actions?item=act_cut");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     const apply = await within(detail).findByRole("button", { name: "Apply 30.00" });
@@ -1760,7 +1764,9 @@ function vocabularyServer(): FakeActions {
 
 describe("Approvals speaks one vocabulary (P24.25)", () => {
   it("shows money with its currency in the values, the buttons and the dialog", async () => {
-    renderPanel(vocabularyServer(), "/actions?item=act_eur");
+    const server = vocabularyServer();
+    server.settings.master_switch = true; // P24.50: Apply is live only with ad account changes on
+    renderPanel(server, "/actions?item=act_eur");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     const values = await within(detail).findByRole("table", { name: "Values" });
     expect(values).toHaveTextContent("Daily budget");
@@ -2397,5 +2403,63 @@ describe("Approvals never says Nothing waits before every held read loaded (P24.
     renderPanel(empty());
     expect(await screen.findByText("Nothing waits")).toBeInTheDocument();
     expect(screen.queryByText("Not checked")).toBeNull();
+  });
+});
+
+describe("No Approve control is live while ad account changes are off (P24.50)", () => {
+  const OFF = "Turn on ad account changes in Guardrails to approve this change.";
+
+  function expectNote(note: HTMLElement) {
+    expect(note).toHaveTextContent(OFF);
+    expect(within(note).getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+      "href",
+      "/actions/guardrails",
+    );
+  }
+
+  it("disables the inbox primary and keeps Keep (reject) enabled while the switch is off", async () => {
+    const server = new FakeActions();
+    server.settings.master_switch = false;
+    renderPanel(server, "/actions?item=act_cut");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    await waitFor(() => {
+      expect(within(detail).getByRole("button", { name: "Apply 30.00" })).toBeDisabled();
+    });
+    expectNote(within(detail).getByTestId("writes-off"));
+    const keep = within(detail).getByRole("button", { name: "Keep 40.00" });
+    expect(keep).toBeEnabled();
+    fireEvent.click(keep);
+    expect(await screen.findByRole("dialog", { name: "Reject this change" })).toBeInTheDocument();
+  });
+
+  it("disables the proposal page Approve and 'Approve these N changes', Reject stays enabled", async () => {
+    const server = new FakeActions();
+    server.settings.master_switch = false;
+    renderPanel(server, "/actions/prop_1");
+    const approve = await screen.findByRole("button", { name: "Approve action 1" });
+    await waitFor(() => {
+      expect(approve).toBeDisabled();
+    });
+    expect(screen.getByRole("button", { name: "Approve action 3" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject action 1" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Show the 2 changes it covers" }));
+    expect(
+      screen.getByRole("button", { name: "Approve and apply these 2 changes" }),
+    ).toBeDisabled();
+    const notes = screen.getAllByTestId("writes-off");
+    expect(notes.length).toBeGreaterThanOrEqual(3);
+    notes.forEach(expectNote);
+    fireEvent.click(approve);
+    expect(server.requests.filter((r) => r.method === "POST")).toEqual([]);
+  });
+
+  it("enables every Approve control once the switch is on", async () => {
+    const server = new FakeActions();
+    server.settings.master_switch = true;
+    renderPanel(server, "/actions/prop_1");
+    expect(await screen.findByRole("button", { name: "Approve action 1" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Show the 2 changes it covers" }));
+    expect(screen.getByRole("button", { name: "Approve and apply these 2 changes" })).toBeEnabled();
+    expect(screen.queryByTestId("writes-off")).toBeNull();
   });
 });

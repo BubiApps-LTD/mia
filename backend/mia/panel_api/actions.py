@@ -13,6 +13,8 @@ needs a session and every change a CSRF token; this is the only place an ad-acco
 - ``POST /api/actions/proposals/{proposal_id}/approve-all``: only for the proposal's pending actions that do
   not need re-authentication and passed every guardrail, at most 10, and only for the exact list the page
   showed expanded (``action_ids`` + ``seen``); a separate approval record per action.
+- While the master switch is off, both approve routes (and the review page's approve) answer 409 before any
+  re-authentication or approval: the change stays pending until ad account changes are on (P24.50).
 - ``POST /api/actions/{action_id}/reject`` and ``/execute`` (an approved action whose execution was refused
   without using the approval, e.g. while another action on the entity had an unknown outcome).
 - ``POST /api/actions/{action_id}/verify-manual`` and ``/dismiss-manual`` (P9.10): a ``manual_required``
@@ -608,6 +610,10 @@ async def approve_action(
     """Approve one action and execute it; a high-risk action needs the password or a TOTP code."""
     approvals = approvals_of(request)
     action = await anyio.to_thread.run_sync(_action, request, action_id)
+    try:  # P24.50: refused before re-authentication while ad account changes are off
+        await anyio.to_thread.run_sync(approvals.check_writes_on)
+    except ApprovalError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     reauthenticated = False
     if action.reauth_required or body.password or body.totp_code:
         reauthenticate(request, body.password, body.totp_code)
@@ -636,6 +642,10 @@ async def approve_all(
     view = await anyio.to_thread.run_sync(_proposals(request).review, proposal_id)
     if view is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown proposal")
+    try:  # P24.50: nothing is approved while ad account changes are off; every change keeps waiting
+        await anyio.to_thread.run_sync(approvals.check_writes_on)
+    except ApprovalError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     pending = [a for a in view["actions"] if a["status"] == state_machine.PENDING]
     blocked = [a for a in pending if not _eligible(a)]
     wanted = list(dict.fromkeys(body.action_ids))

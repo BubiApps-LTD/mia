@@ -84,6 +84,14 @@ export function campaignNamesOf(settings: WriteSettings | undefined): CampaignNa
   );
 }
 
+/**
+ * True once the write settings say the master switch is off (P24.50): every approve control is disabled.
+ * While they load it is false; the engine refuses an approval while the switch is off anyway.
+ */
+export function useWritesOff(): boolean {
+  return useWriteSettings().data?.master_switch === false;
+}
+
 /** The synced campaign names, empty until the write settings load (P24.26). */
 export function useCampaignNames(): CampaignNames {
   return campaignNamesOf(useWriteSettings().data);

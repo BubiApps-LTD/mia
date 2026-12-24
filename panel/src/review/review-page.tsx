@@ -27,8 +27,10 @@ import {
   statusLabel,
   UNDO_NOTICE,
   useCampaignNames,
+  useWritesOff,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
+import { WritesOffNote } from "@/actions/writes-off";
 import { ErrorText } from "@/components/form";
 import {
   type GoneKind,
@@ -236,6 +238,7 @@ function ReviewDecision({
   const [busy, setBusy] = useState(false);
   const action = detail.action;
   const names = useCampaignNames();
+  const writesOff = useWritesOff();
   const target = entityLabel(action.entity, action.campaign_id, action.connection_id, names);
 
   /** A 401 or 404 of the decision: sign in again, or the link was used or expired in between. */
@@ -386,8 +389,9 @@ function ReviewDecision({
       >
         <ReauthField totp={totp} value={secret} onChange={setSecret} />
         {error === null ? null : <ErrorText>{error}</ErrorText>}
+        {writesOff ? <WritesOffNote /> : null}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || writesOff}>
             Approve and apply
           </Button>
           <Button

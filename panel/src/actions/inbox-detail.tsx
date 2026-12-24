@@ -31,6 +31,7 @@ import {
 import { CampaignNote } from "@/actions/campaign-note";
 import { RejectNote } from "@/actions/proposal-page";
 import { useRejectChoice } from "@/actions/reject-choice";
+import { WritesOffNote } from "@/actions/writes-off";
 import {
   actorName,
   adState,
@@ -222,7 +223,8 @@ export function RejectSheet({
 
 /**
  * The decision bar: "Keep <current>" opens the reject sheet; "Apply <proposed>" opens a confirm dialog
- * with Cancel focused. Enter never applies: only a click or Space on Apply opens the dialog.
+ * with Cancel focused. Enter never applies: only a click or Space on Apply opens the dialog. `writesOff`
+ * (P24.50) disables Apply and says to turn ad account changes on; Keep stays enabled.
  */
 function DecisionBar({
   keepLabel,
@@ -230,14 +232,17 @@ function DecisionBar({
   onKeep,
   onApply,
   note,
+  writesOff = false,
 }: {
   keepLabel: string;
   applyLabel: string;
   onKeep: () => void;
   onApply: () => void;
   note: string;
+  writesOff?: boolean;
 }) {
   function keys(e: KeyboardEvent<HTMLButtonElement>) {
+    if (writesOff) return; // P24.50: nothing opens the approval while ad account changes are off
     if (e.key === "Enter") {
       e.preventDefault(); // Enter never applies
       e.stopPropagation();
@@ -253,10 +258,16 @@ function DecisionBar({
         <Button variant="outline" onClick={onKeep} className="h-auto break-words whitespace-normal">
           {keepLabel}
         </Button>
-        <Button onClick={onApply} onKeyDown={keys} className="h-auto break-words whitespace-normal">
+        <Button
+          onClick={onApply}
+          onKeyDown={keys}
+          disabled={writesOff}
+          className="h-auto break-words whitespace-normal"
+        >
           {applyLabel}
         </Button>
       </div>
+      {writesOff ? <WritesOffNote /> : null}
       <p className="text-xs text-muted-foreground">{note}</p>
     </div>
   );
@@ -672,6 +683,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
           <DecisionBar
             keepLabel={`Keep ${current}`}
             applyLabel={`Apply ${proposed}`}
+            writesOff={settings.data?.master_switch === false}
             onKeep={() => {
               setRejecting(true);
             }}

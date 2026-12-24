@@ -240,6 +240,11 @@ async def review_submit(
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         await anyio.to_thread.run_sync(_record, request, link_id, "rejected")
         return ReviewOutcome(action_id=action.action_id, outcome="rejected", status="rejected", detail=None)
+    # P24.50: while ad account changes are off the link is not spent and the change keeps waiting
+    try:
+        await anyio.to_thread.run_sync(approvals.check_writes_on)
+    except ApprovalError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     # ADR-0044: every approval from a link re-authenticates, before the link is used and before approve
     reauthenticate(request, body.password, body.totp_code)
     await anyio.to_thread.run_sync(_use, request, link_id)

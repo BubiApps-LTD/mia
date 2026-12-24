@@ -101,6 +101,9 @@ REJECT_TEXT_REFUSED: Final = (
     "remove it and reject again, and rotate the credential if it was pasted anywhere"
 )
 
+WRITES_OFF: Final = "ad account changes are off: nothing was approved; turn them on in Guardrails first"
+"""The refusal of an approval while the master switch is off (P24.50); the action stays pending."""
+
 
 @dataclass(frozen=True)
 class _Approval:
@@ -276,6 +279,7 @@ class ApprovalService:
             raise ApprovalError("an approval needs the panel session")
         if review_digest is not None and reauthenticated is not True:
             raise ApprovalError("an approval from a review link needs re-authentication (password or TOTP)")
+        self.check_writes_on()
         key = self._signing_key()
         store, now = self._store(), self._clock()
         store.expire_due(now)
@@ -318,6 +322,13 @@ class ApprovalService:
                 + (" from a review link" if review_digest is not None else ""),
             )
         return approval_id
+
+    def check_writes_on(self) -> None:
+        """Refuse an approval while the master switch is off (P24.50): nothing is approved and the action
+        stays ``pending_approval``, so the user can approve it once ad account changes are on. Execute
+        checks the switch again (S-05)."""
+        if not GuardrailStore(self._engine(), self._clock).settings().master_switch:
+            raise ApprovalError(WRITES_OFF)
 
     def reject(
         self,

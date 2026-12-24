@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createApiClient } from "@/api/client";
@@ -77,7 +77,8 @@ function panel(
     totp = false,
     outcome = null,
     getStatus = 200,
-  }: { totp?: boolean; outcome?: unknown; getStatus?: number } = {},
+    masterSwitch,
+  }: { totp?: boolean; outcome?: unknown; getStatus?: number; masterSwitch?: boolean } = {},
 ) {
   return createApiClient({
     baseUrl: "http://panel.test",
@@ -89,7 +90,8 @@ function panel(
       if (path === "/api/auth/status") {
         body = { setup_required: false, authenticated, totp_enabled: totp, csrf_token: "t" };
       } else if (path === "/api/actions/settings" && authenticated) {
-        body = SETTINGS; // P24.26: the synced campaign names
+        // P24.26: the synced campaign names; P24.50: the master switch when a test sets it
+        body = masterSwitch === undefined ? SETTINGS : { ...SETTINGS, master_switch: masterSwitch };
       } else if (path === `/api/review/${LINK}` && !authenticated) {
         status = 401;
         body = { detail: "login required" };
@@ -203,6 +205,46 @@ describe("single-use action review page (P17.27)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
     await screen.findByRole("heading", { level: 1, name: "Approved and applied" });
     expect(posted).toEqual([{ decision: "approve", password: null, totp_code: "654321" }]);
+  });
+
+  it("disables Approve while ad account changes are off; Reject stays enabled (P24.50)", async () => {
+    const posted: unknown[] = [];
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, posted, { masterSwitch: false })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    const approve = screen.getByRole("button", { name: "Approve and apply" });
+    await waitFor(() => {
+      expect(approve).toBeDisabled();
+    });
+    const note = screen.getByTestId("writes-off");
+    expect(note).toHaveTextContent(
+      "Turn on ad account changes in Guardrails to approve this change.",
+    );
+    expect(within(note).getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+      "href",
+      "/actions/guardrails",
+    );
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
+    fireEvent.click(approve);
+    expect(posted).toEqual([]);
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("enables Approve once ad account changes are on (P24.50)", async () => {
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, [], { masterSwitch: true })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    expect(await screen.findByText("Kite Notes android us")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve and apply" })).toBeEnabled();
+    expect(screen.queryByTestId("writes-off")).toBeNull();
   });
 
   it("rejects with one of the five codes from the reject dialog (P24.12)", async () => {
