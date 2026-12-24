@@ -282,6 +282,30 @@ async def test_tcpa_and_troas_values_change_but_never_the_strategy(site: Site) -
     assert len(site.api.mutations) == sent
 
 
+async def test_a_target_cpa_carries_the_account_currency_and_refuses_another(site: Site) -> None:
+    # P24 review r1: the plan kept no currency in `before` and never checked params.currency, so an agent's
+    # "EUR" on a USD account labelled the USD amounts EUR on the approval screen, and none read as no currency
+    planned = await site.propose(
+        ActionInput(SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.75"})
+    )
+    assert planned["before"]["currency"] == "USD"
+    assert [d["field"] for d in planned["diff"]] == ["target_cpa"]  # the currency is read, never changed
+    accepted = await site.propose(
+        ActionInput(
+            SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.4", "currency": "usd"}
+        )
+    )
+    assert accepted["before"]["currency"] == "USD"
+    sent = len(site.api.mutations)
+    with pytest.raises(ProposalError, match="account currency USD"):
+        await site.propose(
+            ActionInput(
+                SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.6", "currency": "EUR"}
+            )
+        )
+    assert len(site.api.mutations) == sent
+
+
 async def test_location_criteria_are_added_and_removed_in_one_atomic_request(site: Site) -> None:
     action = ActionInput(
         SOURCE, "campaign/222", "targeting_countries", {"add": ["GB", "tr"], "remove": ["US"]}

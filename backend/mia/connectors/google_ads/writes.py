@@ -245,16 +245,21 @@ class SetBidTarget:
             raise ActionRejectedError(
                 f"the campaign's {strategy} has no {field} yet; adding one changes how it bids"
             )
+        currency = live.fields.get("currency") if field == "target_cpa" else None
         if field == "target_cpa":
             _micros(value, "params.value")
+            # a target CPA is money in the account currency: an agent's other currency is refused, and the
+            # source-reported currency is read with the target so the approval screen names it (P24 review r1)
+            given = str(params.get("currency") or "").strip().upper()
+            if given and given != currency:
+                raise ActionRejectedError(f"params.currency must be the account currency {currency}")
         elif not ROAS_RANGE[0] <= value <= ROAS_RANGE[1] or value != value.quantize(Decimal("0.0001")):
             raise ActionRejectedError("a target_roas must be between 0.01 and 1000 with at most 4 decimals")
         after = value.quantize(_NANO)
         if after == before:
             raise ActionRejectedError(f"the {field} is already {after.normalize():f}")
-        currency = live.fields.get("currency") if field == "target_cpa" else None
         return Change(
-            (field, "bidding_strategy_type"),
+            (field, "bidding_strategy_type", "currency") if currency else (field, "bidding_strategy_type"),
             {field: after, "bidding_strategy_type": strategy},
             "set_bid_target",
             {"field": field, "value": f"{before.normalize():f}"},
