@@ -1230,6 +1230,66 @@ describe("Memory review queue", () => {
     expect(screen.queryByText("The memory store is not available.")).toBeNull();
   });
 
+  it("Retry during the automatic retry keeps approval off until a read succeeds (P19 review r1)", async () => {
+    // as P19.32, but the owner presses Retry while the automatic retry is on the way: the refetch cancels
+    // it and starts a new read with no failure counted, the query still holds yesterday's queue in a
+    // success state, and approval must stay off until that new read answers
+    vi.useFakeTimers({ now: new Date("2026-12-22T23:59:00Z"), shouldAdvanceTime: true });
+    const fake = new FakeReview();
+    const held = (verified: string, due: string) =>
+      proposal("mem-7", {
+        verified_at: "2026-12-20",
+        current_verified_at: "2026-06-01",
+        review_by: "2027-03-20",
+        current_review_by: "2026-08-30",
+        owner_verified_at: verified,
+        owner_review_by: due,
+      });
+    fake.proposals = [held("2026-12-22", "2027-03-22")];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const form = await card(/Change to Ads/);
+    fireEvent.click(within(form).getByRole("button", { name: "Edit and approve" }));
+    let release = () => {};
+    fake.proposalsHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.proposalsFailOnce = {
+      status: 503,
+      body: { detail: "The memory store is not available." },
+    };
+    fake.proposals = [held("2026-12-23", "2027-03-23")];
+    act(() => {
+      vi.advanceTimersByTime(2 * 60 * 1000);
+    });
+    expect(await screen.findByText("The memory store is not available.")).toBeInTheDocument();
+    // let the automatic retry start, then press Retry while it waits for the server
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    const save = within(form).getByRole("button", { name: "Approve my version" });
+    expect(save).toBeDisabled();
+    expect(screen.getByText("The memory store is not available.")).toBeInTheDocument();
+    fireEvent.click(save);
+    expect(fake.sent.some((s) => s.path.endsWith("/proposals/mem-7/approve"))).toBe(false);
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(within(form).getByRole("button", { name: "Approve" })).toBeDisabled();
+    fireEvent.click(within(form).getByRole("button", { name: "Edit and approve" }));
+    // the new read answers with today's queue: approval comes back with today's dates
+    fake.proposalsHold = null;
+    release();
+    await waitFor(() => {
+      expect(within(form).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
+        "Facts checked: 2026-06-01 → 2026-12-23",
+      );
+    });
+    expect(within(form).getByRole("button", { name: "Approve my version" })).toBeEnabled();
+    expect(screen.queryByText("The memory store is not available.")).toBeNull();
+  });
+
   it("a failed refetch turns plain approval off until Retry reads the queue (P19.31)", async () => {
     const fake = new FakeReview();
     fake.proposals = [proposal("mem-1")];

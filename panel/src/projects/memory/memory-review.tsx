@@ -65,8 +65,16 @@ export function MemoryReview({
   const stale = overview.notes.filter((n) => n.flags.includes("stale"));
   const held = proposals.data?.proposals ?? [];
   // P19.32: while a failed read retries, TanStack Query keeps the older queue in a success state; a
-  // failure count above zero counts as unread too, so the error shows and approval stays off meanwhile
-  const unread = proposals.isError || proposals.failureCount > 0;
+  // failure count above zero counts as unread too, so the error shows and approval stays off meanwhile.
+  // P19 review r1: Retry (or any refetch) cancels that retry and starts a read with the count back at zero
+  // while the older queue is still on screen; the failure is remembered against the data it found on screen
+  // (its `dataUpdatedAt`) and only a successful read, which moves `dataUpdatedAt`, clears it.
+  const [failed, setFailed] = useState<{ dataAt: number; reason: Error } | null>(null);
+  const failure = proposals.error ?? proposals.failureReason;
+  if (failure !== null && failed?.dataAt !== proposals.dataUpdatedAt)
+    setFailed({ dataAt: proposals.dataUpdatedAt, reason: failure });
+  const unreadSinceFailure = failed !== null && failed.dataAt === proposals.dataUpdatedAt;
+  const unread = proposals.isError || proposals.failureCount > 0 || unreadSinceFailure;
   const empty =
     proposals.data !== undefined &&
     held.length === 0 &&
@@ -89,7 +97,7 @@ export function MemoryReview({
             {unread ? (
               <ErrorState
                 title="The held agent writes could not be read again"
-                error={proposals.error ?? proposals.failureReason}
+                error={failure ?? (unreadSinceFailure ? failed.reason : null)}
                 failedAt={proposals.errorUpdatedAt}
                 onRetry={() => void proposals.refetch()}
               />
