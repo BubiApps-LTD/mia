@@ -45,6 +45,7 @@ import asyncio
 import getpass
 import json
 import os
+import shlex
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -536,6 +537,7 @@ def _setup_token(args: argparse.Namespace) -> int:
     engine = open_state(path)
     try:
         issued = SetupTokenStore(engine).issue()
+        url = endpoint_url(public_url(engine))
     finally:
         engine.dispose()
     until = issued.expires_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -544,7 +546,25 @@ def _setup_token(args: argparse.Namespace) -> int:
         f"valid until {until} or until setup completes; it reaches only the setup tools, and printing a new "
         "one revokes this one. Give it to your agent as its bearer token; never paste it into a chat log."
     )
+    for client, snippet in setup_client_snippets(url, issued.token).items():
+        print(f"\n[{client}]\n{snippet}")
+    print(
+        "\nClaude Code and Codex need no token: use the docker exec mia agent-header line instead. When "
+        "setup completes this token stops; MIA's token page then shows the line with your agent's own token."
+    )
     return 0
+
+
+def setup_client_snippets(url: str, token: str) -> dict[str, str]:
+    """The lines ``mia setup-token`` prints (P25.11): Cursor and Gemini CLI as on the token reveal page
+    (``client_snippets``), and VS Code's ``code --add-mcp`` with an HTTP server entry."""
+    shared = client_snippets(url, token)
+    vscode = {"name": "mia", "type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
+    return {
+        "cursor": shared["cursor"],
+        "gemini_cli": shared["gemini_cli"],
+        "vscode": f"code --add-mcp {shlex.quote(json.dumps(vscode))}",
+    }
 
 
 AGENT_HEADER_NOT_READY: Final = "MIA is starting or its data folder is missing"

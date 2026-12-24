@@ -193,6 +193,33 @@ async def test_bootstrap_token_reaches_only_setup_and_dies_after_setup(
         assert not SHAPE.search(refused.out + refused.err)
 
 
+def test_setup_token_prints_the_line_for_cursor_gemini_cli_and_vs_code(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], captured: pytest.LogCaptureFixture, clock: ManualClock
+) -> None:
+    """P25.11: the quick start and the banner promise "a setup token and the line for your client"."""
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    assert cli.main(["setup-token"]) == 0
+    out = capsys.readouterr().out
+    token = PRINTED.findall(out)[0]
+    url = "http://127.0.0.1:8790/mcp"
+    sections = {name: body for name, body in re.findall(r"^\[(\w+)\]\n(.*?)(?=^\[|\Z)", out, re.M | re.S)}
+    assert set(sections) == {"cursor", "gemini_cli", "vscode"}, out
+
+    def config(body: str) -> Any:
+        return json.loads(body[body.index("{") : body.rindex("}") + 1])
+
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert sections["cursor"].startswith("# .cursor/mcp.json")
+    assert config(sections["cursor"]) == {"mcpServers": {"mia": {"url": url, "headers": bearer}}}
+    assert sections["gemini_cli"].startswith("# .gemini/settings.json")
+    assert config(sections["gemini_cli"]) == {"mcpServers": {"mia": {"httpUrl": url, "headers": bearer}}}
+    assert sections["vscode"].startswith("code --add-mcp '")
+    assert config(sections["vscode"]) == {"name": "mia", "type": "http", "url": url, "headers": bearer}
+    # the token appears once in the token line and once per client line, nowhere else
+    assert out.count(token) == 4
+
+
 def test_setup_token_needs_an_initialised_data_folder(
     data_dir: Path, capsys: pytest.CaptureFixture[str], captured: pytest.LogCaptureFixture
 ) -> None:

@@ -1,6 +1,6 @@
 # Quick start
 
-> Last updated: 2026-12-23 — P25.05 · Source: [deployment](operations/deployment.md#install-paths), [remote access](operations/remote-access.md), [MCP server](mcp/server.md#authentication), [threat model](security/threat-model.md#trust-boundary)
+> Last updated: 2026-12-23 — P25.11 (`mia setup-token` prints the Cursor, Gemini CLI and VS Code lines); 2026-12-23 — P25.05 · Source: [deployment](operations/deployment.md#install-paths), [remote access](operations/remote-access.md), [MCP server](mcp/server.md#authentication), [threat model](security/threat-model.md#trust-boundary)
 
 MIA is one container on your machine or server. It listens on `127.0.0.1:8790` only and needs Docker. This page is the short path; every option, the hardware and the failure cases are in [deployment](operations/deployment.md#install-paths).
 
@@ -75,7 +75,7 @@ url = "http://127.0.0.1:8790/mcp"
 http_headers_helper = "docker exec mia agent-header"
 ```
 
-Cursor, Gemini CLI, VS Code: `docker exec mia mia setup-token` prints a setup token, valid for 60 minutes, and the line for your client.
+Cursor, Gemini CLI, VS Code: run `docker exec mia mia setup-token`. It prints a setup token (60 minutes, setup tools only) and, already filled in, the `.cursor/mcp.json` entry, the `.gemini/settings.json` entry and the `code --add-mcp` line. Paste the one for your client. When setup completes that token stops; MIA's token page then shows the same line with your agent's own token.
 
 **Trust boundary.** An agent whose shell can run `docker` on the MIA host is an administrator of MIA; the helper relies on that. With ad writes on, or MIA on another machine, give the agent a scoped token instead ([threat model](security/threat-model.md#trust-boundary)).
 
