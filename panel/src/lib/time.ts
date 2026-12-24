@@ -106,6 +106,20 @@ export function aheadText(at: string, now: Date = new Date()): string {
 }
 
 /**
+ * How soon a token expires (P24.42), beside its UTC expiry: " (in 5 days)" within 30 days, " (in less than a
+ * day)" under a day, "" further out or once passed (the token then reads Expired).
+ */
+export function expiresSoonText(at: string, now: Date = new Date()): string {
+  const when = parse(at);
+  if (when === null) return "";
+  const ahead = when.getTime() - now.getTime();
+  if (ahead <= 0 || ahead > 30 * DAY) return "";
+  if (ahead < DAY) return " (in less than a day)";
+  const days = Math.round(ahead / DAY);
+  return ` (in ${String(days)} ${days === 1 ? "day" : "days"})`;
+}
+
+/**
  * The hover title of a relative time ("12 min ago"): the exact UTC time and the reader's own time,
  * "2026-12-21 14:11 UTC · Your time: 2026-12-21 17:11 GMT+3".
  */

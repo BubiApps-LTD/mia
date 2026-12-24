@@ -15493,7 +15493,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
 ## mcp_token_create
 
-**Create an agent token.** Ask the human to create an agent token on MIA's own single-use page, like the panel's Create token. The token is never in this result: the human signs in to MIA there, may narrow the scopes and projects, and sees the token once to put into the agent's configuration, never into chat. Scopes, projects and tables are never wider than this token's own (the setup token: the human confirms them on the page). Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, done, expired). A client without URL elicitation gets the link in the result to show the human as plain text; its next call with the same arguments reports the outcome, new_link makes a fresh link. Needs the admin scope.
+**Create an agent token.** Ask the human to create an agent token on MIA's own single-use page, like the panel's Create token. The token is never in this result: the human signs in to MIA there, may narrow the scopes, projects and expiry, and sees the token once to put into the agent's configuration, never into chat. Scopes, projects and tables are never wider than this token's own (the setup token: the human confirms them on the page). Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, done, expired). A client without URL elicitation gets the link in the result to show the human as plain text; its next call with the same arguments reports the outcome, new_link makes a fresh link. Needs the admin scope.
 
 Annotations: read-only no, destructive no, idempotent no, open world no.
 
@@ -15505,6 +15505,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 | `scopes` | array of "read" \| "sync" \| "propose" \| "memory" \| "configure" \| "secrets" \| "admin" | yes | The scopes the token gets (read, sync, ...). |
 | `projects` | array of string | no | Project IDs the token is limited to; omit for all projects. |
 | `tables` | array of string | no | A &lt;schema&gt;.&lt;table&gt; allowlist; omit for every table. |
+| `expires_in_days` | 7 \| 30 \| 90 \| 365 | no | Days until the token stops working (7, 30, 90 or 365); omit for a token that never expires. The human may keep or shorten it on the page. |
 | `new_link` | boolean | no | Only for a client without URL elicitation: true makes a fresh single-use link instead of reporting the outcome of the last one. Default: `false`. |
 
 **Result**
@@ -15517,6 +15518,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 | `name` | string | The token name asked for (untrusted); null on a requestState retry. |
 | `scopes` | array of string | The scopes asked for; the human may narrow them on the page. |
 | `projects` | array of string | The projects asked for; null means all projects (or a requestState retry). |
+| `expires_in_days` | integer | The token lifetime asked for in days; null means it never expires (or a requestState retry). The human may keep or shorten it on the page. |
 | `link` | string | Only for a client without URL elicitation, once: MIA's single-use page to show the human as plain text. It reveals nothing without the panel sign-in. |
 | `expires_at` | string | When the printed link stops working, UTC. |
 | `message` | string | The sentence for the human with the printed link. |
@@ -15589,6 +15591,25 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
         "default": null,
         "description": "A <schema>.<table> allowlist; omit for every table.",
         "title": "Tables"
+      },
+      "expires_in_days": {
+        "anyOf": [
+          {
+            "enum": [
+              7,
+              30,
+              90,
+              365
+            ],
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Days until the token stops working (7, 30, 90 or 365); omit for a token that never expires. The human may keep or shorten it on the page.",
+        "title": "Expires In Days"
       },
       "new_link": {
         "default": false,
@@ -15688,6 +15709,19 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
         ],
         "description": "The projects asked for; null means all projects (or a requestState retry).",
         "title": "Projects"
+      },
+      "expires_in_days": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The token lifetime asked for in days; null means it never expires (or a requestState retry). The human may keep or shorten it on the page.",
+        "title": "Expires In Days"
       },
       "link": {
         "anyOf": [

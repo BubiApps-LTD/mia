@@ -44,14 +44,15 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
 - **mcp_bundle_get()** (scope ``read``): ``mia.manage.tokens.bundle_bytes``, the body of ``GET
   /api/mcp/bundle`` (``downloadMcpBundle``), as an embedded blob resource next to the JSON. It holds no token
   and no user data, so any token with ``read`` gets it.
-- **mcp_token_create(name, scopes, projects?, tables?)** (P17.21, ADR-0045; scope ``admin``, or the setup
-  token): never returns a token. It checks the request (a normal caller: scopes, projects and tables never
-  wider than its own, S-03/U-09), seals it under a ``token_reveal`` link (``mia.manage.tokens``) and asks the
-  human to open ``/reveal/<link>`` (``need_url``; a client without URL mode gets the printed link once,
-  P16.10). The page (``mia.panel_api.reveal_page``) needs the panel session, lets the human narrow the scopes
-  and projects, creates the token and shows it once. The retry learns ``pending``, ``done`` or ``expired``.
-  Under the setup token the human's confirmation on the page replaces the "not wider" rule. The token name is
-  written by the agent: untrusted (S-08), served escaped.
+- **mcp_token_create(name, scopes, projects?, tables?, expires_in_days?)** (P17.21, ADR-0045; scope
+  ``admin``, or the setup token): never returns a token. It checks the request (a normal caller: scopes,
+  projects and tables never wider than its own, S-03/U-09), seals it under a ``token_reveal`` link
+  (``mia.manage.tokens``) and asks the human to open ``/reveal/<link>`` (``need_url``; a client without URL
+  mode gets the printed link once, P16.10). The page (``mia.panel_api.reveal_page``) needs the panel
+  session, lets the human narrow the scopes and projects, keep or shorten the asked expiry
+  (``expires_in_days`` 7/30/90/365, omitted = never; P24.42), creates the token and shows it once. The retry
+  learns ``pending``, ``done`` or ``expired``. Under the setup token the human's confirmation on the page
+  replaces the "not wider" rule. The token name is written by the agent: untrusted (S-08), served escaped.
 - **oauth_clients_list()**, **oauth_client_create(name, redirect_uris, confidential?)**,
   **oauth_client_revoke(client_id)**, **oauth_grant_revoke(grant_id)** and **oauth_dcr_set(enabled)** (P17.22;
   scope ``admin``, all-projects token): ``mia.manage.oauth_clients``, the bodies of the Agents > OAuth routes
@@ -187,6 +188,7 @@ from mia.manage.settings import (
 from mia.manage.tokens import (
     BUNDLE_FILE_NAME,
     BUNDLE_MEDIA_TYPE,
+    ExpiresInDays,
     McpPreset,
     McpProjectChoice,
     McpTab,
@@ -194,6 +196,7 @@ from mia.manage.tokens import (
     Scope,
     TokenRequest,
     bundle_bytes,
+    expiry_ttl,
     mcp_tab,
     revoke_token,
     seal_token_request,
@@ -1112,6 +1115,11 @@ class TokenCreateResult(_Out):
     projects: list[str] | None = Field(
         description="The projects asked for; null means all projects (or a requestState retry)."
     )
+    expires_in_days: int | None = Field(
+        default=None,
+        description="The token lifetime asked for in days; null means it never expires (or a requestState "
+        "retry). The human may keep or shorten it on the page.",
+    )
     link: str | None = Field(
         default=None,
         description="Only for a client without URL elicitation, once: MIA's single-use page to show the "
@@ -1136,10 +1144,12 @@ class _TokenCreate:
         scopes: list[str],
         projects: list[str] | None,
         tables: list[str] | None,
+        expires_in_days: int | None = None,
     ) -> TokenRequest:
         try:
             clean_name, clean_scopes, clean_tables = checked_request(name, scopes, tables)
-        except TokenError as exc:
+            expiry_ttl(expires_in_days)
+        except (TokenError, ValueError) as exc:
             raise ReadError(str(exc)) from None
         wanted = None if projects is None else tuple(sorted(set(projects)))
         if wanted is not None and not wanted:
@@ -1181,6 +1191,7 @@ class _TokenCreate:
             tables=clean_tables,
             user_level_tables=user_level,
             setup_token=caller.bootstrap,
+            expires_in_days=expires_in_days,
         )
 
     def _result(
@@ -1207,6 +1218,7 @@ class _TokenCreate:
             name=None if request is None else escape(request.name),
             scopes=None if request is None else list(request.scopes),
             projects=None if request is None or request.projects is None else list(request.projects),
+            expires_in_days=None if request is None else request.expires_in_days,
         )
 
     def create(
@@ -1218,6 +1230,7 @@ class _TokenCreate:
         projects: list[str] | None,
         tables: list[str] | None,
         new_link: bool,
+        expires_in_days: int | None = None,
     ) -> TokenCreateResult | InputRequiredResult:
         caller.require(ADMIN_SCOPE, tool=MCP_TOKEN_CREATE)
         engine = self._engine()
@@ -1235,7 +1248,7 @@ class _TokenCreate:
             ):
                 raise ReadError("that link was not made for this token request and token")
             return self._result(None, found, at)
-        request = self._request(caller, engine, name, scopes, projects, tables)
+        request = self._request(caller, engine, name, scopes, projects, tables, expires_in_days)
         digest = request.digest()
         step = earlier_step(
             context,
@@ -1439,12 +1452,13 @@ def register_token_tools(server: MCPServer, service: TokenToolService) -> None:
         description=(
             "Ask the human to create an agent token on MIA's own single-use page, like the panel's Create "
             "token. The token is never in this result: the human signs in to MIA there, may narrow the "
-            "scopes and projects, and sees the token once to put into the agent's configuration, never into "
-            "chat. Scopes, projects and tables are never wider than this token's own (the setup token: the "
-            "human confirms them on the page). Asks by URL elicitation; call again with the returned "
-            "requestState to learn the outcome only (pending, done, expired). A client without URL "
-            "elicitation gets the link in the result to show the human as plain text; its next call with "
-            "the same arguments reports the outcome, new_link makes a fresh link. Needs the admin scope."
+            "scopes, projects and expiry, and sees the token once to put into the agent's configuration, "
+            "never into chat. Scopes, projects and tables are never wider than this token's own (the "
+            "setup token: the human confirms them on the page). Asks by URL elicitation; call again with "
+            "the returned requestState to learn the outcome only (pending, done, expired). A client "
+            "without URL elicitation gets the link in the result to show the human as plain text; its "
+            "next call with the same arguments reports the outcome, new_link makes a fresh link. Needs "
+            "the admin scope."
         ),
         annotations=TOKEN_CREATE_HINTS,
         structured_output=True,
@@ -1466,6 +1480,15 @@ def register_token_tools(server: MCPServer, service: TokenToolService) -> None:
             list[Annotated[str, Field(max_length=128)]] | None,
             Field(max_length=500, description="A <schema>.<table> allowlist; omit for every table."),
         ] = None,
+        expires_in_days: Annotated[
+            ExpiresInDays | None,
+            Field(
+                description=(
+                    "Days until the token stops working (7, 30, 90 or 365); omit for a token that never "
+                    "expires. The human may keep or shorten it on the page."
+                )
+            ),
+        ] = None,
         new_link: Annotated[
             bool,
             Field(
@@ -1480,7 +1503,9 @@ def register_token_tools(server: MCPServer, service: TokenToolService) -> None:
         try:
             caller = Caller.of(token)
             result: TokenCreateResult | InputRequiredResult = await anyio.to_thread.run_sync(
-                lambda: service.create(caller, ctx, name, list(scopes), projects, tables, new_link)
+                lambda: service.create(
+                    caller, ctx, name, list(scopes), projects, tables, new_link, expires_in_days
+                )
             )
         except ReadError as exc:
             raise ToolError(str(exc)) from exc

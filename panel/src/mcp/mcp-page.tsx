@@ -25,7 +25,7 @@ import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
 import { PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
 import { UtcTime } from "@/components/utc-time";
-import { utcText } from "@/lib/time";
+import { expiresSoonText, utcText } from "@/lib/time";
 
 type Project = McpTab["projects"][number];
 
@@ -129,7 +129,16 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
         {token.active ? (
           <>
             <dt className="font-medium">Expires</dt>
-            <dd>{token.expires_at ? <UtcTime value={token.expires_at} /> : "Never"}</dd>
+            <dd>
+              {token.expires_at ? (
+                <>
+                  <UtcTime value={token.expires_at} />
+                  {expiresSoonText(token.expires_at)}
+                </>
+              ) : (
+                "Never"
+              )}
+            </dd>
           </>
         ) : null}
         <dt className="font-medium">Last call</dt>

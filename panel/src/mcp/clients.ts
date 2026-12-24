@@ -308,3 +308,27 @@ export function tableAccessText(
   const listed = tables === null ? "Every table" : tables.join(", ");
   return userLevelTables ? listed : `${listed}; user-level tables refused`;
 }
+
+/** A token lifetime a create path offers (P24.42, `mia.manage.tokens.EXPIRY_DAYS`); null = never. */
+export type ExpiryDays = 7 | 30 | 90 | 365;
+
+export const EXPIRY_CHOICES: readonly { days: ExpiryDays | null; label: string }[] = [
+  { days: null, label: "Never" },
+  { days: 7, label: "In 7 days" },
+  { days: 30, label: "In 30 days" },
+  { days: 90, label: "In 90 days" },
+  { days: 365, label: "In 1 year" },
+];
+
+export const EXPIRY_HINT = "A token that expires stops working on that date; make a new one then.";
+
+/** The select value of an expiry choice ("never" for null). */
+export function expiryValue(days: ExpiryDays | null): string {
+  return days === null ? "never" : String(days);
+}
+
+/** The expiry a select value stands for. */
+export function expiryFromValue(value: string): ExpiryDays | null {
+  const found = EXPIRY_CHOICES.find((c) => expiryValue(c.days) === value);
+  return found === undefined ? null : found.days;
+}

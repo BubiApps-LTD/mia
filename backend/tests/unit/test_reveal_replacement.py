@@ -8,7 +8,7 @@ human's screen. Whichever of the two the human completes, the poll reports ``don
 used up with it, so one request never makes two active tokens.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -30,8 +30,11 @@ TOOL = "mcp_token_create"
 REQUEST = {"name": "printed agent", "scopes": ["read"]}
 
 
-def _call(client: TestClient, token: str, *, new_link: bool = False) -> dict[str, Any]:
+def _call(
+    client: TestClient, token: str, *, new_link: bool = False, request: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """One ``mcp_token_create`` call from a 2026 client that declares form mode only (no URL mode)."""
+    asked = REQUEST if request is None else request
     meta = {
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "printed", "version": "0"},
@@ -45,7 +48,7 @@ def _call(client: TestClient, token: str, *, new_link: bool = False) -> dict[str
             "method": "tools/call",
             "params": {
                 "name": TOOL,
-                "arguments": {**REQUEST, "new_link": True} if new_link else REQUEST,
+                "arguments": {**asked, "new_link": True} if new_link else asked,
                 "_meta": meta,
             },
         },
@@ -64,8 +67,8 @@ def _call(client: TestClient, token: str, *, new_link: bool = False) -> dict[str
     return content
 
 
-def _printed(client: TestClient, token: str) -> str:
-    shown = _call(client, token)
+def _printed(client: TestClient, token: str, request: dict[str, Any] | None = None) -> str:
+    shown = _call(client, token, request=request)
     assert shown["outcome"] == "pending", shown
     link: str = shown["link"]
     assert link.startswith(f"{ORIGIN}/reveal/"), shown
@@ -253,3 +256,125 @@ def test_a_finished_reveal_is_never_reported_for_a_fresh_link_made_in_the_same_s
         again = client.post(f"/api/reveal/{fresh}", json={"scopes": ["read"]}, headers=headers)
         assert again.status_code == 200, again.text
         assert _call(client, admin)["outcome"] == "done"
+
+
+def test_the_asked_expiry_is_on_the_reveal_page_and_the_human_may_only_keep_or_shorten_it() -> None:
+    """P24.42: ``mcp_token_create(expires_in_days=7)`` seals 7 days on the reveal form; a submit with a longer
+    expiry or none (never) is a 422 that keeps the link, and 7 or shorter makes the token with that expiry."""
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+        week = {"name": "week agent", "scopes": ["read"], "expires_in_days": 7}
+
+        shown = _call(client, admin, request=week)
+        assert shown["outcome"] == "pending", shown
+        assert shown["expires_in_days"] == 7
+        link = shown["link"].rsplit("/", 1)[1]
+        assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        form = client.get(f"/api/reveal/{link}")
+        assert form.status_code == 200, form.text
+        assert form.json()["expires_in_days"] == 7
+
+        for longer in ({"expires_in_days": 30}, {"expires_in_days": None}, {}):
+            refused = client.post(f"/api/reveal/{link}", json={"scopes": ["read"], **longer}, headers=headers)
+            assert refused.status_code == 422, (longer, refused.text)
+        assert client.get(f"/api/reveal/{link}").status_code == 200  # the link stays for another choice
+        assert [t.name for t in TokenStore(engine).list()] == ["admin agent"]
+
+        moment = datetime.now(UTC).replace(microsecond=0)
+        app.state.clock = lambda: moment
+        made = client.post(
+            f"/api/reveal/{link}", json={"scopes": ["read"], "expires_in_days": 7}, headers=headers
+        )
+        assert made.status_code == 200, made.text
+        assert made.json()["info"]["expires_at"] == (moment + timedelta(days=7)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        assert _call(client, admin, request=week)["outcome"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("asked", "chosen", "status"),
+    [
+        (None, None, 200),  # never stays never
+        (None, 365, 200),  # a never request may be given an end
+        (90, 30, 200),  # shorter
+        (90, 365, 422),  # longer
+        (365, 7, 200),
+    ],
+)
+def test_the_reveal_page_never_lengthens_the_asked_expiry(
+    asked: int | None, chosen: int | None, status: int
+) -> None:
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+        request: dict[str, Any] = {"name": "asked agent", "scopes": ["read"]}
+        if asked is not None:
+            request["expires_in_days"] = asked
+        link = _printed(client, admin, request)
+        assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        assert client.get(f"/api/reveal/{link}").json()["expires_in_days"] == asked
+        moment = datetime.now(UTC).replace(microsecond=0)
+        app.state.clock = lambda: moment
+        made = client.post(
+            f"/api/reveal/{link}",
+            json={"scopes": ["read"], "expires_in_days": chosen},
+            headers={CSRF_HEADER: csrf_token(session)},
+        )
+        assert made.status_code == status, made.text
+        if status == 200:
+            expected = None if chosen is None else moment + timedelta(days=chosen)
+            got = made.json()["info"]["expires_at"]
+            assert got == (None if expected is None else expected.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def test_mcp_token_create_refuses_an_expiry_outside_the_choices() -> None:
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+        reply = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": TOOL,
+                    "arguments": {"name": "x", "scopes": ["read"], "expires_in_days": 400},
+                },
+            },
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {admin}",
+                "MCP-Protocol-Version": "2025-11-25",
+            },
+        )
+        assert reply.status_code == 200, reply.text
+        body = reply.json()
+        assert body.get("error") is not None or body["result"].get("isError") is True, body
+        with engine.connect() as conn:  # nothing was sealed for a refused request
+            links = conn.execute(
+                select(human_links.c.link_hash).where(human_links.c.purpose == "token_reveal")
+            )
+            assert links.all() == []

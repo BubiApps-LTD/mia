@@ -7,7 +7,7 @@ import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
 import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
-import { ErrorText } from "@/components/form";
+import { ErrorText, Field } from "@/components/form";
 import {
   type GoneKind,
   goneKind,
@@ -21,7 +21,16 @@ import { LinkGone } from "@/components/human-page";
 import { LoginForm } from "@/components/login-form";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  EXPIRY_CHOICES,
+  EXPIRY_HINT,
+  type ExpiryDays,
+  expiryFromValue,
+  expiryValue,
+  PERMISSION_NAMES,
+  tableAccessText,
+} from "@/mcp/clients";
 import { CopyBlock } from "@/mcp/token-flow";
 import { useResolvedTheme } from "@/theme/theme";
 
@@ -34,6 +43,18 @@ const GONE = "This link is unknown, used or expired. Ask your agent for a new on
 
 /** Without the read scope the token may query no table, whatever allowlist the request carried (P17.45). */
 const NO_READ_TABLES = "No table: without Read data the token cannot query data.";
+
+/** The expiry choices the human may pick: the asked one or shorter; Never only when the agent asked for it. */
+function expiryChoices(asked: ExpiryDays | null): typeof EXPIRY_CHOICES {
+  return EXPIRY_CHOICES.filter((c) => (asked === null ? true : c.days !== null && c.days <= asked));
+}
+
+function expiryAskedText(asked: ExpiryDays | null): string {
+  if (asked === null) return "Your agent asked for a token that never expires.";
+  return asked === 365
+    ? "Your agent asked for a token that expires in 1 year."
+    : `Your agent asked for a token that expires in ${String(asked)} days.`;
+}
 
 const SNIPPET_LABELS: Record<string, string> = {
   claude_code: "Claude Code",
@@ -140,6 +161,8 @@ function RevealChoice({
     asked ?? detail.project_choices.map((p) => p.project_id),
   );
   const [allProjects, setAllProjects] = useState(asked === null);
+  const askedExpiry = detail.expires_in_days ?? null;
+  const [expiry, setExpiry] = useState<ExpiryDays | null>(askedExpiry);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -164,6 +187,7 @@ function RevealChoice({
       body: {
         scopes: detail.scopes.filter((s) => scopes.includes(s)),
         projects: allProjects ? null : selected,
+        ...(expiry === null ? {} : { expires_in_days: expiry }),
       },
     });
     setBusy(false);
@@ -192,8 +216,8 @@ function RevealChoice({
         Create agent token
       </h1>
       <p>
-        Your agent asked for a token. You may remove permissions or projects; you cannot add any.
-        The token is shown once on this page, never in your agent&apos;s chat.
+        Your agent asked for a token. You may remove permissions or projects or shorten its expiry;
+        you cannot add any. The token is shown once on this page, never in your agent&apos;s chat.
       </p>
       {detail.setup_token ? (
         <p>
@@ -279,6 +303,25 @@ function RevealChoice({
             </ul>
           )}
         </fieldset>
+        <p>{expiryAskedText(askedExpiry)}</p>
+        <Field label="Expires" hint={EXPIRY_HINT}>
+          {(fieldId, hintId) => (
+            <NativeSelect
+              id={fieldId}
+              aria-describedby={hintId}
+              value={expiryValue(expiry)}
+              onChange={(event) => {
+                setExpiry(expiryFromValue(event.target.value));
+              }}
+            >
+              {expiryChoices(askedExpiry).map((choice) => (
+                <NativeSelectOption key={choice.label} value={expiryValue(choice.days)}>
+                  {choice.label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
+        </Field>
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         <Button type="submit" disabled={busy}>
           Create and show the token

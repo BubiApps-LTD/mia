@@ -3913,6 +3913,8 @@ export interface components {
         };
         /** McpTokenRequest */
         McpTokenRequest: {
+            /** Expires In Days */
+            expires_in_days?: (7 | 30 | 90 | 365) | null;
             /** Name */
             name: string;
             /** Projects */
@@ -4901,6 +4903,8 @@ export interface components {
         };
         /** RevealChoice */
         RevealChoice: {
+            /** Expires In Days */
+            expires_in_days?: (7 | 30 | 90 | 365) | null;
             /** Projects */
             projects?: string[] | null;
             /** Scopes */
@@ -4913,6 +4917,8 @@ export interface components {
         RevealForm: {
             /** Expires At */
             expires_at: string;
+            /** Expires In Days */
+            expires_in_days?: (7 | 30 | 90 | 365) | null;
             /** Name */
             name: string;
             /** Project Choices */

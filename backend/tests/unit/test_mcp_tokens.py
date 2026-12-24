@@ -21,6 +21,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -389,3 +390,84 @@ def test_cli_snippets_use_the_public_url_without_the_loopback_note(
     assert "claude mcp add --transport http mia https://mia.example.test:8790/mcp" in out
     assert "127.0.0.1" not in out
     assert "only on this machine" not in out
+
+
+# --- P24.42: a token with an expiry from every create path -----------------------------------------------
+
+
+def _iso_z(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_the_panel_creates_a_token_that_expires_after_the_chosen_days(data_dir: Path) -> None:
+    """``POST /api/mcp/tokens`` takes ``expires_in_days`` (7, 30, 90 or 365): expires_at is the panel's
+    clock plus that many days, and the verifier refuses the token from that moment on."""
+    from fastapi.testclient import TestClient
+
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from tests._admin_setup import setup_code
+
+    moment = datetime.now(UTC).replace(microsecond=0)
+    app = create_app()
+    with TestClient(app) as client:
+        password = "a panel password for the expiry test"  # noqa: S105 - a test password
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": password, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
+        app.state.clock = lambda: moment
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        made = client.post(
+            "/api/mcp/tokens",
+            json={"name": "month", "scopes": ["read"], "expires_in_days": 30},
+            headers=headers,
+        )
+        assert made.status_code == 201, made.text
+        assert made.json()["info"]["expires_at"] == _iso_z(moment + timedelta(days=30))
+        token = made.json()["token"]
+        engine = app.state.state_engine
+        just_before = moment + timedelta(days=30) - timedelta(seconds=1)
+        assert TokenStore(engine, clock=lambda: just_before).verify(token) is not None
+        assert TokenStore(engine, clock=lambda: moment + timedelta(days=30)).verify(token) is None
+
+        for bad in (0, 400, -7, "30"):
+            refused = client.post(
+                "/api/mcp/tokens",
+                json={"name": "bad", "scopes": ["read"], "expires_in_days": bad},
+                headers=headers,
+            )
+            assert refused.status_code == 422, (bad, refused.text)
+        for body in ({"name": "forever", "scopes": ["read"]}, {"name": "null", "expires_in_days": None}):
+            kept = client.post("/api/mcp/tokens", json=body, headers=headers)
+            assert kept.status_code == 201, kept.text
+            assert kept.json()["info"]["expires_at"] is None
+        assert sorted(t.name for t in TokenStore(engine).list()) == ["forever", "month", "null"]
+
+
+def test_cli_creates_a_token_with_an_expiry(
+    engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = datetime.now(UTC).replace(microsecond=0)
+    rc = cli.main(
+        ["mcp-token", "create", "--name", "quarter", "--expires-in-days", "90", "--data-dir", str(data_dir)]
+    )
+    after = datetime.now(UTC)
+    out = capsys.readouterr().out
+    assert rc == 0
+    (info,) = TokenStore(engine).list()
+    assert info.expires_at is not None
+    expires = datetime.strptime(info.expires_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert before + timedelta(days=90) <= expires <= after + timedelta(days=90)
+    assert f"expires: {info.expires_at}" in out
+    assert cli.main(["mcp-token", "create", "--name", "forever", "--data-dir", str(data_dir)]) == 0
+    assert "expires: never" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exited:
+        cli.main(
+            ["mcp-token", "create", "--name", "x", "--expires-in-days", "45", "--data-dir", str(data_dir)]
+        )
+    assert exited.value.code == 2
+    assert {t.name for t in TokenStore(engine).list()} == {"quarter", "forever"}

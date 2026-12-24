@@ -1045,6 +1045,67 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
   });
 });
 
+describe("Token expiry from the create form (P24.42)", () => {
+  it("sends expires_in_days for a chosen expiry and nothing for Never", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "month" } });
+    onlyRead();
+    const expires = screen.getByLabelText("Expires");
+    expect(expires).toHaveValue("never");
+    expect(
+      within(expires)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Never", "In 7 days", "In 30 days", "In 90 days", "In 1 year"]);
+    expect(
+      screen.getByText("A token that expires stops working on that date; make a new one then."),
+    ).toBeInTheDocument();
+    fireEvent.change(expires, { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByText("Copy this token now. You can't view it again.");
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/mcp/tokens",
+        body: {
+          name: "month",
+          scopes: ["read"],
+          projects: null,
+          user_level_tables: true,
+          expires_in_days: 30,
+        },
+      },
+    ]);
+  });
+
+  it("lists a token expiring within 30 days with how many days are left", async () => {
+    const server = new FakeMcp();
+    const now = Date.now();
+    server.tokens = [
+      token({
+        token_id: "tok_soon",
+        name: "soon",
+        expires_at: new Date(now + 5 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      }),
+      token({
+        token_id: "tok_later",
+        name: "later",
+        expires_at: new Date(now + 90 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      }),
+      token({ token_id: "tok_never", name: "never" }),
+    ];
+    renderPanel(server);
+    await openTab("Access tokens");
+    const rows = within(await screen.findByRole("list", { name: "Tokens" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows[0]).toHaveTextContent(/Expires\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(in 5 days\)/);
+    expect(rows[1]).not.toHaveTextContent("(in ");
+    expect(rows[2]).toHaveTextContent("ExpiresNever");
+  });
+});
+
 describe("MCP tab OAuth section (P10.02)", () => {
   it("shows one line instead of the registration form while OAuth is off (V-16)", async () => {
     renderPanel(new FakeMcp());

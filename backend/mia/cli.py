@@ -23,7 +23,8 @@ DIR`` an incremental lake copy plus an archive in that folder; ``restore`` check
 rebuilding the warehouse when the generation is unusable (``mia.backup``). ``compact`` (P1.15) merges the
 files of closed lake months into one file per month; ``--versions`` also drops never-visible versions.
 ``mcp-token create|list|revoke`` (P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints
-the token and the client snippets once, only the hash is stored. ``setup-token`` (P16.14) prints the one live
+the token and the client snippets once, only the hash is stored; ``--expires-in-days 7|30|90|365`` gives it an
+end (P24.42, default never). ``setup-token`` (P16.14) prints the one live
 setup token on stdout only. ``agent-header`` (P21.03, ADR-0058) is the client's header helper
 (``docker exec mia agent-header``): one JSON object ``{"Authorization": "Bearer <token>"}`` with a new
 12-hour token on stdout, errors only on stderr (exit 1: setup complete and no agent approved; exit 2: no data
@@ -82,6 +83,7 @@ from mia.lake.erasure import purge_user
 from mia.manage.ops import compact_lake
 from mia.manage.ops import version_rules as version_rules  # re-exported: `mia compact` and tests use it
 from mia.manage.setup import fix_demo_seed, fix_demo_window
+from mia.manage.tokens import EXPIRY_DAYS, expiry_ttl
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
@@ -485,6 +487,7 @@ def _mcp_token(args: argparse.Namespace) -> int:
                 projects=args.project or None,
                 tables=args.table or None,
                 user_level_tables=not args.no_user_level_tables,
+                ttl=expiry_ttl(args.expires_in_days),
             )
             info = issued.info
             print(f"token id: {info.token_id} ({info.name})")
@@ -492,6 +495,7 @@ def _mcp_token(args: argparse.Namespace) -> int:
             print(f"projects: {', '.join(info.projects) if info.projects else 'all (portfolio included)'}")
             print(f"tables: {', '.join(info.tables) if info.tables else 'all'}")
             print(f"user-level tables: {'allowed' if info.user_level_tables else 'disabled'}")
+            print(f"expires: {info.expires_at or 'never'}")
             print("token (shown once, only its hash is stored):")
             print(issued.token)
             configured = public_url(engine)
@@ -818,6 +822,12 @@ def _parser() -> argparse.ArgumentParser:
         "--no-user-level-tables",
         action="store_true",
         help="refuse the user-level tables (tables with personal-data columns, and raw pulls) (S-10)",
+    )
+    create.add_argument(
+        "--expires-in-days",
+        type=int,
+        choices=list(EXPIRY_DAYS),
+        help="the token stops working this many days after it is made (default: never expires) (P24.42)",
     )
     create.add_argument("--data-dir", help=data_help)
     listing = token_commands.add_parser("list", help="list tokens (never the token or its hash)")

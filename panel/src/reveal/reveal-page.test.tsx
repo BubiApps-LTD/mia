@@ -211,3 +211,46 @@ describe("the reveal link that no longer opens (P24.37)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("the expiry the agent asked for (P24.42)", () => {
+  function options(): string[] {
+    const select = screen.getByLabelText<HTMLSelectElement>("Expires");
+    return Array.from(select.options, (o) => o.text);
+  }
+
+  it("shows the asked expiry and offers only it or shorter", async () => {
+    const posted: unknown[] = [];
+    const asked = { ...FORM, expires_in_days: 30 };
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true, posted, asked)} />);
+
+    await screen.findByRole("heading", { level: 1, name: "Create agent token" });
+    expect(
+      screen.getByText("Your agent asked for a token that expires in 30 days."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Expires")).toHaveValue("30");
+    expect(options()).toEqual(["In 7 days", "In 30 days"]);
+    fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create and show the token" }));
+    await screen.findByRole("heading", { level: 1, name: "Copy this token now" });
+    expect(posted).toEqual([{ scopes: ["read", "configure"], projects: null, expires_in_days: 7 }]);
+  });
+
+  it("offers every choice when the agent asked for a token that never expires", async () => {
+    const posted: unknown[] = [];
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(
+      <App router={router} client={panel(true, posted, { ...FORM, expires_in_days: null })} />,
+    );
+
+    await screen.findByRole("heading", { level: 1, name: "Create agent token" });
+    expect(screen.getByLabelText("Expires")).toHaveValue("never");
+    expect(options()).toEqual(["Never", "In 7 days", "In 30 days", "In 90 days", "In 1 year"]);
+    fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "365" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create and show the token" }));
+    await screen.findByRole("heading", { level: 1, name: "Copy this token now" });
+    expect(posted).toEqual([
+      { scopes: ["read", "configure"], projects: null, expires_in_days: 365 },
+    ]);
+  });
+});

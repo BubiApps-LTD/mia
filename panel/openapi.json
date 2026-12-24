@@ -4633,6 +4633,23 @@
       "McpTokenRequest": {
         "additionalProperties": false,
         "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "enum": [
+                  7,
+                  30,
+                  90,
+                  365
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -7855,6 +7872,23 @@
       "RevealChoice": {
         "additionalProperties": false,
         "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "enum": [
+                  7,
+                  30,
+                  90,
+                  365
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
           "projects": {
             "anyOf": [
               {
@@ -7902,6 +7936,23 @@
           "expires_at": {
             "title": "Expires At",
             "type": "string"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "enum": [
+                  7,
+                  30,
+                  90,
+                  365
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
           },
           "name": {
             "title": "Name",

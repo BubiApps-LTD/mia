@@ -7,7 +7,15 @@ import { errorMessage, useApi } from "@/api/context";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PERMISSION_NAMES } from "@/mcp/clients";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  EXPIRY_CHOICES,
+  EXPIRY_HINT,
+  type ExpiryDays,
+  expiryFromValue,
+  expiryValue,
+  PERMISSION_NAMES,
+} from "@/mcp/clients";
 
 type Permission = McpTokenInfo["scopes"][number];
 type Project = McpTab["projects"][number];
@@ -100,6 +108,8 @@ export function TokenCreateForm({
   const [scopes, setScopes] = useState<Permission[]>(initial?.scopes ?? ["read"]);
   const [allProjects, setAllProjects] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
+  // P24.42: Never by default, so a setup token never stops working unnoticed
+  const [expiry, setExpiry] = useState<ExpiryDays | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -125,6 +135,7 @@ export function TokenCreateForm({
         scopes: PERMISSION_ORDER.filter((s) => scopes.includes(s)),
         projects: allProjects ? null : selected,
         user_level_tables: true,
+        ...(expiry === null ? {} : { expires_in_days: expiry }),
       },
     });
     setBusy(false);
@@ -255,6 +266,24 @@ export function TokenCreateForm({
           </ul>
         )}
       </fieldset>
+      <Field label="Expires" hint={EXPIRY_HINT}>
+        {(fieldId, hintId) => (
+          <NativeSelect
+            id={fieldId}
+            aria-describedby={hintId}
+            value={expiryValue(expiry)}
+            onChange={(e) => {
+              setExpiry(expiryFromValue(e.target.value));
+            }}
+          >
+            {EXPIRY_CHOICES.map((choice) => (
+              <NativeSelectOption key={choice.label} value={expiryValue(choice.days)}>
+                {choice.label}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
+      </Field>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <Button type="submit" disabled={busy}>
         Create token

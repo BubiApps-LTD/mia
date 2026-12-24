@@ -27,6 +27,12 @@ its ``token_reveal`` link (``seal_token_request``); the link stores only the req
 (``mia.panel_api.reveal_page``) reads it back (``open_token_request``), lets the human narrow the scopes and
 projects (``narrowed``, never wider) and only then creates the token through ``TokenStore.create`` and shows
 it once. A request nobody confirms therefore never leaves a live token behind.
+
+Token expiry (P24.42): every create path (``POST /api/mcp/tokens``, ``mcp_token_create``, the reveal page and
+``mia mcp-token create --expires-in-days``) takes ``expires_in_days``, one of ``EXPIRY_DAYS`` or none (never
+expires), and turns it into ``TokenStore.create``'s ``ttl`` (``expiry_ttl``). The reveal page lets the human
+keep or shorten the agent's asked expiry, never lengthen it and never turn a limited one into never
+(``narrowed_expiry``).
 """
 
 import hashlib
@@ -34,6 +40,7 @@ import json
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -57,6 +64,8 @@ from mia.vault import Vault, VaultError
 __all__ = [
     "BUNDLE_FILE_NAME",
     "BUNDLE_MEDIA_TYPE",
+    "EXPIRY_DAYS",
+    "ExpiresInDays",
     "McpPreset",
     "McpProjectChoice",
     "McpTab",
@@ -64,8 +73,10 @@ __all__ = [
     "Scope",
     "TokenRequest",
     "bundle_bytes",
+    "expiry_ttl",
     "mcp_tab",
     "narrowed",
+    "narrowed_expiry",
     "open_token_request",
     "revoke_token",
     "seal_token_request",
@@ -79,6 +90,29 @@ BUNDLE_MEDIA_TYPE: Final = "application/zip"
 _GROUP: Final = {"token": 0, "grant": 1, "helper": 2}
 
 Scope = Literal["read", "sync", "propose", "memory", "configure", "secrets", "admin"]
+ExpiresInDays = Literal[7, 30, 90, 365]
+"""The token lifetimes a create path offers (P24.42); none = the token never expires."""
+EXPIRY_DAYS: Final[tuple[int, ...]] = (7, 30, 90, 365)
+
+
+def expiry_ttl(days: int | None) -> timedelta | None:
+    """``TokenStore.create``'s ``ttl`` for ``expires_in_days``; ``ValueError`` for a value not offered."""
+    if days is None:
+        return None
+    if isinstance(days, bool) or days not in EXPIRY_DAYS:
+        raise ValueError(f"expires_in_days must be one of {', '.join(map(str, EXPIRY_DAYS))} or omitted")
+    return timedelta(days=days)
+
+
+def narrowed_expiry(asked: int | None, chosen: int | None) -> int | None:
+    """The expiry the human chose on the reveal page: the asked one or shorter, never longer and never "never"
+    when the agent asked for a limit (``ValueError``, the page's 422)."""
+    expiry_ttl(chosen)
+    if asked is None or (chosen is not None and chosen <= asked):
+        return chosen
+    raise ValueError(
+        f"the agent asked for a token that expires in {asked} days; the page can keep or shorten that only"
+    )
 
 
 class _Body(BaseModel):
@@ -217,17 +251,22 @@ class TokenRequest:
     user_level_tables: bool
     setup_token: bool
     """Asked with the setup token: the human's confirmation replaces "not wider than the caller"."""
+    expires_in_days: int | None = None
+    """The asked lifetime in days (P24.42); ``None``: never expires."""
 
     def canonical(self) -> str:
+        fields: dict[str, Any] = {
+            "name": self.name,
+            "scopes": list(self.scopes),
+            "projects": None if self.projects is None else list(self.projects),
+            "tables": None if self.tables is None else list(self.tables),
+            "user_level_tables": self.user_level_tables,
+            "setup_token": self.setup_token,
+        }
+        if self.expires_in_days is not None:  # absent when never: a link sealed before P24.42 still opens
+            fields["expires_in_days"] = self.expires_in_days
         return json.dumps(
-            {
-                "name": self.name,
-                "scopes": list(self.scopes),
-                "projects": None if self.projects is None else list(self.projects),
-                "tables": None if self.tables is None else list(self.tables),
-                "user_level_tables": self.user_level_tables,
-                "setup_token": self.setup_token,
-            },
+            fields,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -266,7 +305,9 @@ def open_token_request(vault: Vault, link_hash: str, digest: str | None) -> Toke
             tables=_strings(data["tables"]),
             user_level_tables=bool(data["user_level_tables"]),
             setup_token=bool(data["setup_token"]),
+            expires_in_days=data.get("expires_in_days"),
         )
+        expiry_ttl(request.expires_in_days)
     except (VaultError, ValueError, KeyError, TypeError):
         return None
     return request if request.digest() == digest else None

@@ -11,12 +11,13 @@ token; under the setup token the human's confirmation here replaces that rule), 
   (a plain notice when the panel is not built). It carries nothing of the link. The SPA signs the human in
   first: the link alone reveals nothing (URL elicitation forbids pre-authenticated links).
 - ``GET /api/reveal/{link_id}``: behind ``require_session``. The live link's request: the name (written by the
-  agent, marked untrusted, S-08), the scopes and projects asked for, whether the setup token asked, and the
-  projects to narrow to. A request whose digest no longer matches the link is a 409.
-- ``POST /api/reveal/{link_id}``: behind ``require_session`` with the CSRF header. The body carries the scopes
-  and projects the human chose; they may only narrow the request (a wider choice is a 422 that keeps the
-  link). The token is created through ``TokenStore.create``, the link is used up by a compare-and-set (a link
-  used in between revokes the new token and answers 404; every other unused link of the same step ends
+  agent, marked untrusted, S-08), the scopes, projects and expiry asked for, whether the setup token asked,
+  and the projects to narrow to. A request whose digest no longer matches the link is a 409.
+- ``POST /api/reveal/{link_id}``: behind ``require_session`` with the CSRF header. The body carries the
+  scopes, projects and expiry (``expires_in_days``, P24.42) the human chose; they may only narrow the request
+  (a wider choice, a longer expiry or none after the agent asked for one, is a 422 that keeps the link). The
+  token is created through ``TokenStore.create``, the link is used up by a compare-and-set (a link used in
+  between revokes the new token and answers 404; every other unused link of the same step ends
   with it, P16.29, so a replacement printed link never makes a second token), the outcome ``done`` is
   recorded, the sealed request is deleted, and the token with the client snippets is answered once.
 
@@ -33,10 +34,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response as StarletteResponse
 
 from mia.manage.tokens import (
+    ExpiresInDays,
     McpProjectChoice,
     Scope,
     TokenRequest,
+    expiry_ttl,
     narrowed,
+    narrowed_expiry,
     open_token_request,
     token_info,
 )
@@ -80,12 +84,18 @@ class RevealForm(_Body):
     """Asked with the setup token: the human's confirmation here is what limits the token."""
     untrusted: list[str]
     expires_at: str
+    """When this link stops working, UTC (not the token's expiry)."""
+    expires_in_days: ExpiresInDays | None = None
+    """The token lifetime the agent asked for (P24.42); ``None``: never expires. The human may keep or
+    shorten it."""
 
 
 class RevealChoice(_Body):
     scopes: list[Scope] = Field(min_length=1, max_length=7)
     projects: list[str] | None = Field(default=None, max_length=500)
     """``None``: all projects (only when the agent asked for all)."""
+    expires_in_days: ExpiresInDays | None = None
+    """``None``: never expires (only when the agent asked for never); else the asked days or fewer."""
 
 
 shell_router = APIRouter(tags=["reveal"])
@@ -128,6 +138,7 @@ def _form(request: Request, link_id: str) -> RevealForm:
         setup_token=opened.setup_token,
         untrusted=["name"],
         expires_at=link.expires_at,
+        expires_in_days=opened.expires_in_days,  # type: ignore[arg-type]  # checked when opened
     )
 
 
@@ -142,10 +153,11 @@ def _reveal(request: Request, link_id: str, body: RevealChoice) -> McpIssuedToke
     link, opened = _open(request, link_id)
     try:
         scopes, projects = narrowed(opened, body.scopes, body.projects)
+        days = narrowed_expiry(opened.expires_in_days, body.expires_in_days)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     engine = state_engine(request)
-    tokens = TokenStore(engine)
+    tokens = TokenStore(engine, clock=lambda: panel_now(request))
     try:
         issued = tokens.create(
             opened.name,
@@ -153,6 +165,7 @@ def _reveal(request: Request, link_id: str, body: RevealChoice) -> McpIssuedToke
             projects=projects,
             tables=opened.tables,
             user_level_tables=opened.user_level_tables,
+            ttl=expiry_ttl(days),
         )
     except TokenError as exc:  # e.g. a project deleted since: the link stays for another choice
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
