@@ -41,6 +41,7 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 
 import hashlib
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
@@ -196,7 +197,9 @@ class HumanLinkStore:
             )
         return CreatedLink(link_id=link_id, link_hash=hashed, expires_at=expires)
 
-    def replace(self, replaced: str, *, now: datetime | None = None) -> CreatedLink | None:
+    def replace(
+        self, replaced: str, *, now: datetime | None = None, clock: Callable[[], datetime] | None = None
+    ) -> CreatedLink | None:
         """A printed replacement (``elicited`` 0) for the unused link stored under the hash ``replaced``, with
         its binding and step; ``None``, and nothing inserted, once that link was used, expired (or retired)
         or is unknown, or once any link of its step was used (P16.31: another poll's replacement finished it).
@@ -205,13 +208,14 @@ class HumanLinkStore:
         replacement is being made either sees it retired with the step or never gets it (P16 review r1).
 
         The transaction takes the write lock first (``BEGIN IMMEDIATE``) and reads the clock after it
-        (P16.33): a call that waits on another writer past the link's expiry finds it expired."""
+        (P16.33): a call that waits on another writer past the link's expiry finds it expired. A caller with
+        its own clock passes ``clock``, read under the lock, never a time it read before (P16.35)."""
         h = human_links.c
         link_id = secrets.token_urlsafe(32)
         hashed = link_hash(link_id)
         used = human_links.alias("used")
         with immediate(self._engine).begin() as conn:
-            moment = _now(now)
+            moment = clock() if clock is not None else _now(now)
             source = select(
                 literal(hashed),
                 h.purpose,

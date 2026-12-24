@@ -442,3 +442,46 @@ def test_the_first_client_sees_done_for_a_step_finished_on_its_printed_replaceme
         polled = url_call(state)
         assert polled["structuredContent"]["outcome"] == "done", polled
         assert url_call(other_state, other_request)["structuredContent"]["outcome"] == "pending"
+
+
+def test_a_poll_that_waited_on_the_write_lock_past_the_link_expiry_gets_no_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P16.35: a printed poll read the clock at 10:14:59, while the elicited link it replaces was still live,
+    and its replacement waited on the write lock until 10:15:01, past that link's expiry. ``replace`` reads
+    the tool's clock once it holds the lock, so the poll reports ``expired`` and makes no fresh link."""
+    start = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    moment = [start]
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+        app.state.clock = lambda: moment[0]
+
+        original = _printed(client, admin)
+        with engine.begin() as conn:
+            conn.execute(
+                update(human_links).where(human_links.c.link_hash == link_hash(original)).values(elicited=1)
+            )
+        moment[0] = start + timedelta(minutes=14, seconds=59)  # the link is still live when the poll starts
+        real = HumanLinkStore.replace
+
+        def waits_on_the_lock(self: HumanLinkStore, *args: Any, **kwargs: Any) -> Any:
+            moment[0] = start + timedelta(minutes=15, seconds=1)  # the lock freed after the link expired
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(HumanLinkStore, "replace", waits_on_the_lock)
+        polled = _call(client, admin)
+        monkeypatch.setattr(HumanLinkStore, "replace", real)
+
+        assert polled["outcome"] == "expired", polled
+        assert polled["link"] is None
+        with engine.connect() as conn:
+            rows = conn.execute(
+                select(human_links.c.link_hash).where(human_links.c.purpose == "token_reveal")
+            ).all()
+        assert [row.link_hash for row in rows] == [link_hash(original)]  # nothing inserted

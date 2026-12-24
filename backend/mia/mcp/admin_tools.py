@@ -1314,7 +1314,8 @@ class _TokenCreate:
             return self._result(request, step.report, at)
         if step.replaces is not None:
             # P16 review r1: bound to the replaced link's step, and never made once the human used that link
-            made = links.replace(step.replaces.link.link_hash, now=at)
+            # P16.35: the tool's clock, read once ``replace`` holds the write lock, not ``at`` read before
+            made = links.replace(step.replaces.link.link_hash, clock=self._clock)
             if made is None:  # the human used it meanwhile: its outcome is the step's
                 used = links.latest(
                     purposes=(REVEAL_PURPOSE,),
