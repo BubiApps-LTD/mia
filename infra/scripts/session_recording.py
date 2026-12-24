@@ -200,8 +200,7 @@ def _table(rows, width=None):
     """A markdown table as a terminal table; one wider than `width` columns (a five-column answer on the phone)
     is shown row by row instead: the row's first cell, then one "header: value" line per other column, so no
     cell runs past the right edge."""
-    cells = [[_clean(c.strip()) for c in r.strip().strip('|').split('|')] for r in rows
-             if not re.fullmatch(r'\|?[\s|:-]+\|?', r.strip())]
+    cells = _cells(rows)
     widths = [max(len(r[i]) if i < len(r) else 0 for r in cells) for i in range(len(cells[0]))]
     if width is not None and sum(widths) + 3 * len(widths) + 1 > width:
         head, out = cells[0], []
@@ -222,6 +221,40 @@ def _table(rows, width=None):
         out.append('│ ' + ' │ '.join(r[i].ljust(w) if i < len(r) else ' ' * w for i, w in enumerate(widths)) + ' │')
         if n == 0:
             out.append('├─' + '─┼─'.join('─' * w for w in widths) + '─┤')
+    return out
+
+
+def _cells(rows):
+    """The cells of a markdown table, the separator row left out and a cell's emphasis markers removed."""
+    return [[re.sub(r'^\*(.+)\*$', r'\1', _clean(c.strip())) for c in r.strip().strip('|').split('|')] for r in rows
+            if not re.fullmatch(r'\|?[\s|:-]+\|?', r.strip())]
+
+
+def _grid(rows, width):
+    """A compact form of a markdown table for the reduced-motion frame (P25.13): the value columns in slots, as
+    many per line as fit, the headers once above a rule, then each row's first cell and its values in the same
+    slots, so a five-column table takes three lines a row on the phone instead of six."""
+    cells = _cells(rows)
+    head, body = cells[0], cells[1:]
+    n = len(head) - 1
+    if n < 1:
+        return _table(rows, width)
+    longest = max(len(r[i]) if i < len(r) else 0 for r in body for i in range(1, len(head)))
+    per = max(1, min(n, (width + 2) // (longest + 2)))
+    per = -(-n // -(-n // per))  # the same number of lines, the slots spread evenly over them
+    slot = (width - 2 * (per - 1)) // per
+
+    def lay(values):
+        out = []
+        for g in range(0, n, per):
+            parts = [textwrap.wrap(v, slot) or [''] for v in values[g:g + per]]
+            for k in range(max(len(x) for x in parts)):
+                out.append('  '.join((x[k] if k < len(x) else '').ljust(slot) for x in parts).rstrip())
+        return out
+    out = lay([head[i] or f'column {i + 1}' for i in range(1, len(head))]) + ['─' * width]
+    for r in body:
+        out += textwrap.wrap(r[0] if r else '', width) or ['']
+        out += lay([r[i] if i < len(r) else '' for i in range(1, len(head))])
     return out
 
 
@@ -336,9 +369,32 @@ def still_lines(transcript, cols, rows):
     if body:
         head.append(('n', ''))
     room = rows - len(head)
+    if len(body) > room and last['kind'] == 'text':
+        body = _still_table(last['text'], cols, room) or body
     if len(body) > room:
         body = body[:max(room - 1, 0)] + [('w', '  …')]
     return (head + body)[:rows]
+
+
+def _still_table(text, cols, room):
+    """The answer of a still frame that does not fit but opens with a table (P25.13): that table whole, after the
+    paragraph before it when that fits too, in the table's usual form or else its compact grid, then a dim "…" line
+    for what is left out. None when even the grid does not fit."""
+    lines = text.splitlines()
+    first = next((i for i, x in enumerate(lines) if x.lstrip().startswith('|')), None)
+    # only a table that is the answer's head: at its start or right after its first paragraph (REC-6's
+    # weekly table); a table further down stays behind the answer's own opening lines
+    paragraphs = sum(1 for i, x in enumerate(lines[:first or 0]) if x.strip() and (i == 0 or not lines[i - 1].strip()))
+    if first is None or paragraphs > 1:
+        return None
+    end = next((i for i in range(first, len(lines)) if not lines[i].lstrip().startswith('|')), len(lines))
+    before = _answer_lines('\n'.join(lines[:first]), cols)
+    table = lines[first:end]
+    lead = before + [''] if before else []
+    for shown in (lead + _table(table, cols - 2), lead + _grid(table, cols - 2), _grid(table, cols - 2)):
+        if len(shown) + 1 <= room:
+            return [('a', ('● ' if i == 0 else '  ') + x) for i, x in enumerate(shown)] + [('w', '  …')]
+    return None
 
 
 def _pct(t, total):

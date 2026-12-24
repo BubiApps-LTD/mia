@@ -503,3 +503,32 @@ if __name__ == '__main__':
             failed += 1
             print(f'FAIL {t.__name__}: {e}')
     sys.exit(1 if failed else 0)
+
+
+def test_rec6_still_phone_frame_shows_the_whole_weekly_table():
+    """P25.13: at 324 px with reduced motion, REC-6's still frame showed the weekly table cut before Mossy Riddle's
+    "Left", Saffron Ladder's amounts and the unassigned spend. The frame now holds the question and every row and
+    column of the table, each line inside the card."""
+    rec = sr.recording(sr.REPO, 'REC-6')
+    with open(os.path.join(sr.REPO, rec['transcript']), encoding='utf-8') as f:
+        t = json.load(f)
+    width, height, font, _, pad, cols = sr.LAYOUTS['phone']
+    top = sr.TOP + pad + font
+    for theme in ('dark', 'light'):
+        _, seen = _reduced_view(sr.render(t, theme, 'phone'))
+        inside = [text for y, text in seen if top <= y <= height - pad]
+        assert len(inside) == len(seen), 'a line of the reduced-motion frame is off the card'
+        assert all(len(x) <= cols for x in inside), [x for x in inside if len(x) > cols]
+        assert inside[0].startswith('> How much is left this week'), inside[:2]
+        joined = ' '.join(' '.join(inside).split())
+        for header in ('Revenue (before', 'refunds)', 'Refunds', 'Ad spend', 'Left'):
+            assert header in joined, (header, inside)
+        for app, values in (('Cedar Ritual', ('$2,831.25', '−$363.67', '$1,334.66', '$1,132.92')),
+                            ('Mossy Riddle', ('$2,644.07', '−$185.91', '$2,202.70', '$255.47')),
+                            ('Saffron Ladder', ('$965.84', '−$28.55', '$506.96', '$430.33')),
+                            ('Not assigned to an app', ('$543.87', '−$543.87'))):
+            row = next((i for i, x in enumerate(inside) if x.strip(' ●') == app), None)
+            assert row is not None, (app, inside)
+            after = ' '.join(inside[row + 1:row + 3])
+            for v in values:
+                assert v in after, (app, v, inside[row:row + 3])
