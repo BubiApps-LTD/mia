@@ -492,19 +492,6 @@ def test_rec4_takes_its_token_from_the_single_use_reveal_page():
     assert '"accept"' in answer, answer
 
 
-if __name__ == '__main__':
-    tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
-    failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f'PASS {t.__name__}')
-        except AssertionError as e:
-            failed += 1
-            print(f'FAIL {t.__name__}: {e}')
-    sys.exit(1 if failed else 0)
-
-
 def test_rec6_still_phone_frame_shows_the_whole_weekly_table():
     """P25.13: at 324 px with reduced motion, REC-6's still frame showed the weekly table cut before Mossy Riddle's
     "Left", Saffron Ladder's amounts and the unassigned spend. The frame now holds the question and every row and
@@ -532,3 +519,16 @@ def test_rec6_still_phone_frame_shows_the_whole_weekly_table():
             after = ' '.join(inside[row + 1:row + 3])
             for v in values:
                 assert v in after, (app, v, inside[row:row + 3])
+
+
+if __name__ == '__main__':
+    tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f'PASS {t.__name__}')
+        except AssertionError as e:
+            failed += 1
+            print(f'FAIL {t.__name__}: {e}')
+    sys.exit(1 if failed else 0)

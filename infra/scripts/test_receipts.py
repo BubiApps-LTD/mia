@@ -632,6 +632,31 @@ def test_judge_not_run_check_catches_a_checked_box():
     assert checked_with_judge_not_run(todo, scored) == []
 
 
+def _tests_after_runner(source):
+    """Names of `test_*` functions defined after the `if __name__ == '__main__':` runner block."""
+    m = re.search(r"^if __name__ == ['\"]__main__['\"]:", source, re.M)
+    return [] if m is None else re.findall(r'^def (test_\w+)', source[m.end():], re.M)
+
+
+def test_every_gates_test_is_defined_before_its_runner():
+    """P25.13 review: gates:test runs each infra/scripts/test_*.py as a script, so a test defined after the
+    runner block (which ends in sys.exit) is never run there."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    late = {}
+    for name in sorted(os.listdir(here)):
+        if name.startswith('test_') and name.endswith('.py'):
+            found = _tests_after_runner(open(os.path.join(here, name), encoding='utf-8').read())
+            if found:
+                late[name] = found
+    assert not late, f'tests after the runner block, never run by gates:test: {late}'
+
+
+def test_runner_order_check_catches_a_test_after_the_runner():
+    source = "def test_a():\n    pass\n\n\nif __name__ == '__main__':\n    run()\n\n\ndef test_b():\n    pass\n"
+    assert _tests_after_runner(source) == ['test_b']
+    assert _tests_after_runner("def test_a():\n    pass\n") == []
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
