@@ -57,6 +57,10 @@ class Change:
     warnings: tuple[str, ...] = field(default_factory=tuple)
     impact: Impact = field(default_factory=Impact)
     """What the guardrails measure; the default changes no budget, bid, country or keyword."""
+    read_only: tuple[str, ...] = ()
+    """Fields of ``touched`` the action only reads (never in ``after``) that a later version began to read:
+    a proposal an older version recorded without them is still the same change at execution, and one that
+    has them is still checked for staleness on them (a target CPA's account currency, P24 review r2)."""
 
 
 class WriteSpec(Protocol):

@@ -264,6 +264,8 @@ class SetBidTarget:
             "set_bid_target",
             {"field": field, "value": f"{before.normalize():f}"},
             impact=Impact(currency=currency, bid_before=before, bid_after=after),
+            # proposals of the published version carry no currency in `before` (P24 review r2)
+            read_only=("currency",) if currency else (),
         )
 
 

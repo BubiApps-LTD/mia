@@ -497,7 +497,10 @@ class ApprovalService:
         except ActionRejectedError as exc:
             return await anyio.to_thread.run_sync(fail, f"the platform constraint refuses it: {exc}")
         touched = set((*change.touched, STATUS_FIELD))
-        if plain(dict(change.after)) != action.after or touched != set(action.before):
+        # a read-only field an older version did not record yet is no difference (P24 review r2)
+        recorded = set(action.before)
+        touched -= set(change.read_only) - recorded
+        if plain(dict(change.after)) != action.after or touched != recorded:
             return await anyio.to_thread.run_sync(
                 fail, "the planned change differs from the proposal", "stale"
             )

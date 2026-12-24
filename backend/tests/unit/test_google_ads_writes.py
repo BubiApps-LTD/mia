@@ -16,7 +16,7 @@
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -310,6 +310,30 @@ async def test_a_target_cpa_carries_the_account_currency_and_refuses_another(sit
             )
         )
     assert len(site.api.mutations) == sent
+
+
+async def test_a_target_cpa_proposed_before_the_currency_was_read_still_executes(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P24 review r2: a target CPA proposal recorded by the published version has no `currency` in `before`;
+    # after the upgrade the plan reads it too, and the field-set check called the unchanged campaign stale
+    bid = type(SPECS[(SOURCE, "set_bid_target")])
+    current = bid.plan
+
+    def published_plan(self: Any, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Any:
+        change = current(self, kind, params, live)
+        return replace(change, touched=tuple(f for f in change.touched if f != "currency"))
+
+    monkeypatch.setattr(bid, "plan", published_plan)
+    planned = await site.propose(
+        ActionInput(SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.75"})
+    )
+    assert "currency" not in planned["before"]
+    monkeypatch.setattr(bid, "plan", current)
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "applied", outcome.detail
+    assert campaign(site.api, "111")["campaign.target_cpa.target_cpa_micros"] == "2750000"
 
 
 async def test_location_criteria_are_added_and_removed_in_one_atomic_request(site: Site) -> None:
