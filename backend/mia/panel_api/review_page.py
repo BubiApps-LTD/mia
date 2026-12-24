@@ -46,6 +46,7 @@ from mia.panel_api.actions import (
     approvals_of,
     execute_outcome,
     proposal_review,
+    refuse_panel_password,
     requester_name,
 )
 from mia.panel_api.auth import reauthenticate, require_session
@@ -215,6 +216,7 @@ async def review_submit(
             await anyio.to_thread.run_sync(approvals.check_reject_text, body.reason)
         except RejectTextError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+        await anyio.to_thread.run_sync(refuse_panel_password, request, body.reason)  # P24.13
         await anyio.to_thread.run_sync(_use, request, link_id)
         try:
             await anyio.to_thread.run_sync(

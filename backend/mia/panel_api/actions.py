@@ -37,14 +37,14 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_
 from sqlalchemy import Connection, Engine, select
 
 from mia.actions import catalog, state_machine
-from mia.actions.approval import ApprovalError, ApprovalService, RejectTextError
+from mia.actions.approval import REJECT_TEXT_REFUSED, ApprovalError, ApprovalService, RejectTextError
 from mia.actions.guardrails import GuardrailError
 from mia.actions.manual import MANUAL, Outcome
 from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalService, Proposer
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.manage.guardrails import WriteSettings, write_settings
 from mia.panel_api.auth import reauthenticate, require_session
-from mia.panel_api.security import PASSWORD_MAX, PanelSession
+from mia.panel_api.security import PASSWORD_MAX, PanelAuth, PanelSession
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import action_proposals, mcp_tokens, oauth_clients, oauth_grants
 
@@ -56,6 +56,7 @@ __all__ = [
     "approvals_of",
     "execute_outcome",
     "proposal_review",
+    "refuse_panel_password",
     "router",
 ]
 
@@ -315,6 +316,16 @@ def approvals_of(request: Request) -> ApprovalService:
     if not isinstance(service, ApprovalService):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
     return service
+
+
+def refuse_panel_password(request: Request, reason: str | None) -> None:
+    """422 when a rejection note holds the panel password (P24.13): it is stored only as an Argon2id hash
+    and matches no credential shape, so ``check_reject_text`` cannot see it; ``actions_get`` would return
+    the note to read tokens. Checked before anything changes or a single-use link is spent."""
+    auth = getattr(request.app.state, "panel_auth", None)
+    text = reason.strip() if isinstance(reason, str) else ""
+    if isinstance(auth, PanelAuth) and text and auth.text_holds_password(text):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, REJECT_TEXT_REFUSED)
 
 
 def _actor(session: PanelSession) -> str:
@@ -646,6 +657,7 @@ async def reject_action(
     """Reject one pending action."""
     approvals = approvals_of(request)
     await anyio.to_thread.run_sync(_action, request, action_id)
+    await anyio.to_thread.run_sync(refuse_panel_password, request, body.reason)
     try:
         await anyio.to_thread.run_sync(
             lambda: approvals.reject(

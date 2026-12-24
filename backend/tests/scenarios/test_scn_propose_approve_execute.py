@@ -852,6 +852,16 @@ def test_review_link_approves_once_after_reauthentication(review_site: ReviewSit
     with site.engine.connect() as conn:
         trail = conn.execute(select(action_events.c.detail).where(action_events.c.action_id == other)).all()
     assert all(pasted not in (row.detail or "") for row in trail)
+    # P24.13: the panel password matches no credential shape; it is found against its hash and refused too
+    typed = browser.submit(
+        reject_url,
+        {"decision": "reject", "reason_code": "wrong_target", "reason": f"pw: {REVIEW_PASSWORD}, sorry"},
+    )
+    assert typed.status_code == 422, typed.text
+    assert REVIEW_PASSWORD not in typed.text
+    with site.engine.connect() as conn:
+        trail = conn.execute(select(action_events.c.detail).where(action_events.c.action_id == other)).all()
+    assert all(REVIEW_PASSWORD not in (row.detail or "") for row in trail)
     rejected = browser.submit(
         reject_url, {"decision": "reject", "reason_code": "wrong_target", "reason": "Kampagne 東京 stays"}
     )

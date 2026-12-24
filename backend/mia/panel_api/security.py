@@ -65,6 +65,10 @@ TOTP_PERIOD: Final = 30
 TOTP_DIGITS: Final = 6
 TOTP_RECORD: Final = "panel.totp"
 TOTP_PENDING_RECORD: Final = "panel.totp.pending"
+PASSWORD_LENGTH_RECORD: Final = "panel.password.length"  # noqa: S105 - a vault record ID, not a secret
+"""The admin password's length (P24.13), so a rejection note is checked against the hash only at spans of
+that length. A labelled value, never a bare number: every vault value is also matched by the redactor."""
+_LENGTH_LABEL: Final = "mia-panel-password-length:"
 _CSRF_CONTEXT: Final = b"mia-panel-csrf"
 _SEEN_RESOLUTION: Final = timedelta(minutes=1)  # last_seen_at is written at most once a minute
 _USER_AGENT_MAX: Final = 200
@@ -97,6 +101,37 @@ def csrf_token(session_token: str) -> str:
 def check_password_policy(password: str) -> None:
     if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
         raise AuthError(f"the password must be {PASSWORD_MIN} to {PASSWORD_MAX} characters long")
+
+
+def _bounded(text: str, start: int, end: int) -> bool:
+    """``text[start:end]`` starts and ends at a word boundary and has no space at either end."""
+    span = text[start:end]
+    return (
+        span == span.strip()
+        and (start == 0 or not text[start - 1].isalnum())
+        and (end == len(text) or not text[end].isalnum())
+    )
+
+
+def password_candidates(text: str, length: int | None) -> list[str]:
+    """The spans of ``text`` a pasted password could be (P24.13), each once, in order.
+
+    With the password's ``length`` known: every word-bounded span of exactly that length, so a word-based
+    password inside a sentence ("my password is correct horse battery staple, sorry") is one candidate.
+    Without it (a password set before P24.13 and not checked since): the whole text, each line and each
+    word. Spans outside the password policy's lengths are left out."""
+    found: dict[str, None] = {}
+    if length is not None:
+        if PASSWORD_MIN <= length <= PASSWORD_MAX:
+            for start in range(len(text) - length + 1):
+                if _bounded(text, start, start + length):
+                    found.setdefault(text[start : start + length])
+    else:
+        for span in (text, *text.split("\n"), *text.split()):
+            span = span.strip()
+            if PASSWORD_MIN <= len(span) <= PASSWORD_MAX:
+                found.setdefault(span)
+    return list(found)
 
 
 def _revoke_sessions(conn: Connection, moment: datetime) -> None:
@@ -295,6 +330,7 @@ class PanelAuth:
             )
             if inserted.rowcount != 1:
                 raise AuthError("the admin password is already set")
+        self._remember_length(password)
 
     def check_password(self, password: str) -> str | None:
         """argon2id check; returns the credential version verified (the stored hash), ``None`` on a miss.
@@ -311,6 +347,7 @@ class PanelAuth:
                 _HASHER.verify(stored, password)
             except (VerifyMismatchError, VerificationError, InvalidHashError):
                 return None
+            self._remember_length(password)
             if not _HASHER.check_needs_rehash(stored):
                 return stored
             upgraded = _HASHER.hash(password)
@@ -339,7 +376,40 @@ class PanelAuth:
         with self.engine.begin() as conn:
             conn.execute(update(panel_admin).values(password_hash=hashed, updated_at=stamp))
             _revoke_sessions(conn, self.now())
+        self._remember_length(new_password)
         return hashed
+
+    def _password_length(self) -> int | None:
+        """The length kept by :meth:`_remember_length`; ``None`` when missing or not readable."""
+        try:
+            if not self._vault.exists(PASSWORD_LENGTH_RECORD):
+                return None
+            value = self._vault.get(PASSWORD_LENGTH_RECORD).reveal()
+        except VaultError:
+            return None
+        digits = value.removeprefix(_LENGTH_LABEL)
+        return int(digits) if value.startswith(_LENGTH_LABEL) and digits.isdigit() else None
+
+    def _remember_length(self, password: str) -> None:
+        """Keep the password's length in the vault (P24.13); written only when it changed."""
+        if self._password_length() != len(password):
+            self._vault.put(PASSWORD_LENGTH_RECORD, f"{_LENGTH_LABEL}{len(password)}")
+
+    def text_holds_password(self, text: str) -> bool:
+        """Whether ``text`` holds the admin password (P24.13): its candidate spans are checked against the
+        Argon2id hash. The password matches no credential shape, so a rejection note that ``actions_get``
+        returns to read tokens is refused this way. Never logs or returns the span."""
+        admin = self._admin()
+        if admin is None or not text:
+            return False
+        stored = str(admin["password_hash"])
+        for candidate in password_candidates(text, self._password_length()):
+            try:
+                if _HASHER.verify(stored, candidate):
+                    return True
+            except (VerifyMismatchError, VerificationError, InvalidHashError):
+                continue
+        return False
 
     # TOTP -------------------------------------------------------------------------------------------------
 

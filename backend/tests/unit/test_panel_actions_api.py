@@ -34,7 +34,7 @@ from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
-from mia.state.schema import action_approvals, action_dispatches, mcp_tokens, part_names
+from mia.state.schema import action_approvals, action_dispatches, action_events, mcp_tokens, part_names
 from mia.supervisor import NoGeneration, QueryResult
 from tests._admin_setup import setup_code
 from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
@@ -833,3 +833,24 @@ async def test_the_reject_route_refuses_a_credential_in_the_note(panel: Panel) -
         REDACTOR.clear()
     assert panel.status(action_id) == "pending_approval"
     assert panel.post(path, {"reason_code": "other", "reason": "Budget zu hoch — 価格"}).status_code == 200
+
+
+async def test_the_reject_route_refuses_the_panel_password_in_the_note(panel: Panel) -> None:
+    """P24.13: the panel password is stored only as an Argon2id hash and matches no credential shape, so a
+    note that holds it is checked against the hash and refused with 422; nothing reaches the trail."""
+    proposal = await panel.propose(PAUSE_C1)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    path = f"/api/actions/{action_id}/reject"
+    for note in (PASSWORD, f"oops, typed {PASSWORD} here", f"first line\n{PASSWORD}."):
+        refused = panel.post(path, {"reason_code": "other", "reason": note})
+        assert refused.status_code == 422, note
+        assert PASSWORD not in refused.text
+    assert panel.status(action_id) == "pending_approval"
+    with panel.engine.connect() as conn:
+        trail = conn.execute(
+            select(action_events.c.detail).where(action_events.c.action_id == action_id)
+        ).all()
+    assert all(PASSWORD not in (row.detail or "") for row in trail)
+    assert (
+        panel.post(path, {"reason_code": "other", "reason": "correct horse, wrong budget"}).status_code == 200
+    )
