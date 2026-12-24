@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.mmp_events
+title: MMP in-app events
 description: >-
   In-app events, uninstalls and ad revenue events as the MMP's raw data reports them, one row per event with
   the install's attribution. AppsFlyer (C-14) since P6.05: the Raw Data Pull API in_app_events_report,

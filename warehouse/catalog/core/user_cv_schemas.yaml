@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.user_cv_schemas
+title: SKAdNetwork conversion value schemas
 description: >-
   SKAdNetwork conversion value schemas the user entered in the panel for an iOS app of a project (P6.11):
   one row per entry of each version, with the day the version starts. Copied from the panel on every

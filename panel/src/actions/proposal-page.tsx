@@ -29,6 +29,7 @@ import {
   VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
+import { EvidenceList } from "@/actions/evidence";
 import { actorName, adState, engineDetail } from "@/actions/inbox";
 import { useRejectChoice } from "@/actions/reject-choice";
 import { StatusBadge } from "@/actions/status-badge";
@@ -647,16 +648,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
               <h2 id="evidence" className="text-lg font-semibold">
                 Evidence the agent queried
               </h2>
-              {data.evidence.map((item, n) => (
-                <pre
-                  key={String(n)}
-                  tabIndex={0}
-                  aria-label={`Evidence ${String(n + 1)}`}
-                  className="overflow-x-auto rounded-md border border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap"
-                >
-                  {JSON.stringify(item, null, 2)}
-                </pre>
-              ))}
+              <EvidenceList evidence={data.evidence} />
             </section>
           )}
           <section className="space-y-2" aria-labelledby="trail">

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.store_reviews
+title: Store reviews
 description: >-
   Store reviews as the store reports them, one row per review in its newest observation: App Store Connect
   customer reviews (C-04) with the developer's reply, and Google Play reviews (C-05) from the Reviews API

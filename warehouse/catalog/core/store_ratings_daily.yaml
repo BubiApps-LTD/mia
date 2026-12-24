@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.store_ratings_daily
+title: Store average ratings by day
 description: >-
   The store's own average ratings per app and day (P14.20): Google Play's Daily Average Rating and Total
   Average Rating exactly as the report bucket's rating files state them, per file breakdown. One row per data

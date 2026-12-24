@@ -33,6 +33,7 @@ import {
   VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
+import { EvidenceList } from "@/actions/evidence";
 import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
 import { ErrorText } from "@/components/form";
 import {
@@ -393,16 +394,7 @@ function ReviewDecision({
           <h2 id="review-evidence" className="text-lg font-semibold">
             Evidence the agent queried
           </h2>
-          {detail.evidence.map((item, n) => (
-            <pre
-              key={String(n)}
-              tabIndex={0}
-              aria-label={`Evidence ${String(n + 1)}`}
-              className="overflow-x-auto rounded-md border border-border bg-card p-3 font-mono text-xs break-all whitespace-pre-wrap"
-            >
-              {JSON.stringify(item, null, 2)}
-            </pre>
-          ))}
+          <EvidenceList evidence={detail.evidence} />
         </section>
       )}
       <Trail detail={detail} />

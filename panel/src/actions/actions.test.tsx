@@ -138,16 +138,24 @@ class FakeActions {
       project_id: "p1",
       project_name: "Alpha",
       proposed_by: "MacBook",
-      read_tables: ["core.ad_daily", "core.installs_daily"],
+      read_tables: ["core.ad_perf_campaign_country_daily", "core.installs_daily"],
       read_table_pulls: [
-        { table: "core.ad_daily", last_pull: "2026-12-22T03:00:00Z", state: "pulled" },
-        { table: "core.installs_daily", last_pull: null, state: "never_pulled" },
+        {
+          table: "core.ad_perf_campaign_country_daily",
+          title: "Ad delivery by campaign and country",
+          last_pull: "2026-12-22T03:00:00Z",
+          state: "pulled",
+        },
+        { table: "core.installs_daily", title: null, last_pull: null, state: "never_pulled" },
       ],
       created_at: "2026-10-31T09:00:00Z",
       expires_at: "2026-11-01T09:00:00Z",
       statuses: { pending_approval: 3 },
       rationale: HOSTILE,
-      evidence: [{ label: "spend", sql: "SELECT 1", rows: [[1]] }],
+      evidence: [
+        { label: "spend", sql: "SELECT 1", columns: ["n"], rows: [[1]] },
+        { label: "older read", sql: "SELECT 2", withheld: "withheld" },
+      ],
       actions: [
         action({}),
         action({
@@ -685,7 +693,16 @@ describe("Approvals page", () => {
     expect(screen.getByRole("list", { name: "Warnings of action 2" })).toHaveTextContent(
       "4 budget changes",
     );
-    expect(screen.getByLabelText("Evidence 1")).toHaveTextContent('"sql": "SELECT 1"');
+    // P24.53 (GROWTH-10): the evidence reads as label, query and rows, never as JSON
+    const evidence = screen.getByLabelText("Evidence 1");
+    expect(within(evidence).getByText("spend")).toBeInTheDocument();
+    expect(within(evidence).getByLabelText("Query 1")).toHaveTextContent("SELECT 1");
+    expect(within(evidence).getByText("Rows the agent saw")).toBeInTheDocument();
+    expect(within(evidence).getByRole("columnheader", { name: "n" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Evidence 2")).toHaveTextContent(
+      "MIA keeps these rows only for the agent that read them.",
+    );
+    expect(document.body).not.toHaveTextContent('"sql":');
     expect(
       screen.getAllByText(
         "Undo restores the old setting. It can't refund money already spent or restore the platform's learning phase.",
@@ -1464,7 +1481,7 @@ describe("Approvals inbox (P24.04)", () => {
       const trail = within(detail).getByRole("list", { name: "Trail" });
       expect(trail).toHaveTextContent("Suggested by MacBook for Alpha");
       expect(trail).toHaveTextContent(
-        "It read core.ad_daily (last synced 2026-12-22 03:00 UTC when suggested), core.installs_daily (no sync yet)",
+        "It read Ad delivery by campaign and country (core.ad_perf_campaign_country_daily), last synced 2026-12-22 03:00 UTC when suggested, core.installs_daily (no sync yet)",
       );
       expect(trail.querySelector('time[datetime="2026-12-22T03:00:00Z"]')).not.toBeNull();
       if (state.event?.actor.startsWith("panel") === true) {
@@ -1483,12 +1500,19 @@ describe("Approvals inbox (P24.04)", () => {
     const old = server.proposals.prop_1 as ProposalReview;
     server.proposals.prop_1 = {
       ...old,
-      read_table_pulls: old.read_tables.map((table) => ({ table, last_pull: null, state: null })),
+      read_table_pulls: old.read_tables.map((table) => ({
+        table,
+        title: null,
+        last_pull: null,
+        state: null,
+      })),
     };
     renderPanel(server, "/actions?item=act_pause");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     const trail = await within(detail).findByRole("list", { name: "Trail" });
-    expect(trail).toHaveTextContent("It read core.ad_daily, core.installs_daily");
+    expect(trail).toHaveTextContent(
+      "It read core.ad_perf_campaign_country_daily, core.installs_daily",
+    );
     expect(trail).not.toHaveTextContent("last synced");
     expect(trail).not.toHaveTextContent("no sync yet");
   });

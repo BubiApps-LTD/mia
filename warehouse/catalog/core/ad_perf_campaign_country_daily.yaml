@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ad_perf_campaign_country_daily
+title: Ad delivery by campaign and country
 description: >-
   Daily campaign delivery per country as each ad network reports it: spend in the account currency,
   impressions, clicks and the network's own install claim. Each account day comes from its newest source

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.vendor_charts
+title: Revenue provider charts
 description: >-
   RevenueCat Charts (optional C-01 stream), Adapty Analytics Export (optional C-02 stream) and Superwall
   hourly summaries (C-03, sw.events_hr_agg) and Tenjin cohort metrics (C-16, spend_cohort) values as the

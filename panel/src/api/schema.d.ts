@@ -5443,6 +5443,8 @@ export interface components {
             state: ("pulled" | "never_pulled" | "not_bound") | null;
             /** Table */
             table: string;
+            /** Title */
+            title: string | null;
         };
         /** TestAndSaveResult */
         TestAndSaveResult: {

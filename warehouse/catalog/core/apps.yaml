@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.apps
+title: Apps of each project
 description: >-
   The app registry: each project's iOS and Android apps, as the user entered them in the panel (by bundle
   ID or package name, or picked through a store connection). Copied from the panel on every warehouse run.

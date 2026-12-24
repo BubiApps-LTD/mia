@@ -48,10 +48,15 @@ const FORM = {
   requester: "Claude Code",
   proposed_by: "Claude Code",
   created_at: "2026-12-21T08:55:00Z",
-  read_tables: ["core.fact_ad_spend_daily", "core.dim_campaign"],
+  read_tables: ["core.ad_perf_campaign_country_daily", "core.dim_campaign"],
   read_table_pulls: [
-    { table: "core.fact_ad_spend_daily", last_pull: "2026-12-22T03:00:00Z", state: "pulled" },
-    { table: "core.dim_campaign", last_pull: null, state: "not_bound" },
+    {
+      table: "core.ad_perf_campaign_country_daily",
+      title: "Ad delivery by campaign and country",
+      last_pull: "2026-12-22T03:00:00Z",
+      state: "pulled",
+    },
+    { table: "core.dim_campaign", title: null, last_pull: null, state: "not_bound" },
   ],
 };
 
@@ -83,7 +88,14 @@ function panel(
     outcome = null,
     getStatus = 200,
     masterSwitch,
-  }: { totp?: boolean; outcome?: unknown; getStatus?: number; masterSwitch?: boolean } = {},
+    form = FORM,
+  }: {
+    totp?: boolean;
+    outcome?: unknown;
+    getStatus?: number;
+    masterSwitch?: boolean;
+    form?: unknown;
+  } = {},
 ) {
   return createApiClient({
     baseUrl: "http://panel.test",
@@ -102,7 +114,7 @@ function panel(
         body = { detail: "login required" };
       } else if (path === `/api/review/${LINK}` && request.method === "GET") {
         status = getStatus;
-        body = getStatus === 200 ? FORM : { detail: "this link is unknown, used or expired" };
+        body = getStatus === 200 ? form : { detail: "this link is unknown, used or expired" };
       } else if (path === `/api/review/${LINK}` && request.method === "POST") {
         posted.push(await request.json());
         body = outcome ?? {
@@ -176,6 +188,41 @@ describe("single-use action review page (P17.27)", () => {
     expect(posted).toEqual([{ decision: "approve", password: "secret pass", totp_code: null }]);
   });
 
+  it("shows the evidence as label, query and rows, never as JSON (P24.53)", async () => {
+    const form = {
+      ...FORM,
+      evidence: [
+        {
+          label: "Spend by country, last 7 days",
+          sql: "SELECT country, spend FROM core.ad_perf_campaign_country_daily",
+          columns: ["country", "spend"],
+          rows: [["US", "12.50"]],
+          truncated: false,
+        },
+        { label: "Older read", sql: "SELECT 2", withheld: "withheld" },
+      ],
+    };
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, [], { form })}
+      />,
+    );
+    const first = await screen.findByLabelText("Evidence 1");
+    expect(within(first).getByText("Spend by country, last 7 days")).toBeInTheDocument();
+    expect(within(first).getByLabelText("Query 1")).toHaveTextContent(
+      "SELECT country, spend FROM core.ad_perf_campaign_country_daily",
+    );
+    const rows = within(first).getByText("Rows the agent saw").closest("details");
+    expect(rows).not.toBeNull();
+    expect(rows).toHaveTextContent("US");
+    expect(rows).toHaveTextContent("12.50");
+    expect(screen.getByLabelText("Evidence 2")).toHaveTextContent(
+      "MIA keeps these rows only for the agent that read them.",
+    );
+    expect(document.body).not.toHaveTextContent('"sql":');
+  });
+
   it("shows the lockup, the way back, who asked and the trail on the phone page (J-15, J-40)", async () => {
     render(
       <App router={createAppRouter({ initialPath: `/review/${LINK}` })} client={panel(true)} />,
@@ -190,7 +237,7 @@ describe("single-use action review page (P17.27)", () => {
     expect(trail).toHaveTextContent("Suggested by Claude Code");
     // P24.29 (GROWTH-01): when each table was last pulled as the agent read it, a source time in UTC
     expect(trail).toHaveTextContent(
-      "It read core.fact_ad_spend_daily (last synced 2026-12-22 03:00 UTC when suggested), core.dim_campaign (no source assigned to this project)",
+      "It read Ad delivery by campaign and country (core.ad_perf_campaign_country_daily), last synced 2026-12-22 03:00 UTC when suggested, core.dim_campaign (no source assigned to this project)",
     );
     expect(trail.querySelector('time[datetime="2026-12-22T03:00:00Z"]')).not.toBeNull();
     // the change is a stacked list, not a three-column table, so a phone never scrolls sideways

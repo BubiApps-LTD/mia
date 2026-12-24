@@ -49,6 +49,7 @@ from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelAuth, PanelSession
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import action_proposals, mcp_tokens, oauth_clients, oauth_grants
+from mia.warehouse.catalog import table_title
 
 __all__ = [
     "APPROVE_ALL_MAX",
@@ -174,6 +175,8 @@ class TablePull(_Body):
     """One table the evidence read: its newest pull when the evidence ran (P24.29). A source time only."""
 
     table: str
+    title: str | None
+    """The table's plain-English catalog title (P24.53, GROWTH-10); null when it is not catalogued."""
     last_pull: str | None
     """UTC ISO; null with no pull, or for a snapshot saved before MIA kept it."""
     state: Literal["pulled", "never_pulled", "not_bound"] | None
@@ -431,7 +434,7 @@ def read_table_pulls(evidence: list[dict[str, Any]]) -> list[TablePull]:
     of that pull (P24.29). A snapshot saved before P24.29 carries no ``table_pulls``: last_pull and state null
     unless a newer snapshot of the same proposal knows them."""
     found: dict[str, TablePull] = {
-        t: TablePull(table=t, last_pull=None, state=None) for t in read_tables(evidence)
+        t: TablePull(table=t, title=table_title(t), last_pull=None, state=None) for t in read_tables(evidence)
     }
     for item in evidence:
         pulls = item.get("table_pulls")
@@ -448,7 +451,7 @@ def read_table_pulls(evidence: list[dict[str, Any]]) -> list[TablePull]:
                 state = None
             newer = last is not None and (seen.last_pull is None or _instant(last) > _instant(seen.last_pull))
             if newer or (seen.last_pull is None and seen.state is None):
-                found[table] = TablePull(table=table, last_pull=last, state=state)
+                found[table] = TablePull(table=table, title=seen.title, last_pull=last, state=state)
     return list(found.values())
 
 

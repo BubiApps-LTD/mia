@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.revenue_events
+title: Subscription events
 description: >-
   Immutable subscription lifecycle events as the revenue provider reports them: RevenueCat webhook events,
   RevenueCat's per-customer event history read by the nightly REST scan (observation_source rest), the

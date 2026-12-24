@@ -61,8 +61,8 @@ ADDITIVITY = ('sum_safe', 'not_additive')
 OVERLAPS_PREFIX = 'overlaps_with:'
 PII_CLASSES = ('none', 'pseudonymous_id', 'ad_id', 'direct')
 MCP_EXPOSURES = ('show', 'hash', 'hide')
-TABLE_KEYS = {'table', 'description', 'grain', 'keys', 'key', 'columns', 'sources', 'join_recipes', 'pitfalls',
-              'restatement_window', 'json_fields'}
+TABLE_KEYS = {'table', 'title', 'description', 'grain', 'keys', 'key', 'columns', 'sources', 'join_recipes',
+              'pitfalls', 'restatement_window', 'json_fields'}
 JSON_FIELD_KEYS = {'key', 'type', 'format', 'unit', 'additivity', 'vendor_computed', 'description', 'example'}
 COLUMN_KEYS = {'name', 'description', 'type', 'unit', 'example', 'vendor_computed', 'source_field', 'additivity',
                'pii_class', 'mcp_exposure', 'aliases'}

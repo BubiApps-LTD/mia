@@ -90,13 +90,24 @@ export function InboxStateBadge({ state }: { state: InboxState }) {
 /** One step of the trail: what happened, who did it, when (J-15). */
 type TablePull = ProposalReview["read_table_pulls"][number];
 
+/**
+ * One table of the trail: by its catalog title with the table name in brackets (P24.53, GROWTH-10), "Ad
+ * delivery by campaign and country (core.ad_perf_campaign_country_daily), last synced … when suggested"; a
+ * table the catalog does not title reads by its name alone, "core.x (last synced … when suggested)".
+ */
 function TablePullText({ pull }: { pull: TablePull }) {
-  if (pull.state === "not_bound") return <>{pull.table} (no source assigned to this project)</>;
-  if (pull.state === "never_pulled") return <>{pull.table} (no sync yet)</>;
-  if (pull.last_pull === null) return <>{pull.table}</>;
+  const title = pull.title ?? null;
+  const name = title === null ? pull.table : `${title} (${pull.table})`;
+  const open = title === null ? " (" : ", ";
+  const close = title === null ? ")" : "";
+  if (pull.state === "not_bound")
+    return <>{`${name}${open}no source assigned to this project${close}`}</>;
+  if (pull.state === "never_pulled") return <>{`${name}${open}no sync yet${close}`}</>;
+  if (pull.last_pull === null) return <>{name}</>;
   return (
     <>
-      {pull.table} (last synced <UtcTime value={pull.last_pull} /> when suggested)
+      {name}
+      {open}last synced <UtcTime value={pull.last_pull} /> when suggested{close}
     </>
   );
 }
@@ -122,7 +133,9 @@ export function ReadTablesText({
       {tables.map((table, i) => (
         <span key={table}>
           {i > 0 ? ", " : null}
-          <TablePullText pull={byTable.get(table) ?? { table, last_pull: null, state: null }} />
+          <TablePullText
+            pull={byTable.get(table) ?? { table, title: null, last_pull: null, state: null }}
+          />
         </span>
       ))}
     </>

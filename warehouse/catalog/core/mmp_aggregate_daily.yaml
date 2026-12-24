@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.mmp_aggregate_daily
+title: MMP aggregate report by day
 description: >-
   Impressions, clicks, installs, sessions, loyal users, revenue and cost as the MMP's aggregate reports
   count them per UTC day, media source, campaign and country. AppsFlyer (C-14) since P6.05: the Aggregate

@@ -488,10 +488,10 @@
    "generator": "bash -c \"cd panel && pnpm readme-stills\"",
    "inputs": {
     "panel/e2e/readme.spec.ts": "sha256:4e07bd8e2a54ffdecc4e0c00e7216d5f6d69bf398a7de5f927d160a03c243faf",
-    "panel/e2e/readme-fixture.ts": "sha256:98bcca79710b8ad42f5bb8f5a046679d4d204195c5aa4db6dfc8943ab3509213",
+    "panel/e2e/readme-fixture.ts": "sha256:6c7eefab270d08a249bd8acf027434730b9d169de782d8808f4b1383d8d2ab08",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:f5fb95df5b50241f6875c1e7f3a1fc5eaef41bb7e2e119480d8d5696f5f52872",
+    "panel/src/**/*.tsx": "sha256:7cfee36d3edc835c71aa78af3743db43a8c23aa3e408ddd9967325219c77a53a",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -515,10 +515,10 @@
    "generator": "bash -c \"cd panel && pnpm readme-stills\"",
    "inputs": {
     "panel/e2e/readme.spec.ts": "sha256:4e07bd8e2a54ffdecc4e0c00e7216d5f6d69bf398a7de5f927d160a03c243faf",
-    "panel/e2e/readme-fixture.ts": "sha256:98bcca79710b8ad42f5bb8f5a046679d4d204195c5aa4db6dfc8943ab3509213",
+    "panel/e2e/readme-fixture.ts": "sha256:6c7eefab270d08a249bd8acf027434730b9d169de782d8808f4b1383d8d2ab08",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:f5fb95df5b50241f6875c1e7f3a1fc5eaef41bb7e2e119480d8d5696f5f52872",
+    "panel/src/**/*.tsx": "sha256:7cfee36d3edc835c71aa78af3743db43a8c23aa3e408ddd9967325219c77a53a",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -542,10 +542,10 @@
    "generator": "bash -c \"cd panel && pnpm readme-stills\"",
    "inputs": {
     "panel/e2e/readme.spec.ts": "sha256:4e07bd8e2a54ffdecc4e0c00e7216d5f6d69bf398a7de5f927d160a03c243faf",
-    "panel/e2e/readme-fixture.ts": "sha256:98bcca79710b8ad42f5bb8f5a046679d4d204195c5aa4db6dfc8943ab3509213",
+    "panel/e2e/readme-fixture.ts": "sha256:6c7eefab270d08a249bd8acf027434730b9d169de782d8808f4b1383d8d2ab08",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:f5fb95df5b50241f6875c1e7f3a1fc5eaef41bb7e2e119480d8d5696f5f52872",
+    "panel/src/**/*.tsx": "sha256:7cfee36d3edc835c71aa78af3743db43a8c23aa3e408ddd9967325219c77a53a",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -571,8 +571,8 @@
     "docs/assets/recordings/REC-2.json": "sha256:37ca49e34414e5626b2390a9bd583205a9639766c886c83fc751c351cf874ed1",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "docs/assets/readme/panel-memory-dark.png": "sha256:5260905cc74d1ea8425d1aca3303c2fd3eaa5303f06b289f63796abb7d9439f8",
-    "docs/assets/readme/panel-approvals-dark.png": "sha256:7c8ed2b4ca3163a33bfe08b33f048de4012c8f908e1cff21839ea1ce4a0bc5c0",
+    "docs/assets/readme/panel-memory-dark.png": "sha256:5cc2b82e7d78049d701f9471fd9785d2a29188c93156a848bd23fb8924c3e7c8",
+    "docs/assets/readme/panel-approvals-dark.png": "sha256:51b655bd9598b9f90c352e4ab11ea4020f795f794a385cd5da7d73fe51f473c9",
     "docs/assets/readme/sources-dark.svg": "sha256:025297b8513997393fb0f9e4245e915b96d7c2ecbfee58d3c1c00863368f9eab",
     "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",

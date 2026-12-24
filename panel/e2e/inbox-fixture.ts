@@ -254,10 +254,16 @@ export function inboxFixture(projectId: string, projectName: string) {
     read_table_pulls: [
       {
         table: "core.ad_perf_campaign_country_daily",
+        title: "Ad delivery by campaign and country",
         last_pull: "2026-12-21T03:00:00Z",
         state: "pulled",
       },
-      { table: "core.store_installs_daily", last_pull: "2026-12-20T06:00:00Z", state: "pulled" },
+      {
+        table: "core.store_installs_daily",
+        title: "Store installs by app and country",
+        last_pull: "2026-12-20T06:00:00Z",
+        state: "pulled",
+      },
     ],
     created_at: AT,
     expires_at: "2026-12-22T10:40:00Z",

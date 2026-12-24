@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.store_engagement_daily
+title: App Store engagement by day
 description: >-
   App Store engagement (impressions, product page views, taps) exactly as Apple's "App Store Discovery and
   Engagement Standard" Analytics Report states it (C-04): one row per line of the newest DAILY report

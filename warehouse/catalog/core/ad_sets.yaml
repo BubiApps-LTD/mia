@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ad_sets
+title: Ad sets and ad groups
 description: >-
   Ad sets (Meta Ads, C-09) and ad groups (Apple Ads, C-10; TikTok Ads, C-11) in their newest observed state: budget, bid, optimization goal and event,
   targeted countries, the Advantage+ audience flag, attribution setting and learning stage as Meta reports

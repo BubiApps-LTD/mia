@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.products
+title: RevenueCat products
 description: >-
   Subscription and one-time products as RevenueCat's product catalog lists them, with the store of each
   product's RevenueCat app, as of the newest complete nightly scan.

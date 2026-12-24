@@ -814,9 +814,14 @@ async def test_the_trail_names_when_each_table_the_evidence_read_was_last_pulled
     review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
     assert review["read_tables"] == ["core.ad_daily", "core.installs_daily", "core.revenue_daily"]
     assert review["read_table_pulls"] == [
-        {"table": "core.ad_daily", "last_pull": "2026-12-22T03:00:00+00:00", "state": "pulled"},
-        {"table": "core.installs_daily", "last_pull": None, "state": "never_pulled"},
-        {"table": "core.revenue_daily", "last_pull": None, "state": "not_bound"},
+        {
+            "table": "core.ad_daily",
+            "title": None,
+            "last_pull": "2026-12-22T03:00:00+00:00",
+            "state": "pulled",
+        },
+        {"table": "core.installs_daily", "title": None, "last_pull": None, "state": "never_pulled"},
+        {"table": "core.revenue_daily", "title": None, "last_pull": None, "state": "not_bound"},
     ]
 
 
@@ -835,7 +840,65 @@ async def test_an_old_snapshot_without_table_pulls_names_its_tables_with_no_pull
         evidence_run=run,
     )
     review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
-    assert review["read_table_pulls"] == [{"table": "core.ad_daily", "last_pull": None, "state": None}]
+    assert review["read_table_pulls"] == [
+        {"table": "core.ad_daily", "title": None, "last_pull": None, "state": None}
+    ]
+
+
+CATALOGUED = "core.ad_perf_campaign_country_daily"
+
+
+class _DigestReader:
+    """The one ReadService call ``actions_get`` makes on stored evidence: the caller's access digest."""
+
+    def access_digest(self, caller: object) -> str:
+        return "digest-1"
+
+
+async def test_the_trail_names_each_table_by_its_catalog_title(panel: Panel) -> None:
+    """P24.53 (GROWTH-10): read_table_pulls carries the catalog title of a catalogued table and null for an
+    uncatalogued one; the actions_get evidence table_pulls carry the same title."""
+    from mia.mcp.action_tools import ActionToolService, GetResult
+    from mia.mcp.reader import Caller
+
+    def run(sql: str) -> dict[str, Any]:
+        return {
+            "access": "digest-1",
+            "columns": ["n"],
+            "rows": [[1]],
+            "tables": [CATALOGUED, "core.not_in_the_catalog"],
+            "table_pulls": [
+                {"table": CATALOGUED, "last_pull": "2026-12-21T03:00:00+00:00", "state": "pulled"},
+                {"table": "core.not_in_the_catalog", "last_pull": None, "state": "never_pulled"},
+            ],
+        }
+
+    proposal = await panel.proposals.propose(
+        ALL,
+        "p1",
+        [PAUSE_C1],
+        "why",
+        evidence=[EvidenceInput(sql="SELECT 1 FROM core.ad_perf_campaign_country_daily", label="by country")],
+        evidence_run=run,
+    )
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    assert review["read_table_pulls"] == [
+        {
+            "table": CATALOGUED,
+            "title": "Ad delivery by campaign and country",
+            "last_pull": "2026-12-21T03:00:00+00:00",
+            "state": "pulled",
+        },
+        {"table": "core.not_in_the_catalog", "title": None, "last_pull": None, "state": "never_pulled"},
+    ]
+    tools = ActionToolService(panel.proposals, _DigestReader())  # type: ignore[arg-type]
+    caller = Caller("tok-all", ("read", "propose"), None)
+    got = GetResult.model_validate(await tools.get(caller, "p1", proposal["proposal_id"]))
+    (item,) = got.evidence
+    assert [(p["table"], p["title"]) for p in item["table_pulls"]] == [
+        (CATALOGUED, "Ad delivery by campaign and country"),
+        ("core.not_in_the_catalog", None),
+    ]
 
 
 async def test_a_proposal_of_an_unknown_token_reads_as_agent_without_tables(panel: Panel) -> None:

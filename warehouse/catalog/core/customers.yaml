@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.customers
+title: RevenueCat customers
 description: >-
   RevenueCat customers (app user ids) of every connected RevenueCat project as of the newest complete
   nightly scan (C-01 REST path): when RevenueCat first and last saw them, and their last seen app version,

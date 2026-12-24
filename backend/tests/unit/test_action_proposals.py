@@ -590,7 +590,8 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
         assert days["tables"] == ["core.campaign_days"]
         # P24.29: and when each was last pulled, as the query saw it (GROWTH-01)
         # (the isolation fixture publishes no pull of it, so the query saw none)
-        never = [{"table": "core.campaign_days", "last_pull": None, "state": "never_pulled"}]
+        # P24.53: with its catalog title, null here (the fixture table is not in the shipped catalog)
+        never = [{"table": "core.campaign_days", "last_pull": None, "state": "never_pulled", "title": None}]
         assert days["table_pulls"] == never
         assert foreign["rows"] == []
         assert data["validation"] == "valid"

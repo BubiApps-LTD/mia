@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.store_installs_daily
+title: Store installs by app and country
 description: >-
   Daily install counts per store app and country as App Store Connect and Google Play report them; App Store
   Connect Analytics Reports lines (App Downloads Standard, C-04) keep Apple's dimensions; Google Play report

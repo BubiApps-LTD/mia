@@ -92,6 +92,7 @@ from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
 from mia.mcp.untrusted import escape, field_mark
 from mia.state.human_links import HumanLinkStore, LinkState
 from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.warehouse.catalog import table_title
 
 PROPOSE_SCOPE: Final = "propose"
 READ_SCOPE: Final = "read"
@@ -365,8 +366,8 @@ class ProposalDetail(_Out):
     rationale: str = Field(description="The agent's rationale, shown as plain text below the diff.")
     evidence: list[dict[str, Any]] = Field(
         description="Evidence queries with their result snapshots; each names the tables it read "
-        "(tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC "
-        "or null, state)."
+        "(tables) and when each was last pulled as the query saw it (table_pulls: table, its catalog "
+        "title or null, last_pull UTC or null, state)."
     )
     actions: list[ActionDetail]
     notice: str
@@ -696,6 +697,14 @@ def _table_pull(table: TableProvenance) -> dict[str, Any]:
     return {"table": table.table, "last_pull": last, "state": table.state}
 
 
+def _titled(pull: Any) -> Any:
+    """A saved ``table_pulls`` entry with the table's catalog title (null when not catalogued, P24.53)."""
+    if not isinstance(pull, dict):
+        return pull
+    table = pull.get("table")
+    return {**pull, "title": table_title(table) if isinstance(table, str) else None}
+
+
 class ActionToolService:
     """Scope checks around ``ProposalService``; evidence runs through ``ReadService`` (the sandbox).
 
@@ -751,7 +760,10 @@ class ActionToolService:
         for item in evidence:
             saved = item.get(EVIDENCE_ACCESS)
             if current is not None and saved == current:
-                out.append({k: v for k, v in item.items() if k != EVIDENCE_ACCESS})
+                kept = {k: v for k, v in item.items() if k != EVIDENCE_ACCESS}
+                if isinstance(kept.get("table_pulls"), list):
+                    kept["table_pulls"] = [_titled(p) for p in kept["table_pulls"]]
+                out.append(kept)
             else:
                 out.append({"label": item.get("label"), "sql": item.get("sql"), "withheld": WITHHELD})
         return out

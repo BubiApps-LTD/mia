@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.paywall_events
+title: Paywall events
 description: >-
   Paywall events as the revenue provider reports them: the paywall visits of the Adapty cloud export, one
   paywall_view per visit (duplicates of overlapping export files dropped), and the paywall open, close and

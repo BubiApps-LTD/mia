@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.subscriptions
+title: RevenueCat subscriptions
 description: >-
   Current state of every RevenueCat subscription as of its customer's newest complete read (C-01 REST path):
   status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals.

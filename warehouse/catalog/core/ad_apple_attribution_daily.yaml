@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ad_apple_attribution_daily
+title: Apple attribution postbacks by day
 description: >-
   Apple attribution postbacks (SKAdNetwork; AdAttributionKit once a source labels it) as each ad network or
   MMP reports them, per source, account, campaign, day, postback and measure (P6.08). Ad networks: Google

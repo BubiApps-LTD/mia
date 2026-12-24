@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.transactions
+title: Store transactions
 description: >-
   Store transactions as RevenueCat reports them, newest observation of each: from the Scheduled Data
   Exports Transactions files (keyed_upsert on the store transaction id by updated_at), or, for a project

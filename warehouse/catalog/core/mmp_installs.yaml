@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.mmp_installs
+title: MMP installs
 description: >-
   Installs as the MMP's raw data reports them, one row per install with the attributed touch, campaign and
   device IDs. AppsFlyer (C-14) since P6.05: the Raw Data Pull API installs_report and organic_installs_report.

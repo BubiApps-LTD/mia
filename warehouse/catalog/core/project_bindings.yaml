@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.project_bindings
+title: What belongs to each project
 description: >-
   Which part of a connection belongs to which project: an ad account, a campaign, a store app, a
   RevenueCat project and so on. project_id in fact tables is derived from these rows, never from raw data.

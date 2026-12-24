@@ -102,6 +102,27 @@ def test_repository_catalog_loads_and_documents_the_meta_tables() -> None:
     assert columns.keys == ("dataset", "column_name")
 
 
+def test_every_core_table_has_a_short_plain_title() -> None:
+    """P24.53 (GROWTH-10): the approval trail names a table by its catalog title, so every core table has a
+    non-empty title of at most 60 characters; a catalog file without one still loads (title None)."""
+    catalog = load_catalog(catalog_dir())
+    core = [d for d in catalog.datasets.values() if d.layer == "core"]
+    assert core
+    for dataset in core:
+        assert dataset.title, f"{dataset.name} has no title"
+        assert len(dataset.title) <= 60, f"{dataset.name}: title longer than 60 characters"
+    assert catalog["core.ad_perf_campaign_country_daily"].title == "Ad delivery by campaign and country"
+
+
+def test_a_title_is_optional_and_trimmed(tmp_path: Path) -> None:
+    (tmp_path / "core").mkdir()
+    (tmp_path / "core" / "days.yaml").write_text(DAYS_CATALOG, encoding="utf-8")
+    assert load_catalog(tmp_path)["core.days"].title is None
+    titled = "title: '  Campaign days '\n" + DAYS_CATALOG
+    (tmp_path / "core" / "days.yaml").write_text(titled, encoding="utf-8")
+    assert load_catalog(tmp_path)["core.days"].title == "Campaign days"
+
+
 def test_value_sets_match_catalog_check() -> None:
     spec = importlib.util.spec_from_file_location("catalog_check", REPO / "infra/scripts/catalog_check.py")
     assert spec is not None

@@ -9677,10 +9677,22 @@
           "table": {
             "title": "Table",
             "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
         "required": [
           "table",
+          "title",
           "last_pull",
           "state"
         ],

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ad_change_events
+title: Ad network change history
 description: >-
   The ad networks' own change history: who changed which campaign, ad group, budget or asset field, when,
   from which client, with the old and new value as the network reports them. Google Ads change_event
