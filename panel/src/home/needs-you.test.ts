@@ -11,6 +11,7 @@ import {
   proposal,
   session,
 } from "@/home/home-fixture";
+import type { McpTokenInfo } from "@/api/client";
 import { agentActivityLabel, needsYou, needsYouHeadline, projectFreshness } from "@/home/needs-you";
 
 // P24.02 (J-20, J-40): one selector feeds the Home headline, the Needs you rows and the sidebar badges,
@@ -31,6 +32,7 @@ describe("needsYou", () => {
       connections: [failing("c-rc"), connection("c-ok", { source: "app_store" })],
       openRequests: NO_REQUESTS,
       unassigned: NO_UNASSIGNED,
+      tokens: [],
       now: NOW,
     });
     expect(result.complete).toBe(true);
@@ -59,6 +61,7 @@ describe("needsYou", () => {
       connections: [],
       openRequests: NO_REQUESTS,
       unassigned: NO_UNASSIGNED,
+      tokens: [],
       now: NOW,
     });
     expect(result.complete).toBe(true);
@@ -430,6 +433,95 @@ describe("projectFreshness", () => {
     expect(both?.cells[0]?.bucket).toBe("failing");
     expect(both?.cells[0]?.coveredThrough).toBe("2026-11-04");
     expect(both?.cells[0]?.lastSuccess).toBe("2026-11-05T02:00:00Z");
+  });
+});
+
+function accessToken(overrides: Partial<McpTokenInfo>): McpTokenInfo {
+  return {
+    token_id: "tok_laptop",
+    name: "laptop",
+    scopes: ["read"],
+    projects: null,
+    tables: null,
+    user_level_tables: true,
+    created_at: "2026-10-30T08:00:00Z",
+    revoked_at: null,
+    active: true,
+    kind: "token",
+    expires_at: null,
+    last_call_at: null,
+    ...overrides,
+  };
+}
+
+const DAY_MS = 86_400_000;
+const at = (ms: number) => new Date(NOW.getTime() + ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+describe("needsYou: access tokens that end within a week (P24.60, OPS-03)", () => {
+  const ANSWERED = {
+    actions: { pending_approval: 0, proposals: [] },
+    held: [],
+    connections: [],
+    openRequests: NO_REQUESTS,
+    unassigned: NO_UNASSIGNED,
+    now: NOW,
+  };
+
+  it("a token ending in 5 days is one row on Agents & access; the headline counts it", () => {
+    const result = needsYou({
+      ...ANSWERED,
+      tokens: [accessToken({ token_id: "tok_soon", name: "ci box", expires_at: at(5 * DAY_MS) })],
+    });
+    expect(result.rows).toHaveLength(1);
+    const [row] = result.rows;
+    expect(row?.kind).toBe("token");
+    expect(row?.title).toBe("Access token ci box expires 2026-12-26 14:12 UTC (in 5 days)");
+    expect(row?.verb).toBe("Open");
+    expect(row?.link).toEqual({ to: "/agents", section: "tokens" });
+    expect(result.badges).toEqual({ agents: 1 });
+    expect(result.total).toBe(1);
+    expect(result.complete).toBe(true);
+    expect(needsYouHeadline(result.total)).toBe("One item needs you.");
+  });
+
+  it("no row past a week, once ended, when revoked, never-ending, or for a grant or helper", () => {
+    const result = needsYou({
+      ...ANSWERED,
+      tokens: [
+        accessToken({ token_id: "t8", expires_at: at(8 * DAY_MS) }),
+        accessToken({ token_id: "tgone", expires_at: at(-DAY_MS), active: false }),
+        accessToken({
+          token_id: "trev",
+          expires_at: at(2 * DAY_MS),
+          active: false,
+          revoked_at: "2026-12-20T10:00:00Z",
+        }),
+        accessToken({ token_id: "tnever", expires_at: null }),
+        accessToken({ token_id: "thelper", kind: "helper", expires_at: at(3_600_000) }),
+        accessToken({ token_id: "tgrant", kind: "grant", expires_at: at(DAY_MS) }),
+      ],
+    });
+    expect(result.rows).toEqual([]);
+    expect(result.badges).toEqual({});
+    expect(result.total).toBe(0);
+  });
+
+  it("keeps a markup-looking name literal and counts it beside other rows", () => {
+    const result = needsYou({
+      ...ANSWERED,
+      connections: [failing("c-rc")],
+      tokens: [accessToken({ name: "<b>x</b>", expires_at: at(DAY_MS + 3_600_000) })],
+    });
+    const row = result.rows.find((r) => r.kind === "token");
+    expect(row?.title).toBe("Access token <b>x</b> expires 2026-12-22 15:12 UTC (in 1 day)");
+    expect(result.total).toBe(2);
+    expect(result.badges).toEqual({ connections: 1, agents: 1 });
+  });
+
+  it("gives no Agents badge and no complete headline until the token list answered", () => {
+    const result = needsYou({ ...ANSWERED });
+    expect(result.complete).toBe(false);
+    expect(result.badges).toEqual({});
   });
 });
 

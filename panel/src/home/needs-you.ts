@@ -10,6 +10,7 @@ import type {
   ActionsList,
   ActivityEvent,
   ConnectionSummary,
+  McpTokenInfo,
   OpenRequests,
   ProjectInfo,
   UnassignedList,
@@ -17,6 +18,7 @@ import type {
 import type { HeldWrites } from "@/api/queries";
 import { actionTitle, type CampaignNames } from "@/actions/shared";
 import { connectionHealth } from "@/connections/state";
+import { expiresSoonText, utcText } from "@/lib/time";
 import { unassignedText } from "@/projects/overview-state";
 import {
   type FreshnessBucketKey,
@@ -34,23 +36,31 @@ const NEEDS_KEY: ReadonlySet<string> = new Set([
   "expiring",
 ]);
 
-export type NeedsYouKind = "ad" | "memory" | "connection" | "request" | "unassigned";
+export type NeedsYouKind = "ad" | "memory" | "connection" | "request" | "unassigned" | "token";
+
+/** The sidebar items that carry a Needs you badge. */
+export type BadgeNav = "approvals" | "connections" | "agents";
 
 /** The sidebar item each kind of row counts towards. */
-export const BADGE_OF: Readonly<Record<NeedsYouKind, "approvals" | "connections">> = {
+export const BADGE_OF: Readonly<Record<NeedsYouKind, BadgeNav>> = {
   ad: "approvals",
   memory: "approvals",
   connection: "connections",
   request: "connections",
   unassigned: "connections",
+  token: "agents",
 };
+
+/** How far ahead an access token's end becomes a Needs you row (P24.60, OPS-03): one week. */
+const TOKEN_WARN_MS = 7 * 86_400_000;
 
 export type NeedsYouLink =
   | { to: "/actions/$proposalId"; proposalId: string }
   | { to: "/actions"; item?: string }
   | { to: "/connections/$connectionId"; connectionId: string }
   | { to: "/connections" }
-  | { to: "/connections/unassigned" };
+  | { to: "/connections/unassigned" }
+  | { to: "/agents"; section: "tokens" };
 
 export interface NeedsYouRow {
   key: string;
@@ -83,6 +93,8 @@ export interface NeedsYouInput {
   connections?: ConnectionSummary[] | undefined;
   openRequests?: OpenRequests | undefined;
   unassigned?: UnassignedList | undefined;
+  /** The access tokens of `GET /api/mcp` (P24.60): a token the owner made that ends within a week. */
+  tokens?: readonly McpTokenInfo[] | undefined;
   /** The synced campaign names, so an ad change reads by its campaign (P24.26). */
   campaignNames?: CampaignNames;
   now?: Date;
@@ -95,7 +107,7 @@ export interface NeedsYou {
   /** The sum of the rows' `count` (equals `rows.length` unless the ad list was cut at its page). */
   total: number;
   /** Per sidebar item; present only when every query it counts answered and the count is above 0. */
-  badges: Partial<Record<"approvals" | "connections", number>>;
+  badges: Partial<Record<BadgeNav, number>>;
 }
 
 /** Every row of Needs you, oldest wait first, and the badge counts from the same rows. */
@@ -224,24 +236,47 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
       });
     }
   }
+  for (const token of input.tokens ?? []) {
+    // P24.60 (OPS-03): only a token the owner made; a grant never ends and a helper lasts 12 hours by design
+    if (token.kind !== "token" || !token.active || token.revoked_at !== null) continue;
+    const at = token.expires_at ?? null;
+    if (at === null) continue;
+    const ends = Date.parse(at);
+    if (Number.isNaN(ends)) continue;
+    const ahead = ends - now.getTime();
+    if (ahead <= 0 || ahead > TOKEN_WARN_MS) continue;
+    rows.push({
+      key: `token.${token.token_id}`,
+      kind: "token",
+      title: `Access token ${token.name} expires ${utcText(at)}${expiresSoonText(at, now)}`,
+      detail: "It stops working then; make a new one and give it to the agent",
+      project: null,
+      verb: "Open",
+      link: { to: "/agents", section: "tokens" },
+      at,
+      since: null,
+      count: 1,
+    });
+  }
   rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 
-  const answered: Record<"approvals" | "connections", boolean> = {
+  const answered: Record<BadgeNav, boolean> = {
     approvals: input.actions !== undefined && input.held !== undefined,
     connections:
       input.connections !== undefined &&
       input.openRequests !== undefined &&
       input.unassigned !== undefined,
+    agents: input.tokens !== undefined,
   };
   const badges: NeedsYou["badges"] = {};
-  for (const nav of ["approvals", "connections"] as const) {
+  for (const nav of ["approvals", "connections", "agents"] as const) {
     if (!answered[nav]) continue;
     const count = rows.filter((r) => BADGE_OF[r.kind] === nav).reduce((n, r) => n + r.count, 0);
     if (count > 0) badges[nav] = count;
   }
   return {
     rows,
-    complete: answered.approvals && answered.connections,
+    complete: answered.approvals && answered.connections && answered.agents,
     total: rows.reduce((n, r) => n + r.count, 0),
     badges,
   };

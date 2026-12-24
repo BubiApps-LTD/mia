@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
+  DEFAULT_EXPIRY_DAYS,
   EXPIRY_CHOICES,
   EXPIRY_HINT,
   type ExpiryDays,
@@ -108,8 +109,8 @@ export function TokenCreateForm({
   const [scopes, setScopes] = useState<Permission[]>(initial?.scopes ?? ["read"]);
   const [allProjects, setAllProjects] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
-  // P24.42: Never by default, so a setup token never stops working unnoticed
-  const [expiry, setExpiry] = useState<ExpiryDays | null>(null);
+  // P24.60 (OPS-03): 90 days by default, so no token silently lasts forever; Never stays a choice
+  const [expiry, setExpiry] = useState<ExpiryDays | null>(DEFAULT_EXPIRY_DAYS);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

@@ -450,6 +450,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
       scopes: SETUP_SCOPES,
       projects: null,
       user_level_tables: true,
+      expires_in_days: 90,
     });
     const command =
       "claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header " +
@@ -760,6 +761,7 @@ describe("Agents page tokens and calls", () => {
           scopes: ["read", "propose"],
           projects: ["p-run"],
           user_level_tables: true,
+          expires_in_days: 90,
         },
       },
     ]);
@@ -780,7 +782,13 @@ describe("Agents page tokens and calls", () => {
       {
         method: "POST",
         path: "/api/mcp/tokens",
-        body: { name: "agent", scopes: ["sync"], projects: null, user_level_tables: true },
+        body: {
+          name: "agent",
+          scopes: ["sync"],
+          projects: null,
+          user_level_tables: true,
+          expires_in_days: 90,
+        },
       },
     ]);
   });
@@ -806,6 +814,7 @@ describe("Agents page tokens and calls", () => {
           scopes: ["configure", "secrets", "admin"],
           projects: null,
           user_level_tables: true,
+          expires_in_days: 90,
         },
       },
     ]);
@@ -835,6 +844,7 @@ describe("Agents page tokens and calls", () => {
           scopes: ["read", "memory"],
           projects: null,
           user_level_tables: true,
+          expires_in_days: 90,
         },
       },
     ]);
@@ -895,6 +905,7 @@ describe("Agents page tokens and calls", () => {
           scopes: SETUP_SCOPES,
           projects: null,
           user_level_tables: true,
+          expires_in_days: 90,
         },
       },
     ]);
@@ -1074,14 +1085,19 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
   });
 });
 
-describe("Token expiry from the create form (P24.42)", () => {
-  it("sends expires_in_days for a chosen expiry and nothing for Never", async () => {
+describe("Token expiry from the create form (P24.42, P24.60)", () => {
+  it("starts on In 90 days and sends 90; Never stays a choice and sends none (P24.60)", async () => {
+    // P24.60 (OPS-03, owner decision a): replaces the P24.42 "Never by default" expectation
     const server = new FakeMcp();
     renderPanel(server);
-    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "month" } });
+    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "quarter" } });
     onlyRead();
     const expires = screen.getByLabelText("Expires");
-    expect(expires).toHaveValue("never");
+    expect(expires).toHaveValue("90");
+    expect(within(expires).getByRole("option", { name: "In 90 days" })).toHaveProperty(
+      "selected",
+      true,
+    );
     expect(
       within(expires)
         .getAllByRole("option")
@@ -1090,6 +1106,46 @@ describe("Token expiry from the create form (P24.42)", () => {
     expect(
       screen.getByText("A token that expires stops working on that date; make a new one then."),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByText("Copy this token now. You can't view it again.");
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/mcp/tokens",
+        body: {
+          name: "quarter",
+          scopes: ["read"],
+          projects: null,
+          user_level_tables: true,
+          expires_in_days: 90,
+        },
+      },
+    ]);
+  });
+
+  it("sends nothing for Never", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "forever" } });
+    onlyRead();
+    fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "never" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByText("Copy this token now. You can't view it again.");
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/mcp/tokens",
+        body: { name: "forever", scopes: ["read"], projects: null, user_level_tables: true },
+      },
+    ]);
+  });
+
+  it("sends expires_in_days for a chosen expiry", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "month" } });
+    onlyRead();
+    const expires = screen.getByLabelText("Expires");
     fireEvent.change(expires, { target: { value: "30" } });
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await screen.findByText("Copy this token now. You can't view it again.");
@@ -1106,6 +1162,45 @@ describe("Token expiry from the create form (P24.42)", () => {
         },
       },
     ]);
+  });
+
+  it("marks an active token that never expires, and no grant or helper row (P24.60)", async () => {
+    const server = new FakeMcp();
+    server.tokens = [
+      token({ token_id: "tok_forever", name: "forever" }),
+      token({ token_id: "tok_dated", name: "dated", expires_at: "2027-06-01T00:00:00Z" }),
+      token({
+        token_id: "tok_gone",
+        name: "gone",
+        active: false,
+        revoked_at: "2026-12-02T10:16:00Z",
+      }),
+      token({ token_id: "tok_grant", name: "local agent", kind: "grant" }),
+      token({
+        token_id: "tok_helper",
+        name: "helper",
+        kind: "helper",
+        expires_at: "2027-01-01T00:00:00Z",
+      }),
+    ];
+    renderPanel(server);
+    await openTab("Access tokens");
+    const rows = within(await screen.findByRole("list", { name: "Tokens" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows[0]).toHaveTextContent("ExpiresNeverNever expires");
+    expect(within(rows[0] as HTMLElement).getByText("Never expires")).toHaveAttribute(
+      "data-never-expires",
+    );
+    expect(rows[1]).not.toHaveTextContent("Never expires");
+    expect(rows[2]).not.toHaveTextContent("Never expires");
+    const grant = await screen.findByRole("list", { name: "Local agent access" });
+    expect(grant).toHaveTextContent("ExpiresNever");
+    expect(grant).not.toHaveTextContent("Never expires");
+    expect(screen.getByRole("list", { name: "Header helper tokens" })).not.toHaveTextContent(
+      "Never expires",
+    );
+    expect(document.querySelectorAll("[data-never-expires]")).toHaveLength(1);
   });
 
   it("lists a token expiring within 30 days with how many days are left", async () => {

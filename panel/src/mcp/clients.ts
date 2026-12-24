@@ -320,6 +320,12 @@ export const EXPIRY_CHOICES: readonly { days: ExpiryDays | null; label: string }
   { days: 365, label: "In 1 year" },
 ];
 
+/**
+ * The lifetime a new token starts on (P24.60, OPS-03): 90 days, so a token never lasts forever by default;
+ * Never stays a choice. Replaces the P24.42 "Never by default" assumption (owner decision a).
+ */
+export const DEFAULT_EXPIRY_DAYS: ExpiryDays = 90;
+
 export const EXPIRY_HINT = "A token that expires stops working on that date; make a new one then.";
 
 /** The select value of an expiry choice ("never" for null). */

@@ -251,7 +251,8 @@ export function demoBody(path: string): unknown {
 export const demoTraffic = { last: 0 };
 
 /** A panel API client answering from the demo fixture; `calls` records each request's method and path. */
-export function demoClient(calls: string[] = []) {
+/** The demo fixture as a client; `overrides` answers a GET path with another body (P24.60). */
+export function demoClient(calls: string[] = [], overrides: Record<string, unknown> = {}) {
   return createApiClient({
     baseUrl: "http://panel.test",
     fetch: (input: RequestInfo | URL) => {
@@ -259,7 +260,8 @@ export function demoClient(calls: string[] = []) {
       const path = new URL(request.url).pathname;
       calls.push(`${request.method} ${path}`);
       demoTraffic.last = Date.now();
-      const body = request.method === "GET" ? demoBody(path) : undefined;
+      const body =
+        request.method !== "GET" ? undefined : path in overrides ? overrides[path] : demoBody(path);
       return Promise.resolve(
         body === undefined ? json({ detail: "Not in the demo fixture." }, 404) : json(body),
       );

@@ -283,6 +283,8 @@ function openNeedsYou(navigate: Navigate, link: NeedsYouLink): Promise<void> {
       return navigate({ to: link.to, search: link.item === undefined ? {} : { item: link.item } });
     case "/connections/$connectionId":
       return navigate({ to: link.to, params: { connectionId: link.connectionId } });
+    case "/agents":
+      return navigate({ to: link.to, search: { section: link.section } });
     default:
       return navigate({ to: link.to });
   }

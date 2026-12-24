@@ -117,7 +117,8 @@ describe("single-use token reveal page (P17.21)", () => {
     expect(screen.getByRole("region", { name: "Your new token configuration" })).toHaveTextContent(
       TOKEN,
     );
-    expect(posted).toEqual([{ scopes: ["read"], projects: ["prj-a"] }]);
+    // P24.60: no asked expiry (Never) starts on 90 days
+    expect(posted).toEqual([{ scopes: ["read"], projects: ["prj-a"], expires_in_days: 90 }]);
   });
 
   it("shows the table access the agent asked for (P17.44)", async () => {
@@ -212,7 +213,7 @@ describe("the reveal link that no longer opens (P24.37)", () => {
   });
 });
 
-describe("the expiry the agent asked for (P24.42)", () => {
+describe("the expiry the agent asked for (P24.42, P24.60)", () => {
   function options(): string[] {
     const select = screen.getByLabelText<HTMLSelectElement>("Expires");
     return Array.from(select.options, (o) => o.text);
@@ -244,13 +245,32 @@ describe("the expiry the agent asked for (P24.42)", () => {
     );
 
     await screen.findByRole("heading", { level: 1, name: "Create agent token" });
-    expect(screen.getByLabelText("Expires")).toHaveValue("never");
+    // P24.60 (OPS-03): asked Never starts on 90 days, and Never is still offered
+    expect(screen.getByLabelText("Expires")).toHaveValue("90");
     expect(options()).toEqual(["Never", "In 7 days", "In 30 days", "In 90 days", "In 1 year"]);
     fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "365" } });
     fireEvent.click(screen.getByRole("button", { name: "Create and show the token" }));
     await screen.findByRole("heading", { level: 1, name: "Copy this token now" });
     expect(posted).toEqual([
       { scopes: ["read", "configure"], projects: null, expires_in_days: 365 },
+    ]);
+  });
+
+  it("starts on 90 days when the agent asked for 1 year, and keeps 1 year offered (P24.60)", async () => {
+    const posted: unknown[] = [];
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true, posted, { ...FORM, expires_in_days: 365 })} />);
+
+    await screen.findByRole("heading", { level: 1, name: "Create agent token" });
+    expect(
+      screen.getByText("Your agent asked for a token that expires in 1 year."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Expires")).toHaveValue("90");
+    expect(options()).toEqual(["In 7 days", "In 30 days", "In 90 days", "In 1 year"]);
+    fireEvent.click(screen.getByRole("button", { name: "Create and show the token" }));
+    await screen.findByRole("heading", { level: 1, name: "Copy this token now" });
+    expect(posted).toEqual([
+      { scopes: ["read", "configure"], projects: null, expires_in_days: 90 },
     ]);
   });
 });

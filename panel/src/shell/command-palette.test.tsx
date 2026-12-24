@@ -12,7 +12,8 @@ import {
   PALETTE_ACTIONS,
   paletteMatch,
 } from "@/shell/palette";
-import { demoClient } from "@/test/demo-api";
+import type { McpTab } from "@/api/client";
+import { demoBody, demoClient } from "@/test/demo-api";
 import { expectAccessible } from "@/test/axe";
 
 // P24.08 (docs/panel/panel.md#command-palette): Ctrl K and ⌘ K open the palette from any signed-in page,
@@ -69,6 +70,33 @@ describe("command palette (P24.08)", () => {
       ).toBeInTheDocument();
     }
     await expectAccessible(dialog);
+  });
+
+  it("opens an expiring access token on the Access tokens tab (P24.60)", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const mcp = demoBody("/api/mcp") as McpTab;
+    const client = demoClient([], {
+      "/api/mcp": {
+        ...mcp,
+        tokens: [{ ...mcp.tokens[0], token_id: "t-soon", name: "ci box", expires_at: soon }],
+      },
+    });
+    const router = createAppRouter({ initialPath: "/" });
+    render(<App router={router} client={client} />);
+    await screen.findByRole("navigation", { name: "Main" });
+    const dialog = await openPalette();
+    const option = await within(dialog).findByRole("option", {
+      name: /^Access token ci box expires .* \(in 3 days\)/,
+    });
+    fireEvent.click(option);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/agents");
+    });
+    expect(router.state.location.search).toEqual({ section: "tokens" });
+    expect(await screen.findByRole("tab", { name: "Access tokens" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("goes to Approvals on G then A, and does nothing on G then an unknown key", async () => {

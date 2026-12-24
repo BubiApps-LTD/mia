@@ -722,6 +722,8 @@ describe("setup wizard", () => {
         scopes: ["read", "sync", "memory", "configure", "secrets"],
         projects: null,
         user_level_tables: true,
+        // P24.60 (OPS-03): the form starts on 90 days
+        expires_in_days: 90,
       },
     ]);
     click("Copy Claude Code command");

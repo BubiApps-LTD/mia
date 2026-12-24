@@ -23,6 +23,7 @@ import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
+  DEFAULT_EXPIRY_DAYS,
   EXPIRY_CHOICES,
   EXPIRY_HINT,
   type ExpiryDays,
@@ -162,7 +163,10 @@ function RevealChoice({
   );
   const [allProjects, setAllProjects] = useState(asked === null);
   const askedExpiry = detail.expires_in_days ?? null;
-  const [expiry, setExpiry] = useState<ExpiryDays | null>(askedExpiry);
+  // P24.60 (OPS-03): start on the shorter of the asked lifetime and 90 days; the asked one stays offered
+  const [expiry, setExpiry] = useState<ExpiryDays | null>(
+    askedExpiry === null || askedExpiry > DEFAULT_EXPIRY_DAYS ? DEFAULT_EXPIRY_DAYS : askedExpiry,
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

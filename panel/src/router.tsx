@@ -465,11 +465,20 @@ const settingsAboutRoute = createRoute({
   ...LAZY,
 });
 
+function agentsSearch(search: Record<string, unknown>): { section?: "connect" | "tokens" } {
+  const section = search["section"];
+  return section === "connect" || section === "tokens" ? { section } : {};
+}
+
 // Labelled "Agents": /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
 const agentsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/agents",
-  component: McpPage,
+  // P24.60: Home's expiring-token row and the palette open the Access tokens tab (`?section=tokens`)
+  validateSearch: agentsSearch,
+  component: preloading(function AgentsRoute() {
+    return <McpPage initialSection={agentsSearch(agentsRoute.useSearch()).section} />;
+  }, McpPage),
   ...LAZY,
 });
 

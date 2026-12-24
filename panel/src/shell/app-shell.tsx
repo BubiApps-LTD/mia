@@ -380,19 +380,22 @@ function ProjectSwitcher({ pathname }: { pathname: string }) {
 /**
  * The badge counts from Home's Needs you selector (P24.02, J-20): Approvals counts ad changes and held
  * memory edits waiting for the owner (U-02), Connections failing or expiring keys, open key pages and
- * unassigned items; together they equal Home's headline. A badge shows only once its queries answered.
+ * unassigned items, Agents & access the access tokens that end within a week (P24.60); together they
+ * equal Home's headline. A badge shows only once its queries answered.
  */
 function useBadges(): Partial<Record<NavKey, string>> {
   const { badges: counts } = useNeedsYou();
   const badges: Partial<Record<NavKey, string>> = {};
   if (counts.approvals !== undefined) badges.approvals = String(counts.approvals);
   if (counts.connections !== undefined) badges.connections = String(counts.connections);
+  if (counts.agents !== undefined) badges.agents = String(counts.agents);
   return badges;
 }
 
 const BADGE_WORDS: Partial<Record<NavKey, string>> = {
   approvals: "waiting for you",
   connections: "need you",
+  agents: "expire soon",
 };
 
 function MainNav({ pathname }: { pathname: string }) {

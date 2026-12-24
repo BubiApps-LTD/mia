@@ -12,6 +12,7 @@ import {
   type ActionsList,
   type ConnectionSummary,
   type MemoryProposals,
+  type UnassignedList,
 } from "@/api/client";
 import {
   connection,
@@ -66,6 +67,8 @@ class FakeHome {
   broken = new Set<string>();
   /** P24.59: the tokens of GET /api/mcp; a live kind "grant" is the local agent's access. */
   mcpTokens: Record<string, unknown>[] = [];
+  /** P24.60: the unassigned items of GET /api/unassigned. */
+  unassigned: UnassignedList = NO_UNASSIGNED;
 
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
@@ -101,7 +104,7 @@ class FakeHome {
     }
     if (path === "/api/connections") return json(this.connections);
     if (path === "/api/human-links/open") return json(NO_REQUESTS);
-    if (path === "/api/unassigned") return json(NO_UNASSIGNED);
+    if (path === "/api/unassigned") return json(this.unassigned);
     if (path === "/api/mcp") {
       return json({
         endpoint: ENDPOINT,
@@ -345,6 +348,77 @@ describe("Home at / (P24.02)", () => {
       "1 agent · 1 call",
     );
     expect(screen.queryByRole("heading", { name: "Connect your agent" })).toBeNull();
+  });
+
+  it("names what waits above the first-run body before the first agent call (P24.60, INDIE-08)", async () => {
+    const server = new FakeHome();
+    const campaign = (id: string, name: string) => ({
+      kind: "campaign" as const,
+      name,
+      account_id: id,
+      assigned_project_id: null,
+      connections: [],
+      reason: "unbound",
+      source: "google_ads",
+      status: null,
+      value: id,
+    });
+    server.unassigned = {
+      ...NO_UNASSIGNED,
+      campaigns: [campaign("1", "Brand us"), campaign("2", "Brand eu")],
+    } as UnassignedList;
+    server.connections = [
+      connection("c-ads", {
+        source: "google_ads",
+        display_name: "Google Ads",
+        needs_sign_in: true,
+      }),
+    ];
+    renderHome(server);
+    const list = await screen.findByRole("list", { name: "Needs you" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    const assign = rows.find((r) => r.textContent.includes("2 campaigns aren't in a project yet"));
+    expect(
+      within(assign as HTMLElement).getByRole("link", {
+        name: "Assign: 2 campaigns aren't in a project yet",
+      }),
+    ).toHaveAttribute("href", "/connections/unassigned");
+    // P24.58 (INDIE-17): a sign-in reads as "needs sign-in", never "is failing"
+    const ads = rows.find((r) => r.textContent.includes("Google Ads needs sign-in"));
+    expect(within(ads as HTMLElement).getByRole("link", { name: /^Sign in: / })).toHaveAttribute(
+      "href",
+      "/connections/c-ads",
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("home-headline")).toHaveTextContent(
+        "Three items need you. Connect your agent; it does the rest.",
+      );
+    });
+    expect(screen.getByRole("heading", { name: "Connect your agent" })).toBeInTheDocument();
+  });
+
+  it("shows no Needs you list before the first call when nothing waits (P24.60)", async () => {
+    renderHome(new FakeHome());
+    expect(await screen.findByRole("heading", { name: "Connect your agent" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId("home-headline")).toHaveTextContent(
+        "MIA is running. Connect your agent; it does the rest.",
+      );
+    });
+    expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
+  });
+
+  it("says part of Needs you did not load before the first call when a read fails (P24.60)", async () => {
+    const server = new FakeHome();
+    server.broken.add("/api/unassigned");
+    renderHome(server);
+    expect(
+      await screen.findByText("Part of Needs you did not load", {}, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Not loaded: unassigned items\./)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Connect your agent" })).toBeInTheDocument();
   });
 
   it("shows the demo range and the starter questions as copy-only chips, with no business number", async () => {

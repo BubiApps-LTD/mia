@@ -83,6 +83,14 @@ function RowLink({ row }: { row: NeedsYouRow }) {
           </Link>
         </Button>
       );
+    case "/agents":
+      return (
+        <Button asChild size="sm" variant="outline">
+          <Link to={link.to} search={{ section: link.section }} {...props}>
+            {row.verb}
+          </Link>
+        </Button>
+      );
     default:
       return (
         <Button asChild size="sm" variant="outline">
@@ -427,7 +435,12 @@ export function HomeConsole() {
   const noCallYet = sessions !== undefined && sessions.length === 0;
 
   let headline: string;
-  if (noCallYet) headline = "MIA is running. Connect your agent; it does the rest.";
+  // P24.60 (INDIE-08): before the first agent call Home still names what waits, as the sidebar badges do
+  if (noCallYet)
+    headline =
+      needs.total > 0
+        ? `${needsYouHeadline(needs.total)} Connect your agent; it does the rest.`
+        : "MIA is running. Connect your agent; it does the rest.";
   else if (needs.complete) headline = needsYouHeadline(needs.total);
   else if (needs.failed.length > 0) headline = "Part of Home did not load.";
   else headline = "Checking what needs you…";
@@ -451,7 +464,12 @@ export function HomeConsole() {
       {setup.data === undefined ? null : <DemoBand setup={setup.data} />}
       <SystemLine />
       {noCallYet ? (
-        <FirstRun />
+        <>
+          {needs.rows.length > 0 || needs.failed.length > 0 ? (
+            <NeedsYouSection needs={needs} />
+          ) : null}
+          <FirstRun />
+        </>
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">
           <NeedsYouSection needs={needs} />

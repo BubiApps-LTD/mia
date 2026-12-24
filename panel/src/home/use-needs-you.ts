@@ -4,6 +4,7 @@ import {
   useActions,
   useConnections,
   useHeldWrites,
+  useMcpTab,
   useOpenRequests,
   useUnassigned,
 } from "@/api/queries";
@@ -20,6 +21,7 @@ export function useNeedsYou(): NeedsYou & { failed: string[]; failedAt: number }
   const connections = useConnections();
   const openRequests = useOpenRequests();
   const unassigned = useUnassigned();
+  const mcp = useMcpTab();
   const campaignNames = useCampaignNames();
   const failed = [
     ...(actions.isError ? ["approvals"] : []),
@@ -29,11 +31,12 @@ export function useNeedsYou(): NeedsYou & { failed: string[]; failedAt: number }
     ...(connections.isError ? ["connections"] : []),
     ...(openRequests.isError ? ["open requests"] : []),
     ...(unassigned.isError ? ["unassigned items"] : []),
+    ...(mcp.isError ? ["access tokens"] : []),
   ];
   // P24.48: when the latest failed read ended (0 when none failed)
   const failedAt = Math.max(
     0,
-    ...[actions, connections, openRequests, unassigned].map((q) =>
+    ...[actions, connections, openRequests, unassigned, mcp].map((q) =>
       q.isError ? q.errorUpdatedAt : 0,
     ),
     ...held.failedAt,
@@ -45,6 +48,7 @@ export function useNeedsYou(): NeedsYou & { failed: string[]; failedAt: number }
       connections: connections.data,
       openRequests: openRequests.data,
       unassigned: unassigned.data,
+      tokens: mcp.data?.tokens,
       campaignNames,
     }),
     failed,

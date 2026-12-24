@@ -19,6 +19,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AllowAgent } from "@/mcp/allow-agent";
@@ -136,6 +137,14 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
                   <UtcTime value={token.expires_at} />
                   {expiresSoonText(token.expires_at)}
                 </>
+              ) : token.kind === "token" ? (
+                // P24.60 (OPS-03): a token the owner made that never stops says so
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  Never
+                  <Badge variant="warning" data-never-expires>
+                    Never expires
+                  </Badge>
+                </span>
               ) : (
                 "Never"
               )}
@@ -163,11 +172,18 @@ type Section = "connect" | "tokens";
  * first call, hand-over prompt, try asking) and Access tokens (expiry, last call, revoke, OAuth clients). What
  * agents did is the Activity page. Path `/agents`; `/mcp` is the endpoint.
  */
-export function McpPage() {
+export function McpPage({ initialSection = "connect" }: { initialSection?: Section | undefined }) {
   const tab = useMcpTab();
   const queryClient = useQueryClient();
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
-  const [section, setSection] = useState<Section>("connect");
+  // P24.60: `/agents?section=tokens` (Home's expiring-token row, the palette) opens on Access tokens
+  const [section, setSection] = useState<Section>(initialSection);
+  const [asked, setAsked] = useState(initialSection);
+  if (asked !== initialSection) {
+    // a later link to another tab (the palette while this page is open) moves to it
+    setAsked(initialSection);
+    setSection(initialSection);
+  }
   const [allowing, setAllowing] = useState(false);
   const data = tab.data;
   const ownTokens = data?.tokens.filter((t) => t.kind === "token") ?? [];

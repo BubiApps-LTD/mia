@@ -36,6 +36,8 @@ class FakePanel {
   calls: string[] = [];
   /** P24.01: the connections the freshness pill counts. */
   connections: unknown[] = [];
+  /** P24.60: the access tokens of GET /api/mcp; null = the path is not in this fake. */
+  tokens: unknown[] | null = null;
   /** P24.35: every read but the session check rejects the way a browser does when the server is gone. */
   offline = false;
   /** P24.35: a path that answers 500 (a server-side error, not an unreachable server). */
@@ -132,6 +134,16 @@ class FakePanel {
     }
     if (path === "/api/human-links/open") return json({ requests: [] });
     if (path === "/api/connections") return json(this.connections);
+    if (path === "/api/mcp" && this.tokens !== null) {
+      return json({
+        endpoint: "http://127.0.0.1:8790/mcp",
+        public_url: null,
+        tokens: this.tokens,
+        projects: [],
+        presets: [],
+        default_preset: "setup",
+      });
+    }
     if (path === "/api/unassigned") {
       const item = (value: string) => ({
         kind: "campaign",
@@ -337,6 +349,34 @@ describe("app shell (P13.04)", () => {
       expect(approvals).toHaveTextContent("2 waiting for you");
     });
     expect(nav).not.toHaveTextContent("without a project");
+  });
+
+  it("badges Agents & access with the access tokens that end within a week (P24.60)", async () => {
+    const panel = new FakePanel();
+    const inDays = (d: number) =>
+      new Date(Date.now() + d * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const base = {
+      scopes: ["read"],
+      projects: null,
+      tables: null,
+      user_level_tables: true,
+      created_at: "2026-10-30T08:00:00Z",
+      revoked_at: null,
+      active: true,
+      kind: "token",
+      last_call_at: null,
+    };
+    panel.tokens = [
+      { ...base, token_id: "t-soon", name: "soon", expires_at: inDays(2) },
+      { ...base, token_id: "t-later", name: "later", expires_at: inDays(30) },
+      { ...base, token_id: "t-helper", name: "helper", kind: "helper", expires_at: inDays(0.2) },
+    ];
+    renderAt(panel, "/activity");
+    const nav = await sidebarNav();
+    const agents = within(nav).getByRole("link", { name: "Agents & access" }).closest("li");
+    await waitFor(() => {
+      expect(agents).toHaveTextContent("1 expire soon");
+    });
   });
 
   it("shows no badge when nothing waits", async () => {

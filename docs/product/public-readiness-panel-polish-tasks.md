@@ -405,7 +405,7 @@ The judges agreed on what holds: the panel asks only for decisions, keys and fix
   - CLI test: `mia mcp-token create --expires-in-days 90` stores expires_at.
   - panel/src/mcp/mcp.test.tsx: choosing 'In 30 days' sends expires_in_days 30; the default sends none or null; a token expiring in 5 days lists '(in 5 days)'.
   - reveal page panel test: the asked expiry shows, and only equal or shorter choices are offered.
-- **As built (2026-12-24):** the create form's Expires select defaults to Never; this is a recorded assumption (the owner keeps setup tokens from silently expiring), not an owner decision. The reveal page offers Never only when the agent asked for it. The `mcp_token_create` cases live in `backend/tests/unit/test_reveal_replacement.py` (over the MCP wire, with the reveal page).
+- **As built (2026-12-24):** the create form's Expires select defaulted to Never, a recorded assumption; P24.60 replaced it with owner decision (a): the form starts on In 90 days (`DEFAULT_EXPIRY_DAYS`) and Never stays a choice. The reveal page offers Never only when the agent asked for it. The `mcp_token_create` cases live in `backend/tests/unit/test_reveal_replacement.py` (over the MCP wire, with the reveal page).
 - **Accept:** infra/scripts/gate verify:task backend/tests/unit/test_mcp_tokens.py backend/tests/unit/test_mcp_token_admin_tools.py backend/tests/unit/test_reveal_replacement.py (plus the mcp:parity, mcp:conformance, mcp:budget, isolation:test, panel:security and panel steps)
 
 <a id="p2443"></a>
