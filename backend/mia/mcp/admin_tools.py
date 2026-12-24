@@ -901,6 +901,24 @@ def _fit_calls(
     return event.model_copy(update={"calls": kept}), len(event.calls) - len(kept)
 
 
+def _fit_projects(
+    event: ActivityEvent, measure: Callable[[ActivityEvent], int] = _json_bytes
+) -> tuple[ActivityEvent, int]:
+    """An event whose size alone is still over the budget keeps the first of its projects that fit (at least
+    one); the number of projects left out (P24.16: a pull reaching many projects has no calls to cut, and the
+    first event of a page is kept whatever its size)."""
+    if len(event.projects) <= 1 or measure(event) <= ACTIVITY_ROOM:
+        return event, 0
+    low, high = 1, len(event.projects) - 1  # the most projects that fit lie in [low, high]
+    while low < high:
+        mid = (low + high + 1) // 2
+        if measure(event.model_copy(update={"projects": event.projects[:mid]})) <= ACTIVITY_ROOM:
+            low = mid
+        else:
+            high = mid - 1
+    return event.model_copy(update={"projects": event.projects[:low]}), len(event.projects) - low
+
+
 class ActivityToolService:
     """Scope and project checks around the Activity stream (``mia.manage.activity``)."""
 
@@ -950,10 +968,13 @@ class ActivityToolService:
         for event in page.events:
             safe, long = _safe_event(event)
             cut |= long
-            events.append(_fit_calls(safe, measure, measure_call)[0])
+            events.append(_fit_projects(_fit_calls(safe, measure, measure_call)[0], measure)[0])
         kept, left_out = _fit(events, measure, ACTIVITY_ROOM)
-        calls_left_out = sum(  # only the calls of the events this page keeps
+        calls_left_out = sum(  # only the calls and projects of the events this page keeps
             len(raw.calls) - len(shown.calls) for raw, shown in zip(page.events, kept, strict=False)
+        )
+        projects_left_out = sum(
+            len(raw.projects) - len(shown.projects) for raw, shown in zip(page.events, kept, strict=False)
         )
         next_cursor = encode_cursor(page.events[len(kept) - 1]) if left_out else page.next_cursor
         notes = []
@@ -965,6 +986,11 @@ class ActivityToolService:
             notes.append(
                 f"{calls_left_out} older calls of a session left out to fit the token budget; "
                 f"{MCP_CALLS_LIST} (admin) lists calls one by one, the panel's Activity page shows them all"
+            )
+        if projects_left_out:
+            notes.append(
+                f"{projects_left_out} more projects of an event left out to fit the token budget; "
+                "the panel's Activity page lists them all"
             )
         if cut:
             notes.append(

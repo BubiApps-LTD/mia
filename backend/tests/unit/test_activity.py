@@ -597,6 +597,54 @@ def test_an_export_fits_the_tool_budget_after_its_own_escaping(engine: Engine, e
             assert "older events left out to fit the token budget" in result.note
 
 
+@pytest.mark.parametrize("export_format", [None, "jsonl", "csv"])
+@pytest.mark.parametrize("char", ['"', "\\"])
+def test_one_pull_of_many_long_project_names_fits_the_tool_budget(
+    engine: Engine, export_format: str | None, char: str
+) -> None:
+    """P24.16: the first event is kept even when it alone is over the budget, and a pull has no calls to cut.
+    A pull that reaches 30 projects named with 200 quotes (or backslashes) keeps the projects that fit, newest
+    says how many it left out, and the whole result stays within the budget with ``limit=1``; an event that
+    fits keeps every project."""
+    from mia.mcp.admin_tools import FIT_BYTES
+    from mia.state.schema import project_bindings
+    from mia.state.schema import projects as projects_table
+
+    ProjectStore(engine).add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    for n in range(30):
+        pid = f"px{n:02d}"
+        _put(engine, projects_table, project_id=pid, name=char * 199 + str(n % 10), aliases="[]",
+             created_at=_iso(T0 - timedelta(days=2)))  # fmt: skip
+        _put(engine, project_bindings, project_id=pid, connection_id="conn-g", selector_type="campaign",
+             selector_value=f"c-{n}", method="manual", created_at=_iso(T0 - timedelta(days=1)))  # fmt: skip
+    _put(engine, jobs, kind="pull", source_id="conn-g", stream="campaigns", priority=1, status="done",
+         attempts=1, not_before=_iso(T0), dedupe_key="d1", created_at=_iso(T0),
+         finished_at=_iso(T0 + timedelta(minutes=1)))  # fmt: skip
+    [raw] = activity_page(engine, filters=ActivityFilters(kind="pull")).events
+    assert len(raw.projects) == 30
+    service = ActivityToolService(lambda: engine)
+    caller = Caller("tok-all", ("read", "admin"), None)
+    result = service.list(caller, kind="pull", limit=1, export_format=export_format)  # type: ignore[arg-type]
+    assert len(result.model_dump_json().encode("utf-8")) <= FIT_BYTES
+    if export_format is None:
+        [event] = result.events
+        shown = len(event.projects)
+    elif export_format == "jsonl":
+        assert result.export
+        shown = len(json.loads(result.export)["projects"])
+    else:
+        assert result.export
+        [row] = list(csv.DictReader(io.StringIO(result.export)))
+        shown = row["projects"].count("(px")
+    if char == '"' and export_format is None:  # 2 bytes a quote in the event's JSON: about 12,000, it fits
+        assert shown == 30
+        assert result.note is None
+        return
+    assert 0 < shown < 30
+    assert result.note is not None
+    assert f"{30 - shown} more projects of an event left out to fit the token budget" in result.note
+
+
 # --- P24.15 -------------------------------------------------------------------------------------------------
 
 
