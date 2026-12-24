@@ -11,7 +11,9 @@ dependency pins, pnpm pinned, the link validator on, install.sh copied from depl
 the gate. dist_problems() is the post-build check site_check.py runs.
 P25.08: the landing shows the README hero and the 15 s loop from site/public/media/, byte-equal copies of the
 manifest's files (site_pages.py); no external <iframe>, video or poster URL; site/public/llms.txt and the
-comparison page are fresh generations from the docs. Run: python3 this file"""
+comparison page are fresh generations from the docs. P25.15: the caption over the loop names the loop's own
+question and never calls it the recording's question when the two ask about different demo apps.
+Run: python3 this file"""
 import json
 import os
 import re
@@ -161,6 +163,30 @@ def test_dist_check_catches_drift():
 
 def _tmp():
     return tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
+
+
+DEMO_APPS = ('Mossy Riddle', 'Cedar Ritual', 'Saffron Ladder')
+
+
+def _apps(text):
+    return {a for a in DEMO_APPS if a in text}
+
+
+def test_loop_caption_names_the_question_the_loop_asks():
+    """P25.15: the caption over the 15 s loop names the loop's own question; it calls it "the same question"
+    as the session recording above only when both figures ask about the same demo app."""
+    landing = read(f'{DOCS}/index.mdx')
+    session = re.search(r'<figure class="session">.*?alt="([^"]+)"', landing, flags=re.S)
+    loop = re.search(r'\n\n([^\n]+)\n\n<figure class="mia-loop">.*?aria-label="([^"]+)"', landing, flags=re.S)
+    assert session and loop, 'the landing needs the session figure and the captioned loop figure'
+    caption, loop_label = loop.group(1), loop.group(2)
+    session_apps, loop_apps = _apps(session.group(1)), _apps(loop_label)
+    assert loop_apps, f'the loop label names no demo app: {loop_label}'
+    assert loop_apps <= _apps(caption), f'the caption {caption!r} does not name the loop app {sorted(loop_apps)}'
+    if 'same question' in caption.lower():
+        assert session_apps == loop_apps, (
+            f'the caption {caption!r} says "same question", but the recording asks about {sorted(session_apps)} '
+            f'and the loop about {sorted(loop_apps)}')
 
 
 def test_landing_media_are_byte_equal_copies_of_the_readme_assets():
