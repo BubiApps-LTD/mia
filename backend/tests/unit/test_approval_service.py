@@ -26,8 +26,9 @@ from typing import Any, cast
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from mia.actions.approval import ApprovalError, ApprovalService, sign
+from mia.actions.approval import GUARDRAIL_PREFIX, ApprovalError, ApprovalService, sign
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest, ManualRequiredError
+from mia.actions.manual import field_outcomes
 from mia.actions.proposals import ActionInput, ProposalService
 from mia.actions.spec import Change, Impact, WriteSpec
 from mia.actions.store import ProposalStore
@@ -683,7 +684,12 @@ async def test_a_mismatch_keeps_each_field_s_live_value_and_the_detail_unchanged
         "fields": [{"field": "daily_budget", "expected": "30.00", "live": "42.00", "held": False}],
     }
     _, events = await _agent_reads(site, action_id)  # actions_get carries it (output schema validated)
-    assert events[-1]["read_back"] == kept
+    # P24.49: served with its check and the engine's per-field outcome; the stored read-back is unchanged
+    assert events[-1]["read_back"] == {
+        "read_at": READ_AT,
+        "check": "read_back",
+        "fields": [{**kept["fields"][0], "outcome": "not_applied"}],
+    }
     assert [e["read_back"] for e in events[:-1]] == [None] * (len(events) - 1)
 
 
@@ -765,3 +771,96 @@ async def test_a_manual_verification_keeps_the_read_back_open_or_applied(site: S
         "read_at": READ_AT,
         "fields": [{"field": "status", "expected": "PAUSED", "live": "PAUSED", "held": True}],
     }
+
+
+# --- field outcomes, the staleness read and the guardrail prefix (P24.49) --------------------------------
+
+
+def _record(site: Site, action_id: str) -> Any:
+    record = site.store().action(action_id)
+    assert record is not None
+    return record
+
+
+async def test_the_moved_budget_reads_not_confirmed_and_its_note_is_unchanged(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ALL_SPECS, ("meta_ads", "set_daily_budget"), BudgetOnResource())
+    site.platform.entities["adset/s1"]["budget_resource"] = "budgets/9"
+    rules = site.proposals.guardrails()
+    rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")
+    rules.set_account_limit(CONN, "20", "USD", actor="test")
+    action_id, approval = await approved(site, BUDGET_S1, reauthenticated=True)
+    site.platform.fault = "move"
+    assert (await site.approvals.execute(approval)).status == "partially_applied"
+    detail, kept = read_back(site, action_id)
+    assert kept is not None
+    assert field_outcomes(_record(site, action_id), kept) == {
+        "budget_resource": "not_applied",
+        "daily_budget": "not_confirmed",
+    }
+    assert detail == (
+        f"read-back at {READ_AT}: applied none; not applied budget_resource; "
+        "daily_budget read through the moved budget_resource, not confirmed"
+    )
+
+
+async def test_a_real_partial_reads_applied_and_not_applied_and_its_note_is_unchanged(site: Site) -> None:
+    action_id, approval = await approved(site, TWO_FIELDS_S1)
+    site.platform.fault = "partial"
+    assert (await site.approvals.execute(approval)).status == "partially_applied"
+    detail, kept = read_back(site, action_id)
+    assert kept is not None
+    assert field_outcomes(_record(site, action_id), kept) == {
+        "countries": "applied",
+        "daily_budget": "not_applied",
+    }
+    assert detail == f"read-back at {READ_AT}: applied countries; not applied daily_budget"
+
+
+async def test_applied_and_failed_notes_are_unchanged(site: Site) -> None:
+    applied, approval = await approved(site)
+    assert (await site.approvals.execute(approval)).status == "applied"
+    detail, kept = read_back(site, applied)
+    assert detail == f"read-back at {READ_AT} matches every changed field"
+    assert kept is not None
+    assert field_outcomes(_record(site, applied), kept) == {"status": "applied"}
+    failed, approval = await approved(site, DECREASE_S1)
+    site.platform.fault = "ignore"
+    assert (await site.approvals.execute(approval)).status == "failed"
+    detail, kept = read_back(site, failed)
+    assert detail == f"read-back at {READ_AT}: not applied (daily_budget)"
+    assert kept is not None
+    assert field_outcomes(_record(site, failed), kept) == {"daily_budget": "not_applied"}
+
+
+async def test_a_platform_change_before_execute_keeps_a_staleness_read(site: Site) -> None:
+    action_id, approval = await approved(site, DECREASE_S1)
+    site.platform.entities["adset/s1"]["daily_budget"] = "50.00"  # changed on the platform meanwhile
+    assert (await site.approvals.execute(approval)).status == "stale"
+    assert site.platform.sent == []
+    detail, kept = read_back(site, action_id)
+    assert detail == "changed on the platform since the proposal: daily_budget; nothing was sent"
+    assert kept == {
+        "read_at": READ_AT,
+        "check": "staleness",
+        "fields": [{"field": "daily_budget", "expected": "40.00", "live": "50.00", "held": False}],
+    }
+    assert field_outcomes(_record(site, action_id), kept) == {"daily_budget": "not_applied"}
+    _, events = await _agent_reads(site, action_id)
+    assert events[-1]["read_back"]["check"] == "staleness"
+    assert events[-1]["read_back"]["fields"][0]["live"] == "50.00"
+
+
+async def test_a_guardrail_refusal_at_execute_starts_with_the_guardrail_prefix(site: Site) -> None:
+    rules = site.proposals.guardrails()
+    rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")
+    rules.set_account_limit(CONN, "20", "USD", actor="test")
+    action_id, approval = await approved(site, BUDGET_S1, reauthenticated=True)
+    rules.set_account_limit(CONN, "5", "USD", actor="test")  # lowered after the approval
+    assert (await site.approvals.execute(approval)).status == "failed"
+    detail, kept = read_back(site, action_id)
+    assert GUARDRAIL_PREFIX == "guardrail: "
+    assert detail.startswith(GUARDRAIL_PREFIX)
+    assert detail.endswith("; nothing was sent")
+    assert kept is None

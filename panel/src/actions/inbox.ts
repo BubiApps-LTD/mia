@@ -5,6 +5,7 @@ import {
   CircleCheck,
   CircleCheckBig,
   CircleDashed,
+  CircleHelp,
   CircleMinus,
   CircleX,
   Clock,
@@ -65,11 +66,25 @@ export function isReadBack(detail: string | null | undefined): boolean {
   return detail?.startsWith("read-back at ") === true;
 }
 
+/** What the engine says beyond the status (P24.49): `ActionReview.outcome_kind`. */
+export type OutcomeKind = "not_confirmed" | "guardrail" | null | undefined;
+
 /**
- * The inbox state of an ad action from its status (`ACTION_STATUSES`): one word per status. A failure reads
- * "Apply failed" whatever its detail (P24.24: a read-back mismatch is explained in the detail, not renamed).
+ * The inbox state of an ad action from its status (`ACTION_STATUSES`) and the engine's `outcome_kind`
+ * (P24.49): one word per status, except a partial read-back that confirmed no field ("Not confirmed": a moved
+ * dependency such as a campaign budget) and a guardrail refusal ("Blocked", like a stale value). Any other
+ * failure reads "Apply failed" (P24.24: a read-back mismatch is explained in the detail, not renamed).
  */
-export function adState(status: string): InboxState {
+export function adState(status: string, kind?: OutcomeKind): InboxState {
+  if (
+    kind === "not_confirmed" &&
+    (status === "partially_applied" || status === "reconciled_partially_applied")
+  ) {
+    return state("Not confirmed", CircleHelp, "circle-help", "warning");
+  }
+  if (kind === "guardrail" && (status === "failed" || status === "reconciled_failed")) {
+    return state("Blocked", Ban, "ban", "destructive");
+  }
   switch (status) {
     case "pending_approval":
       return state("Waiting for you", Clock, "clock", "warning");
@@ -236,8 +251,13 @@ export function decisionsText(ads: number, edits: number, inProgress = 0): strin
  * What Off means, true to the list (P24.24): with changes still waiting from before the switch went off,
  * it says they stay and how they can be decided.
  */
-export function masterOffCallout(waiting: number): string {
-  return waiting > 0
-    ? "Your agent can't suggest new changes and MIA sends nothing. Changes suggested before you turned this off still wait here: you can reject them now and approve them after you turn changes on in Guardrails."
-    : "Your agent can't suggest changes and MIA sends nothing. Turn them on in Guardrails.";
+export function masterOffCallout(waiting: number, inProgress = 0): string {
+  const base =
+    waiting > 0
+      ? "Your agent can't suggest new changes and MIA sends nothing. Changes suggested before you turned this off still wait here: you can reject them now and approve them after you turn changes on in Guardrails."
+      : "Your agent can't suggest changes and MIA sends nothing. Turn them on in Guardrails.";
+  // P24.49: a change already sent is still read back while the switch is off
+  return inProgress > 0
+    ? `${base} Changes already sent are still read back; nothing new is sent.`
+    : base;
 }

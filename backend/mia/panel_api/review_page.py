@@ -38,10 +38,13 @@ from starlette.responses import Response as StarletteResponse
 
 from mia.actions import catalog, state_machine
 from mia.actions.approval import ApprovalError, RejectTextError
+from mia.actions.proposals import latest_outcome
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.actions import (
     ActionEvent,
     ActionReview,
+    OutcomeKind,
+    ReadBack,
     TablePull,
     approvals_of,
     execute_outcome,
@@ -125,6 +128,11 @@ class ReviewOutcome(_Body):
     """What the agent learns as well."""
     status: str
     detail: str | None
+    read_back: ReadBack | None = None
+    """What MIA read back after the send (P24.49): per field the value sent, the live value and the
+    engine's outcome; null for a rejection or when nothing was read back."""
+    outcome_kind: OutcomeKind | None = None
+    """As ``ActionReview.outcome_kind``: ``not_confirmed`` or ``guardrail``; null otherwise."""
 
 
 shell_router = APIRouter(tags=["review"])
@@ -248,11 +256,25 @@ async def review_submit(
         await anyio.to_thread.run_sync(_record, request, link_id, "failed", str(exc))
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     done = await execute_outcome(approvals, action.action_id, approval_id)
+    kept, kind = await anyio.to_thread.run_sync(latest_outcome, ProposalStore(state_engine(request)), action)
+    read_back = None if kept is None else ReadBack(**kept)
     if done.status in APPLIED:
         await anyio.to_thread.run_sync(_record, request, link_id, "approved_and_applied")
         return ReviewOutcome(
-            action_id=action.action_id, outcome="approved_and_applied", status=done.status, detail=done.detail
+            action_id=action.action_id,
+            outcome="approved_and_applied",
+            status=done.status,
+            detail=done.detail,
+            read_back=read_back,
+            outcome_kind=kind,
         )
     reason = done.status if done.detail is None else f"{done.status}: {done.detail}"
     await anyio.to_thread.run_sync(_record, request, link_id, "failed", reason)
-    return ReviewOutcome(action_id=action.action_id, outcome="failed", status=done.status, detail=done.detail)
+    return ReviewOutcome(
+        action_id=action.action_id,
+        outcome="failed",
+        status=done.status,
+        detail=done.detail,
+        read_back=read_back,
+        outcome_kind=kind,
+    )

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ActionReview, WriteSettings } from "@/api/client";
+import type { ActionReview, ProposalReview, WriteSettings } from "@/api/client";
 import { useWriteSettings } from "@/api/queries";
 import { adState } from "@/actions/inbox";
 import { utcInText } from "@/lib/time";
@@ -230,7 +230,7 @@ const FIELD_LABELS: Record<string, string> = {
   deep_cpa_bid: "Deep-funnel CPA bid",
   bidding_strategy_type: "Bid strategy",
   bid_strategy: "Bid strategy",
-  budget_resource: "Budget",
+  budget_resource: "Campaign budget",
   countries: "Countries",
   location_ids: "Locations",
   keywords: "Keywords",
@@ -267,6 +267,11 @@ export function statusValueText(value: unknown): string {
  */
 export function fieldValueText(field: string, value: unknown, currency: string | null): string {
   if (field === "status") return statusValueText(value);
+  // P24.49: a budget resource path ("customers/1/campaignBudgets/3") reads "Budget 3"; the path stays in
+  // Technical details
+  if (field === "budget_resource" && typeof value === "string" && value.trim() !== "") {
+    return `Budget ${value.trim().split("/").pop() ?? value}`;
+  }
   if (
     currency !== null &&
     MONEY_FIELDS.has(field) &&
@@ -347,6 +352,70 @@ function clause(text: string): string {
   return text.trim().replace(/[.;]+$/, "");
 }
 
+/** How the engine starts the note of a guardrail refusal (`GUARDRAIL_PREFIX`, actions/manual.py). */
+export const GUARDRAIL_PREFIX = "guardrail: ";
+
+/** The field names an engine note lists ("daily_budget, budget_resource") in the panel's labels (P24.49). */
+function fieldWords(text: string): string {
+  return text.replace(
+    /\b[a-z]+(?:_[a-z]+)+\b|\b(?:status|countries|keywords|bid|currency)\b/g,
+    (name) => fieldLabel(name),
+  );
+}
+
+type KeptReadBack = NonNullable<ProposalReview["events"][number]["read_back"]>;
+
+/**
+ * What the platform shows now, from the read-back MIA kept (P24.49): "What is live on Google Ads now (read
+ * 2026-10-31 10:00 UTC):" and one sentence per field from the engine's own outcome. A changed field that
+ * holds "is now" its value; one that holds only through a moved dependency "reads" it, "but through the
+ * moved campaign budget", so MIA can't confirm it; one that does not hold is "not the" value MIA sent. A
+ * staleness read (nothing was sent) says what each changed field is now and what it was when suggested.
+ * Values as the platform reported them; nothing is computed (U-01). Live values are plain text (S-08).
+ */
+export function liveNowSentences(
+  action: Pick<ActionReview, "before" | "params" | "entity" | "diff">,
+  readBack: KeptReadBack,
+  platform: string,
+): string[] {
+  const currency = actionCurrency(action);
+  const changed = new Set(action.diff.map((d) => d.field));
+  const value = (field: string, v: unknown) => fieldValueText(field, v, currency);
+  const head = `What is live on ${platform} now (read ${utcInText(readBack.read_at)}):`;
+  const kind = action.entity.includes("/")
+    ? action.entity.slice(0, action.entity.indexOf("/"))
+    : "";
+  const entity = (ENTITY_WORDS[kind] ?? "entity").toLowerCase();
+  const moved = readBack.fields
+    .filter(
+      (f) =>
+        !changed.has(f.field) && (f.outcome ?? (f.held ? null : "not_applied")) === "not_applied",
+    )
+    .map((f) => fieldLabel(f.field).toLowerCase());
+  const lines = readBack.fields.map((f) => {
+    const label = fieldLabel(f.field);
+    const live = value(f.field, f.live);
+    const expected = value(f.field, f.expected);
+    if (readBack.check === "staleness") {
+      return `${label} is now ${live}; it was ${expected} when suggested.`;
+    }
+    const outcome = f.outcome ?? (f.held ? "applied" : "not_applied");
+    switch (outcome) {
+      case "applied":
+        return `${label} is now ${live}.`;
+      case "unchanged":
+        return `${label} is still ${live}.`;
+      case "not_confirmed":
+        return `${label} reads ${live}, but through the moved ${moved.length > 0 ? moved.join(" and ") : "dependency"}, so MIA can't confirm it holds on this ${entity}.`;
+      default:
+        return changed.has(f.field)
+          ? `${platform} now shows ${label} ${live}, not the ${expected} MIA sent.`
+          : `${label} is now ${live}, not ${expected} as when suggested.`;
+    }
+  });
+  return [head, ...lines];
+}
+
 /**
  * An engine note (actions/approval.py) as a sentence (P24.25): its fixed prefixes ("sent, but the read-back
  * failed (X)", "outcome unknown, not retried: X", "the platform refused it: X", "read-back at <time>: …")
@@ -359,6 +428,9 @@ export function engineDetailText(detail: string, platform: string): string {
   if (nothingSent !== null) text = text.slice(0, nothingSent.index);
   const tail = nothingSent === null ? "" : " Nothing was sent.";
   let m: RegExpExecArray | null;
+  if (text.startsWith(GUARDRAIL_PREFIX)) {
+    return `A guardrail stopped it before anything was sent: ${clause(text.slice(GUARDRAIL_PREFIX.length))}.`;
+  }
   if ((m = /^applied manually in the platform UI; (.+)$/.exec(text)) !== null) {
     return `You applied it in ${platform} yourself. ${engineDetailText(m[1] ?? "", platform)}`;
   }
@@ -384,13 +456,13 @@ export function engineDetailText(detail: string, platform: string): string {
     return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")} and every changed field matches.`;
   }
   if ((m = /^read-back at (.+?) shows (.+)$/.exec(text)) !== null) {
-    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")}: it shows ${clause(m[2] ?? "")}.`;
+    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")}: it shows ${fieldWords(clause(m[2] ?? ""))}.`;
   }
   if ((m = /^read-back at (.+?): (.+)$/.exec(text)) !== null) {
-    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")}: ${clause(m[2] ?? "")}.`;
+    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")}: ${fieldWords(clause(m[2] ?? ""))}.`;
   }
   if ((m = /^changed on the platform since the proposal: (.+)$/.exec(text)) !== null) {
-    return `It changed on ${platform} since it was suggested: ${clause(m[1] ?? "")}.${tail}`;
+    return `It changed on ${platform} since it was suggested: ${fieldWords(clause(m[1] ?? ""))}.${tail}`;
   }
   return `What MIA recorded: "${detail}".`;
 }

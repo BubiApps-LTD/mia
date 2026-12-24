@@ -9,24 +9,41 @@
 const AT = "2026-12-21T10:40:00Z";
 const LATER = "2026-12-21T14:11:00Z";
 
-type ReadBackField = { field: string; expected: unknown; live: unknown; held: boolean };
+type ReadBackField = {
+  field: string;
+  expected: unknown;
+  live: unknown;
+  held: boolean;
+  /** The engine's verdict (`field_outcomes`, P24.49). */
+  outcome: "applied" | "not_applied" | "not_confirmed" | "unchanged";
+};
+type ReadBack = { read_at: string; check: "read_back" | "staleness"; fields: ReadBackField[] };
 
-/** The read-back of a 40.00 -> 45.00 budget change on budget resource `seq`; `live` is the budget read. */
-function budgetRead(
-  seq: number,
-  live: string,
-  resource = seq,
-): { read_at: string; fields: ReadBackField[] } {
+/**
+ * The read-back of a 40.00 -> 45.00 budget change on budget resource `seq`; `live` is the budget read. The
+ * outcomes are the engine's rule: a budget that holds while its budget resource moved is not confirmed.
+ */
+function budgetRead(seq: number, live: string, resource = seq): ReadBack {
+  const moved = resource !== seq;
+  const held = live === "45.00";
   return {
     read_at: LATER,
+    check: "read_back",
     fields: [
       {
         field: "budget_resource",
         expected: `customers/1/campaignBudgets/${String(seq)}`,
         live: `customers/1/campaignBudgets/${String(resource)}`,
-        held: resource === seq,
+        held: !moved,
+        outcome: moved ? "not_applied" : "unchanged",
       },
-      { field: "daily_budget", expected: "45.00", live, held: live === "45.00" },
+      {
+        field: "daily_budget",
+        expected: "45.00",
+        live,
+        held,
+        outcome: !held ? "not_applied" : moved ? "not_confirmed" : "applied",
+      },
     ],
   };
 }
@@ -36,23 +53,51 @@ export const INBOX_STATES: {
   id: string;
   name: string;
   status: string;
+  /** `outcome_kind` (P24.49): what the newest event says beyond the status. */
+  kind?: "not_confirmed" | "guardrail";
   event?: {
     to_status: string;
     actor: string;
     detail: string | null;
     reason_code?: string;
-    read_back?: { read_at: string; fields: ReadBackField[] };
+    read_back?: ReadBack;
   };
 }[] = [
   { id: "act_wait", name: "pending", status: "pending_approval" },
   {
     id: "act_stale",
-    name: "blocked",
+    name: "blocked-stale",
     status: "stale",
     event: {
       to_status: "stale",
       actor: "system",
-      detail: "changed on the platform since the proposal: daily_budget",
+      detail: "changed on the platform since the proposal: daily_budget; nothing was sent",
+      // P24.49: the live read that found the budget changed keeps its value
+      read_back: {
+        read_at: LATER,
+        check: "staleness",
+        fields: [
+          {
+            field: "daily_budget",
+            expected: "40.00",
+            live: "50.00",
+            held: false,
+            outcome: "not_applied",
+          },
+        ],
+      },
+    },
+  },
+  {
+    id: "act_guardrail",
+    name: "blocked-guardrail",
+    status: "failed",
+    kind: "guardrail",
+    event: {
+      to_status: "failed",
+      actor: "system",
+      detail:
+        "guardrail: the budget increase of 60.0% exceeds the limit of 50% per action; nothing was sent",
     },
   },
   {
@@ -107,6 +152,7 @@ export const INBOX_STATES: {
     id: "act_partial",
     name: "partially-applied",
     status: "partially_applied",
+    kind: "not_confirmed",
     event: {
       to_status: "partially_applied",
       actor: "system",
@@ -128,7 +174,7 @@ export const INBOX_STATES: {
   },
 ];
 
-function action(id: string, seq: number, status: string) {
+function action(id: string, seq: number, status: string, kind: string | null) {
   return {
     action_id: id,
     seq,
@@ -160,12 +206,13 @@ function action(id: string, seq: number, status: string) {
     manual_link: null,
     reject_reason_code: status === "rejected" ? "too_large" : null,
     reject_reason: status === "rejected" ? "Halve it first." : null,
+    outcome_kind: kind,
   };
 }
 
 /** The routed answers for the walk's project. */
 export function inboxFixture(projectId: string, projectName: string) {
-  const actions = INBOX_STATES.map((s, n) => action(s.id, n + 1, s.status));
+  const actions = INBOX_STATES.map((s, n) => action(s.id, n + 1, s.status, s.kind ?? null));
   const review = {
     proposal_id: "prop_inbox",
     project_id: projectId,
@@ -230,6 +277,7 @@ export function inboxFixture(projectId: string, projectName: string) {
           campaign_id: a.campaign_id,
           action_type: a.action_type,
           status: a.status,
+          outcome_kind: a.outcome_kind,
         })),
       },
     ],

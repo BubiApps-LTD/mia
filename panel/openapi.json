@@ -226,6 +226,21 @@
             "title": "Entity",
             "type": "string"
           },
+          "outcome_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_confirmed",
+                  "guardrail"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Kind"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -439,6 +454,21 @@
               }
             ],
             "title": "Manual Link"
+          },
+          "outcome_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_confirmed",
+                  "guardrail"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Kind"
           },
           "params": {
             "additionalProperties": true,
@@ -7755,6 +7785,15 @@
       "ReadBack": {
         "additionalProperties": false,
         "properties": {
+          "check": {
+            "default": "read_back",
+            "enum": [
+              "read_back",
+              "staleness"
+            ],
+            "title": "Check",
+            "type": "string"
+          },
           "fields": {
             "items": {
               "$ref": "#/components/schemas/ReadBackField"
@@ -7790,6 +7829,23 @@
           },
           "live": {
             "title": "Live"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "applied",
+                  "not_applied",
+                  "not_confirmed",
+                  "unchanged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
           }
         },
         "required": [
@@ -8299,6 +8355,31 @@
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "outcome_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_confirmed",
+                  "guardrail"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Kind"
+          },
+          "read_back": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadBack"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "title": "Status",

@@ -33,6 +33,16 @@ MANUAL: Final = "manual_required"
 APPLIED: Final = "applied"
 MOVED: Final = "moved meanwhile"
 MAX_DETAIL: Final = 500
+GUARDRAIL_PREFIX: Final = "guardrail: "
+"""How an audit detail of a guardrail refusal starts (P24.49): the engine writes it, the views classify it."""
+READ_BACK_CHECK: Final = "read_back"
+"""A kept read-back after a send, a reconciliation or a manual verification (the default ``check``)."""
+STALENESS_CHECK: Final = "staleness"
+"""A kept live read that found a touched field changed on the platform before anything was sent (P24.49)."""
+APPLIED_FIELD: Final = "applied"
+NOT_APPLIED_FIELD: Final = "not_applied"
+NOT_CONFIRMED_FIELD: Final = "not_confirmed"
+UNCHANGED_FIELD: Final = "unchanged"
 
 ManualLink = Callable[[str, str, str, str], Awaitable[str | None]]
 """(connection_id, source, entity, campaign_id) → the entity's page in the platform UI (P9.10)."""
@@ -81,6 +91,33 @@ def kept_read_back(action: ActionRecord, live: LiveEntity) -> dict[str, Any]:
             for f in fields
         ],
     }
+
+
+def field_outcomes(action: ActionRecord, read_back: Mapping[str, Any]) -> dict[str, str]:
+    """Per field of a kept read-back (:func:`kept_read_back`), the engine's verdict (P24.49).
+
+    ``applied``: a changed field that holds its proposed value; ``unchanged``: a field kept in ``after``
+    with the value it had before (a routing dependency) that still holds; ``not_applied``: a field whose
+    live value is not the expected one; ``not_confirmed``: a changed field that holds while a dependency
+    moved, so the value was read through another resource or strategy and is not confirmed on the entity
+    MIA wrote to (the rule of :func:`changed_held`). Nothing was sent for a ``staleness`` read, so every
+    field there is ``not_applied``. Equality verdicts on source values only (U-01)."""
+    fields = [f for f in read_back.get("fields") or [] if isinstance(f, Mapping) and "field" in f]
+    if read_back.get("check", READ_BACK_CHECK) != READ_BACK_CHECK:
+        return {str(f["field"]): NOT_APPLIED_FIELD for f in fields}
+    out: dict[str, str] = {}
+    moved = False
+    for f in fields:
+        name = str(f["field"])
+        changed = name not in action.after or action.before.get(name) != action.after[name]
+        if not f.get("held"):
+            out[name] = NOT_APPLIED_FIELD
+            moved = moved or not changed
+        else:
+            out[name] = APPLIED_FIELD if changed else UNCHANGED_FIELD
+    if moved:
+        out = {k: NOT_CONFIRMED_FIELD if v == APPLIED_FIELD else v for k, v in out.items()}
+    return out
 
 
 def short(text: str) -> str:

@@ -2450,6 +2450,8 @@ export interface components {
             connection_id: string;
             /** Entity */
             entity: string;
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Source */
             source: string;
             /** Status */
@@ -2516,6 +2518,8 @@ export interface components {
             live_read_at: string;
             /** Manual Link */
             manual_link?: string | null;
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -4856,6 +4860,12 @@ export interface components {
         };
         /** ReadBack */
         ReadBack: {
+            /**
+             * Check
+             * @default read_back
+             * @enum {string}
+             */
+            check: "read_back" | "staleness";
             /** Fields */
             fields: components["schemas"]["ReadBackField"][];
             /** Read At */
@@ -4871,6 +4881,8 @@ export interface components {
             held: boolean;
             /** Live */
             live: unknown;
+            /** Outcome */
+            outcome?: ("applied" | "not_applied" | "not_confirmed" | "unchanged") | null;
         };
         /** ReadDenyInfo */
         ReadDenyInfo: {
@@ -5020,6 +5032,9 @@ export interface components {
              * @enum {string}
              */
             outcome: "approved_and_applied" | "rejected" | "failed";
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
+            read_back?: components["schemas"]["ReadBack"] | null;
             /** Status */
             status: string;
         };

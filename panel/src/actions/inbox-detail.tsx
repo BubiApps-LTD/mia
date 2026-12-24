@@ -22,6 +22,7 @@ import {
   entityLabel,
   fieldLabel,
   fieldValueText,
+  liveNowSentences,
   platformLabel,
   REJECT_CODES,
   type RejectCode,
@@ -281,15 +282,18 @@ function keptReadBack(events: readonly Event[]): ReadBack | null {
   return null;
 }
 
-/**
- * One field's outcome in words from the engine's own check (`held`): a changed field that holds is
- * "Applied", unless a dependency it is read through moved ("Not confirmed", as the engine's note says); a
- * dependency that holds is "Unchanged"; any field that does not hold is "Not applied". Nothing derived.
- */
-function outcomeWord(field: ReadBack["fields"][number], changed: boolean, moved: boolean): string {
-  if (!field.held) return "Not applied";
-  if (!changed) return "Unchanged";
-  return moved ? "Not confirmed" : "Applied";
+const OUTCOME_WORDS: Record<string, string> = {
+  applied: "Applied",
+  not_applied: "Not applied",
+  not_confirmed: "Not confirmed",
+  unchanged: "Unchanged",
+};
+
+/** One field's outcome in words: the engine's own verdict (`field_outcomes`, P24.49); nothing derived. */
+function outcomeText(field: ReadBack["fields"][number]): string {
+  const outcome = field.outcome;
+  if (outcome !== undefined && outcome !== null) return OUTCOME_WORDS[outcome] ?? outcome;
+  return field.held ? "Holds" : "Not applied";
 }
 
 /**
@@ -314,7 +318,7 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
     const row = action.diff.find((d) => d.field === field);
     return row !== undefined ? row.before : action.before[field];
   };
-  const moved = kept?.fields.some((f) => !changed.has(f.field) && !f.held) ?? false;
+  const stale = kept?.check === "staleness";
   const readStatus =
     READ_BACK_STATUSES.has(action.status) ||
     (action.status === "failed" &&
@@ -350,25 +354,31 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
             <>
               <TableRow>
                 <TableHead scope="row">
-                  Read back <UtcTime value={kept.read_at} />
+                  {stale ? "Live now" : "Read back"} <UtcTime value={kept.read_at} />
                 </TableHead>
-                {fields.map((field) =>
-                  cell(field, kept.fields.find((f) => f.field === field)?.live ?? null),
-                )}
-              </TableRow>
-              <TableRow>
-                <TableHead scope="row">Outcome</TableHead>
                 {fields.map((field) => {
                   const read = kept.fields.find((f) => f.field === field);
-                  return (
-                    <TableCell key={field}>
-                      {read === undefined
-                        ? "Not read"
-                        : outcomeWord(read, changed.has(field), moved)}
-                    </TableCell>
+                  // a staleness read keeps only the fields that changed: the others were not read again
+                  return read === undefined ? (
+                    <TableCell key={field}>Not read</TableCell>
+                  ) : (
+                    cell(field, read.live)
                   );
                 })}
               </TableRow>
+              {stale ? null : (
+                <TableRow>
+                  <TableHead scope="row">Outcome</TableHead>
+                  {fields.map((field) => {
+                    const read = kept.fields.find((f) => f.field === field);
+                    return (
+                      <TableCell key={field}>
+                        {read === undefined ? "Not read" : outcomeText(read)}
+                      </TableCell>
+                    );
+                  })}
+                </TableRow>
+              )}
             </>
           )}
         </TableBody>
@@ -382,14 +392,44 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
   );
 }
 
+/** The engine's note as it wrote it, folded away (P24.49): the panel's sentence comes first. */
+function TechnicalDetails({ note }: { note: string | null }) {
+  if (note === null) return null;
+  return (
+    <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer">Technical details</summary>
+      <p className="mt-1 font-mono break-words">{note}</p>
+    </details>
+  );
+}
+
+/** "What is live on Google Ads now (read …):" and one sentence per field (P24.49). */
+function LiveNow({ lines }: { lines: string[] }) {
+  const [head, ...rest] = lines;
+  return (
+    <div className="space-y-1 text-sm" data-testid="live-now">
+      <p>{head}</p>
+      <ul className="list-disc space-y-0.5 pl-5">
+        {rest.map((line) => (
+          <li key={line} className="break-words">
+            {line}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** What a state means and what to do next, in one or two sentences. */
 function StateExplanation({
   action,
   detail,
+  kept,
   masterOn,
 }: {
   action: ActionReview;
   detail: string | null;
+  kept: ReadBack | null;
   masterOn: boolean | undefined;
 }) {
   const platform = platformLabel(action.source);
@@ -398,6 +438,8 @@ function StateExplanation({
     detail === null ? null : (
       <span className="break-words">{engineDetailText(detail, platform)}</span>
     );
+  // P24.49: what the platform shows now, per field, from the read-back the engine kept
+  const live = kept === null ? null : <LiveNow lines={liveNowSentences(action, kept, platform)} />;
   switch (action.status) {
     case "pending_approval":
       return masterOn === false ? (
@@ -417,11 +459,14 @@ function StateExplanation({
       ) : null;
     case "stale":
       return (
-        <p className="text-sm">
-          The live value changed since the change was suggested. MIA will not apply a change made
-          against an old value. Keep the live value, or ask your agent to suggest it again from it.{" "}
-          {said}
-        </p>
+        <div className="space-y-2">
+          <p className="text-sm">
+            The live value changed since the change was suggested. MIA will not apply a change made
+            against an old value, so it changed nothing on {platform}. Keep the live value, or ask
+            your agent to suggest it again from it. {said}
+          </p>
+          {live}
+        </div>
       );
     case "expired":
       return (
@@ -438,11 +483,22 @@ function StateExplanation({
       );
     case "failed":
     case "reconciled_failed":
+      if (action.outcome_kind === "guardrail") {
+        return (
+          <p className="text-sm">
+            MIA changed nothing on {platform}. {said} Ask your agent for a smaller change, or change
+            the limit in Guardrails.
+          </p>
+        );
+      }
       return isReadBack(detail) ? (
-        <p className="text-sm">
-          MIA sent the change, but the value it read back differs. {said} Check the campaign in{" "}
-          {platform}; MIA does not retry on its own.
-        </p>
+        <div className="space-y-2">
+          <p className="text-sm">
+            MIA sent the change, but the value it read back differs. {kept === null ? said : null}{" "}
+            Check the campaign in {platform}; MIA does not retry on its own.
+          </p>
+          {live}
+        </div>
       ) : (
         <p className="text-sm">
           Nothing was changed on {platform}. {said ?? "MIA recorded no reason."} Next: check the
@@ -451,16 +507,32 @@ function StateExplanation({
       );
     case "partially_applied":
     case "reconciled_partially_applied":
+      if (action.outcome_kind === "not_confirmed") {
+        return (
+          <div className="space-y-2">
+            <p className="text-sm">
+              MIA sent the change, but it can&apos;t confirm it on this campaign. Check it in{" "}
+              {platform}; MIA does not retry on its own.
+            </p>
+            {live}
+          </div>
+        );
+      }
       return (
-        <p className="text-sm">
-          Part of the change holds. {said ?? "See the full review."} Check the rest in {platform}.
-        </p>
+        <div className="space-y-2">
+          <p className="text-sm">
+            Part of the change holds. {kept === null ? (said ?? "See the full review.") : null}{" "}
+            Check the rest in {platform}.
+          </p>
+          {live}
+        </div>
       );
     case "unknown":
       return (
         <p className="text-sm">
-          MIA lost {platform}&apos;s answer and is reading the live value to learn the outcome.
-          Nothing new is sent to this entity until then. {said}
+          MIA sent this change and lost {platform}&apos;s answer. It is reading the live value to
+          learn the outcome and never sends it again; this check runs even while ad account changes
+          are off. Nothing new is sent to this entity until then. {said}
         </p>
       );
     case "rejected":
@@ -511,10 +583,10 @@ function AdTrail({ review, action }: { review: ProposalReview; action: ActionRev
           text={<ReadTablesText tables={review.read_tables} pulls={review.read_table_pulls} />}
           at={null}
         />
-        {later.map((event) => (
+        {later.map((event, n) => (
           <TrailStep
             key={`${event.at}-${event.to_status}`}
-            text={`${adState(event.to_status).word} · ${actorName(event.actor, review.proposed_by)}`}
+            text={`${adState(event.to_status, n === later.length - 1 ? action.outcome_kind : null).word} · ${actorName(event.actor, review.proposed_by)}`}
             at={event.at}
           />
         ))}
@@ -547,7 +619,9 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   const events = data.events.filter((e) => e.action_id === action.action_id);
   const setBy = [...events].reverse().find((e) => e.to_status === action.status);
   const detail = setBy === undefined ? null : engineDetail(setBy);
-  const state = adState(action.status);
+  const state = adState(action.status, action.outcome_kind);
+  // the read-back the newest event kept (a staleness read included); none for an older event shape
+  const kept = setBy?.read_back ?? null;
   const current = joined(action, "before");
   const proposed = joined(action, "after");
 
@@ -586,7 +660,13 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
         </p>
       </header>
       <ValuesTable action={action} events={events} />
-      <StateExplanation action={action} detail={detail} masterOn={settings.data?.master_switch} />
+      <StateExplanation
+        action={action}
+        detail={detail}
+        kept={kept}
+        masterOn={settings.data?.master_switch}
+      />
+      <TechnicalDetails note={setBy?.actor === "system" ? detail : null} />
       {action.status === "pending_approval" ? (
         <>
           <DecisionBar

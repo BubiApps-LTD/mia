@@ -677,3 +677,51 @@ async def test_saved_evidence_is_authorized_against_the_reading_token() -> None:
         assert (await tools.get(author, "p1", pid))["evidence"] == data["evidence"]
     finally:
         site.close()
+
+
+# --- outcome_kind (P24.49) ---------------------------------------------------------------------------------
+
+
+def _kind(before: dict[str, Any], after: dict[str, Any], detail: str | None, kept: Any) -> str | None:
+    from types import SimpleNamespace
+    from typing import cast
+
+    from mia.actions.proposals import outcome_kind
+    from mia.actions.store import ActionRecord, EventRecord
+
+    action = cast(ActionRecord, SimpleNamespace(before=before, after=after))
+    event = EventRecord(1, "act_1", "2026-10-31T09:00:00Z", "dispatching", "x", "system", detail, None, kept)
+    return outcome_kind(action, event)
+
+
+def _field(name: str, expected: str, live: str) -> dict[str, Any]:
+    return {"field": name, "expected": expected, "live": live, "held": expected == live}
+
+
+def test_outcome_kind_names_the_moved_budget_and_the_guardrail_refusal_only() -> None:
+    moved = {
+        "read_at": "2026-10-31T09:00:00Z",
+        "fields": [
+            _field("budget_resource", "budgets/9", "budgets/7"),
+            _field("daily_budget", "48.00", "48.00"),
+        ],
+    }
+    before = {"daily_budget": "40.00", "budget_resource": "budgets/9", "status": "ACTIVE"}
+    after = {"daily_budget": "48.00", "budget_resource": "budgets/9"}
+    assert _kind(before, after, "read-back at …: applied none; …", moved) == "not_confirmed"
+    real = {
+        "read_at": "2026-10-31T09:00:00Z",
+        "fields": [_field("countries", "DE,FR", "DE,FR"), _field("daily_budget", "41.00", "40.00")],
+    }
+    two = {"countries": "DE", "daily_budget": "40.00"}
+    assert _kind(two, {"countries": "DE,FR", "daily_budget": "41.00"}, "read-back …", real) is None
+    assert _kind(before, after, "the platform refused it: no", None) is None  # no read-back
+    guarded = "guardrail: the budget increase of 60.0% exceeds the limit of 50% per action; nothing was sent"
+    assert _kind(before, after, guarded, None) == "guardrail"
+    stale = {
+        "read_at": "2026-10-31T09:00:00Z",
+        "check": "staleness",
+        "fields": [_field("daily_budget", "40.00", "50.00")],
+    }
+    assert _kind(before, after, "changed on the platform since the proposal: daily_budget", stale) is None
+    assert _kind(before, after, None, None) is None

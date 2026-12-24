@@ -53,15 +53,20 @@ from mia.actions import catalog, executor, state_machine
 from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
 from mia.actions.manual import (
+    APPLIED_FIELD,
+    NOT_APPLIED_FIELD,
+    NOT_CONFIRMED_FIELD,
+    STALENESS_CHECK,
     ManualLink,
     ManualSteps,
     Outcome,
-    changed_held,
     compare,
+    field_outcomes,
     kept_read_back,
     reason_detail,
     short,
 )
+from mia.actions.manual import GUARDRAIL_PREFIX as GUARDRAIL_PREFIX  # re-exported (P24.49)
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
 from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
@@ -127,6 +132,21 @@ def _write_lock(conn: SAConnection) -> None:
     """Take the SQLite write lock now (a write statement that changes no row): a deferred transaction
     otherwise reads a snapshot that another writer may change before this one writes."""
     conn.execute(update(action_dispatches).where(false()).values(released_at=action_dispatches.c.released_at))
+
+
+def stale_read(action: ActionRecord, live: LiveEntity, changed: list[str]) -> dict[str, Any]:
+    """The live read a staleness refusal keeps on its event (P24.49): for every touched field that changed
+    on the platform since the proposal, the value MIA read then (expected), the value read now (live) and
+    ``held`` (always false here). Nothing was sent; platform data as read (U-01)."""
+    now = plain({f: live.fields.get(f) for f in changed})
+    before = plain({f: action.before.get(f) for f in changed})
+    return {
+        "read_at": iso(live.read_at),
+        "check": STALENESS_CHECK,
+        "fields": [
+            {"field": f, "expected": before[f], "live": now[f], "held": now[f] == before[f]} for f in changed
+        ],
+    }
 
 
 class ApprovalService:
@@ -461,7 +481,7 @@ class ApprovalService:
         try:
             GuardrailStore(engine, self._clock).settings().check_enabled(action.source, action.action_type)
         except GuardrailViolation as exc:
-            return f"guardrail: {exc}"
+            return f"{GUARDRAIL_PREFIX}{exc}"
         if (action.source, action.action_type) not in self._specs:
             return f"{action.action_type} on {action.source} is not supported by this version"
         return None
@@ -469,8 +489,10 @@ class ApprovalService:
     async def _prepare(self, action: ActionRecord, approval: _Approval) -> DispatchRequest | Outcome:
         """Re-checks, staleness, guardrails, then the dispatch intent; an :class:`Outcome` if refused."""
 
-        def fail(detail: str, status: str = "failed") -> Outcome:
-            return self._move(action.action_id, "approved", status, f"{detail}; nothing was sent")
+        def fail(detail: str, status: str = "failed", read_back: Mapping[str, Any] | None = None) -> Outcome:
+            return self._move(
+                action.action_id, "approved", status, f"{detail}; nothing was sent", read_back=read_back
+            )
 
         refusal = await anyio.to_thread.run_sync(self._static_recheck, action)
         if refusal is not None:
@@ -489,7 +511,12 @@ class ApprovalService:
         _, changed = compare(action.before, live.fields)
         if changed:
             return await anyio.to_thread.run_sync(
-                fail, f"changed on the platform since the proposal: {', '.join(changed)}", "stale"
+                partial(
+                    fail,
+                    f"changed on the platform since the proposal: {', '.join(changed)}",
+                    "stale",
+                    stale_read(action, live, changed),
+                )
             )
         spec = self._specs[(action.source, action.action_type)]
         try:
@@ -526,7 +553,7 @@ class ApprovalService:
             reservation(conn, now, exclude={action.action_id}),
         )[0]
         if isinstance(verdict, GuardrailViolation):
-            return f"guardrail: {verdict}"
+            return f"{GUARDRAIL_PREFIX}{verdict}"
         if [
             a
             for a in self._store().blocking(action.source, action.connection_id, action.entity, conn)
@@ -646,24 +673,27 @@ class ApprovalService:
 
     @staticmethod
     def _outcome(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
-        matching, differing = changed_held(action, live.fields)
+        outcomes = field_outcomes(action, kept_read_back(action, live))
+        applied = [f for f, o in sorted(outcomes.items()) if o == APPLIED_FIELD]
+        unconfirmed = [f for f, o in sorted(outcomes.items()) if o == NOT_CONFIRMED_FIELD]
+        differing = [f for f, o in sorted(outcomes.items()) if o == NOT_APPLIED_FIELD]
         when = iso(live.read_at)
         if not differing:
             return f"{prefix}applied", f"read-back at {when} matches every changed field"
-        moved = [f for f in differing if action.before.get(f) == action.after[f]]
-        if matching and moved:
+        if unconfirmed:
             # the changed values were read through another resource or strategy (a campaign moved to another
             # budget that already held the amount): nothing is confirmed on the entity MIA wrote to, so the
             # note lists no field as applied and the action log publishes none of them (P11 review r2)
+            moved = [f for f in differing if action.before.get(f) == action.after[f]]
             return (
                 f"{prefix}partially_applied",
                 f"read-back at {when}: applied none; not applied {', '.join(differing)}; "
-                f"{', '.join(matching)} read through the moved {', '.join(moved)}, not confirmed",
+                f"{', '.join(unconfirmed)} read through the moved {', '.join(moved)}, not confirmed",
             )
-        if matching:
+        if applied:
             return (
                 f"{prefix}partially_applied",
-                f"read-back at {when}: applied {', '.join(matching)}; not applied {', '.join(differing)}",
+                f"read-back at {when}: applied {', '.join(applied)}; not applied {', '.join(differing)}",
             )
         return f"{prefix}failed", f"read-back at {when}: not applied ({', '.join(differing)})"
 

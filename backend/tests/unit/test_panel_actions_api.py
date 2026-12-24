@@ -32,6 +32,7 @@ from mia.app import create_app
 from mia.manage import guardrails as manage_guardrails
 from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
+from mia.state.human_links import HumanLinkStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches, action_events, mcp_tokens, part_names
@@ -44,6 +45,7 @@ from tests.unit.test_approval_service import (
     DECREASE_S1,
     PAUSE_C1,
     TWO_FIELDS_S1,
+    BudgetOnResource,
     Platform,
 )
 
@@ -301,7 +303,10 @@ async def test_the_review_events_carry_the_value_mia_read_back(panel: Panel) -> 
     assert [e["to_status"] for e in events] == ["pending_approval", "approved", "dispatching", "applied"]
     assert [e["read_back"] for e in events[:-1]] == [None, None, None]
     read_back = events[-1]["read_back"]
-    assert read_back["fields"] == [{"field": "status", "expected": "PAUSED", "live": "PAUSED", "held": True}]
+    assert read_back["fields"] == [
+        {"field": "status", "expected": "PAUSED", "live": "PAUSED", "held": True, "outcome": "applied"}
+    ]  # P24.49: with the engine's per-field outcome
+    assert read_back["check"] == "read_back"
     assert read_back["read_at"].endswith("Z")
 
 
@@ -871,3 +876,100 @@ async def test_the_reject_route_refuses_the_panel_password_in_the_note(panel: Pa
     assert (
         panel.post(path, {"reason_code": "other", "reason": "correct horse, wrong budget"}).status_code == 200
     )
+
+
+# --- P24.49: per-field outcomes and the outcome kind -------------------------------------------------------
+
+
+async def test_list_and_review_carry_the_outcome_kind_and_each_field_s_outcome(
+    panel: Panel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ALL_SPECS, ("meta_ads", "set_daily_budget"), BudgetOnResource())
+    panel.platform.entities["adset/s1"]["budget_resource"] = "budgets/9"
+    rules = panel.proposals.guardrails()
+    rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")
+    rules.set_account_limit(CONN, "20", "USD", actor="test")
+    proposal = await panel.propose(BUDGET_S1)
+    (moved,) = [a["action_id"] for a in proposal["actions"]]
+    panel.platform.fault = "move"
+    sent = panel.post(f"/api/actions/{moved}/approve", {"password": PASSWORD})
+    assert sent.json()["status"] == "partially_applied", sent.text
+    listed = panel.client.get("/api/actions", params={"view": "history"}).json()
+    briefs = {a["action_id"]: a for p in listed["proposals"] for a in p["actions"]}
+    assert briefs[moved]["outcome_kind"] == "not_confirmed"
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    assert review["actions"][0]["outcome_kind"] == "not_confirmed"
+    kept = [e for e in review["events"] if e["action_id"] == moved][-1]["read_back"]
+    assert kept["check"] == "read_back"
+    assert {f["field"]: f["outcome"] for f in kept["fields"]} == {
+        "budget_resource": "not_applied",
+        "daily_budget": "not_confirmed",
+    }
+    # a real partial and an applied change carry no outcome kind
+    panel.platform.fault = "partial"
+    proposal = await panel.propose(TWO_FIELDS_S1)
+    (partial,) = [a["action_id"] for a in proposal["actions"]]
+    assert panel.post(f"/api/actions/{partial}/approve", {"password": PASSWORD}).json()["status"] == (
+        "partially_applied"
+    )
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    assert review["actions"][0]["outcome_kind"] is None
+    kept = [e for e in review["events"] if e["action_id"] == partial][-1]["read_back"]
+    assert {f["field"]: f["outcome"] for f in kept["fields"]} == {
+        "countries": "applied",
+        "daily_budget": "not_applied",
+    }
+
+
+async def test_a_guardrail_refusal_reads_as_the_guardrail_kind(panel: Panel) -> None:
+    _allow_increase(panel)
+    proposal = await panel.propose(INCREASE_C3)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    panel.proposals.guardrails().set_account_limit(CONN, "0.5", "USD", actor="test")  # lowered meanwhile
+    done = panel.post(f"/api/actions/{action_id}/approve", {"password": PASSWORD}).json()
+    assert done["status"] == "failed"
+    listed = panel.client.get("/api/actions", params={"view": "history"}).json()
+    briefs = {a["action_id"]: a for p in listed["proposals"] for a in p["actions"]}
+    assert briefs[action_id]["outcome_kind"] == "guardrail"
+    assert panel.platform.sent == []
+
+
+async def test_a_review_page_decision_returns_what_mia_read_back(panel: Panel) -> None:
+    proposal = await panel.propose(DECREASE_S1)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    action = ProposalStore(panel.engine).action(action_id)
+    assert action is not None
+    link = HumanLinkStore(panel.engine).create(
+        "review",
+        principal="agent",
+        subject=action_id,
+        payload_digest=action.payload_digest,
+        project_id="p1",
+    )
+    panel.platform.fault = "drift"  # the platform's own automation set another value
+    answer = panel.post(f"/api/review/{link.link_id}", {"decision": "approve", "password": PASSWORD})
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["outcome"], body["status"], body["outcome_kind"]) == ("failed", "failed", None)
+    assert body["read_back"]["check"] == "read_back"
+    assert body["read_back"]["fields"] == [
+        {
+            "field": "daily_budget",
+            "expected": "30.00",
+            "live": "42.00",
+            "held": False,
+            "outcome": "not_applied",
+        }
+    ]
+
+
+def test_the_mcp_actions_list_and_get_schemas_carry_the_same_fields() -> None:
+    """P24.49 (R-MCP): the agent reads the outcome kind and each read-back field's outcome too."""
+    from mia.mcp.action_tools import GetResult, ListResult
+
+    listed = ListResult.model_json_schema()["$defs"]
+    got = GetResult.model_json_schema()["$defs"]
+    assert "outcome_kind" in listed["ActionSummary"]["properties"]
+    assert "outcome_kind" in got["ActionDetail"]["properties"]
+    assert "outcome" in got["ReadBackField"]["properties"]
+    assert "check" in got["ReadBackKept"]["properties"]

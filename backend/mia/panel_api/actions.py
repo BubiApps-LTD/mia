@@ -89,6 +89,11 @@ class DiffRow(_Body):
     after: Any
 
 
+FieldOutcome = Literal["applied", "not_applied", "not_confirmed", "unchanged"]
+ReadBackCheck = Literal["read_back", "staleness"]
+OutcomeKind = Literal["not_confirmed", "guardrail"]
+
+
 class ReadBackField(_Body):
     field: str
     expected: Any
@@ -97,10 +102,18 @@ class ReadBackField(_Body):
     """The value the platform reported for it at ``read_at`` (platform data, plain text, S-08)."""
     held: bool
     """The engine's equality check: the live value is the expected one."""
+    outcome: FieldOutcome | None = None
+    """The engine's verdict for the field (P24.49): ``applied`` (a changed field that holds),
+    ``not_applied`` (the live value is not the expected one), ``not_confirmed`` (it holds only through a
+    moved dependency such as a campaign budget) or ``unchanged`` (a dependency kept as it was)."""
 
 
 class ReadBack(_Body):
     read_at: str
+    check: ReadBackCheck = "read_back"
+    """``read_back``: read after a send, a reconciliation or a manual verification; ``staleness``: the live
+    read that found a touched field changed on the platform before anything was sent (P24.49): ``expected``
+    is then the value read at proposal time."""
     fields: list[ReadBackField]
     """Every field of the change MIA checked, the moved dependencies (e.g. ``budget_resource``) included."""
 
@@ -150,6 +163,9 @@ class ActionReview(_Body):
     """A rejected action: the code picked in the panel (P24.12); ``None`` otherwise or for old rejections."""
     reject_reason: str | None = None
     """A rejected action: the free text given with the code (plain text)."""
+    outcome_kind: OutcomeKind | None = None
+    """From the newest event (P24.49): ``not_confirmed`` when a read-back confirmed no field because a
+    dependency moved, ``guardrail`` when a guardrail refused it before anything was sent; else null."""
 
 
 class TablePull(_Body):
@@ -197,6 +213,8 @@ class ActionBrief(_Body):
     """The campaign the entity belongs to, as the live read reported it at proposal time (P24.26)."""
     action_type: str
     status: str
+    outcome_kind: OutcomeKind | None = None
+    """As ``ActionReview.outcome_kind`` (P24.49)."""
 
 
 class ProposalListItem(_Body):
@@ -570,6 +588,7 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
                 manual_link=links.get(a["action_id"]),
                 reject_reason_code=a["reject_reason_code"],
                 reject_reason=a["reject_reason"],
+                outcome_kind=a["outcome_kind"],
             )
             for a in view["actions"]
         ],

@@ -49,7 +49,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import anyio.to_thread
 from sqlalchemy import Connection as SAConnection
@@ -68,7 +68,17 @@ from mia.actions.guardrails import (
     evaluate,
     reservation,
 )
-from mia.actions.manual import MANUAL, ManualLink, ManualSteps, Outcome, reason_detail
+from mia.actions.manual import (
+    GUARDRAIL_PREFIX,
+    MANUAL,
+    NOT_CONFIRMED_FIELD,
+    READ_BACK_CHECK,
+    ManualLink,
+    ManualSteps,
+    Outcome,
+    field_outcomes,
+    reason_detail,
+)
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.spec import ActionRejectedError, Impact, PartialInverse, WriteSpecs
 from mia.actions.store import (
@@ -177,6 +187,63 @@ def _rejections(trail: Sequence[EventRecord]) -> dict[str, dict[str, str | None]
             text = event.detail if event.detail != catalog.REJECT_DEFAULT_DETAIL else None
             out[event.action_id] = {"reject_reason_code": event.reason_code, "reject_reason": text}
     return out
+
+
+OutcomeKind = Literal["not_confirmed", "guardrail"]
+"""``outcome_kind`` (P24.49): what the newest event says beyond the status."""
+OUTCOME_NOT_CONFIRMED: Final = "not_confirmed"
+"""``outcome_kind`` (P24.49): the newest read-back confirmed no field because a dependency moved."""
+OUTCOME_GUARDRAIL: Final = "guardrail"
+"""``outcome_kind`` (P24.49): a guardrail refused the action before anything was sent."""
+
+
+def serialized_read_back(action: ActionRecord, kept: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A kept read-back as the views serve it (P24.49): its ``check`` (``read_back`` for events written
+    before it existed) and, per field, the engine's ``outcome`` (:func:`field_outcomes`)."""
+    if kept is None:
+        return None
+    outcomes = field_outcomes(action, kept)
+    return {
+        **kept,
+        "check": kept.get("check", READ_BACK_CHECK),
+        "fields": [{**f, "outcome": outcomes.get(str(f.get("field")))} for f in kept.get("fields") or []],
+    }
+
+
+def outcome_kind(action: ActionRecord, newest: EventRecord | None) -> OutcomeKind | None:
+    """What the newest event says beyond the status (P24.49): ``guardrail`` for a guardrail refusal,
+    ``not_confirmed`` for a read-back whose changed fields held only through a moved dependency, else
+    ``None``. Engine verdicts only (U-01)."""
+    if newest is None:
+        return None
+    if (newest.detail or "").startswith(GUARDRAIL_PREFIX):
+        return OUTCOME_GUARDRAIL
+    if (
+        newest.read_back is not None
+        and NOT_CONFIRMED_FIELD in field_outcomes(action, newest.read_back).values()
+    ):
+        return OUTCOME_NOT_CONFIRMED
+    return None
+
+
+def outcome_kinds(
+    actions: Sequence[ActionRecord], trail: Sequence[EventRecord]
+) -> dict[str, OutcomeKind | None]:
+    """:func:`outcome_kind` of every action from its newest event in ``trail`` (oldest first)."""
+    newest: dict[str, EventRecord] = {}
+    for event in trail:
+        newest[event.action_id] = event
+    return {a.action_id: outcome_kind(a, newest.get(a.action_id)) for a in actions}
+
+
+def latest_outcome(
+    store: ProposalStore, action: ActionRecord
+) -> tuple[dict[str, Any] | None, OutcomeKind | None]:
+    """(the newest event's read-back as served, the action's ``outcome_kind``) for the review page."""
+    trail = store.events([action.action_id])
+    newest = trail[-1] if trail else None
+    kept = None if newest is None else serialized_read_back(action, newest.read_back)
+    return kept, outcome_kind(action, newest)
 
 
 def _new_id(prefix: str) -> str:
@@ -807,13 +874,17 @@ class ProposalService:
         if records is None:
             raise ProposalError("unknown proposal in before")
         page = records[:limit]
+        kinds = outcome_kinds(
+            [a for r in page for a in r.actions],
+            self._store().events([a.action_id for r in page for a in r.actions]),
+        )
         return {
-            "proposals": [self._summary(r) for r in page],
+            "proposals": [self._summary(r, kinds) for r in page],
             "pending_approval": sum(pending_counts(self._engine(), projects, self._clock()).values()),
             "next_before": page[-1].proposal_id if len(records) > limit else None,
         }
 
-    def _summary(self, record: ProposalRecord) -> dict[str, Any]:
+    def _summary(self, record: ProposalRecord, kinds: Mapping[str, str | None]) -> dict[str, Any]:
         counts: dict[str, int] = {}
         for a in record.actions:
             counts[a.status] = counts.get(a.status, 0) + 1
@@ -832,6 +903,7 @@ class ProposalService:
                     "campaign_id": a.campaign_id,
                     "action_type": a.action_type,
                     "status": a.status,
+                    "outcome_kind": kinds.get(a.action_id),
                 }
                 for a in record.actions
             ],
@@ -843,11 +915,12 @@ class ProposalService:
         record = store.get(proposal_id)
         if record is None:  # pragma: no cover - callers pass an existing ID
             raise ProposalError("unknown proposal")
-        rejected = [a.action_id for a in record.actions if a.status == "rejected"]
-        trail = store.events([a.action_id for a in record.actions]) if events or rejected else []
+        trail = store.events([a.action_id for a in record.actions])
         rejections = _rejections(trail)
+        kinds = outcome_kinds(record.actions, trail)
+        by_id = {a.action_id: a for a in record.actions}
         view: dict[str, Any] = {
-            **self._summary(record),
+            **self._summary(record, kinds),
             "rationale": record.rationale,
             "evidence": record.evidence,
             "actions": [
@@ -877,6 +950,7 @@ class ProposalService:
                     "reauthentication_required": a.reauth_required,
                     "approve_all_eligible": approve_all_eligible(a),
                     "undo_available": a.status in APPLIED and bool(a.inverse),
+                    "outcome_kind": kinds.get(a.action_id),
                     **rejections.get(a.action_id, NO_REJECTION),
                 }
                 for a in record.actions
@@ -893,7 +967,7 @@ class ProposalService:
                     "actor": e.actor,
                     "detail": e.detail,
                     "reason_code": e.reason_code,
-                    "read_back": e.read_back,
+                    "read_back": serialized_read_back(by_id[e.action_id], e.read_back),
                 }
                 for e in trail
             ]

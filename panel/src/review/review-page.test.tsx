@@ -250,10 +250,14 @@ describe("single-use action review page (P17.27)", () => {
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    // P24.49: the title is the state the change ended in, not "Approved, but not applied"
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Approved, but not applied" }),
+      await screen.findByRole("heading", { level: 1, name: "Partially applied" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/read back status ACTIVE, expected PAUSED/)).toBeInTheDocument();
+    expect(screen.getAllByText(/read back status ACTIVE, expected PAUSED/).length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Approved, but not applied")).toBeNull();
     expect(screen.getByRole("link", { name: "Open Approvals" })).toHaveAttribute(
       "href",
       "/actions",
@@ -336,7 +340,7 @@ describe("the review outcome restates the change (P24.27)", () => {
     },
   };
 
-  function decided(outcome: unknown) {
+  function decided(outcome: unknown, form: unknown = BUDGET) {
     return createApiClient({
       baseUrl: "http://panel.test",
       fetch: (input: RequestInfo | URL) => {
@@ -352,7 +356,7 @@ describe("the review outcome restates the change (P24.27)", () => {
             csrf_token: "t",
           };
         } else if (path === `/api/review/${LINK}`) {
-          body = request.method === "GET" ? BUDGET : outcome;
+          body = request.method === "GET" ? form : outcome;
         } else {
           status = 404;
         }
@@ -366,11 +370,11 @@ describe("the review outcome restates the change (P24.27)", () => {
     });
   }
 
-  async function approve(outcome: unknown) {
+  async function approve(outcome: unknown, form: unknown = BUDGET) {
     render(
       <App
         router={createAppRouter({ initialPath: `/review/${LINK}` })}
-        client={decided(outcome)}
+        client={decided(outcome, form)}
       />,
     );
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
@@ -434,12 +438,117 @@ describe("the review outcome restates the change (P24.27)", () => {
       detail: "the platform refused it: budget too low; nothing was sent",
     });
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Approved, but not applied" }),
+      await screen.findByRole("heading", { level: 1, name: "Apply failed" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("The decided change")).toHaveTextContent(
       "Daily budget 30.00 USD → 45.00 USD",
     );
     expect(screen.getByText(/Google Ads refused it/)).toHaveTextContent("Nothing was sent.");
     expect(paragraphs().some((p) => /^Failed\b/.test(p))).toBe(false);
+  });
+
+  /** P24.49: a Meta budget change the platform refused, read back differently or did not confirm. */
+  const META_BUDGET = {
+    ...FORM,
+    action: {
+      ...FORM.action,
+      action_type: "set_daily_budget",
+      params: { amount: "45.00", currency: "USD" },
+      diff: [{ field: "daily_budget", before: "40.00", after: "45.00" }],
+      before: { daily_budget: "40.00", currency: "USD" },
+    },
+  };
+
+  it("after a platform refusal: 'Apply failed' and that MIA changed nothing (P24.49)", async () => {
+    await approve(
+      {
+        action_id: "act_pause",
+        outcome: "failed",
+        status: "failed",
+        detail: "the platform refused it: the budget is below the minimum for this currency",
+        read_back: null,
+        outcome_kind: null,
+      },
+      META_BUDGET,
+    );
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Apply failed" }),
+    ).toBeInTheDocument();
+    expect(paragraphs()).toContain("MIA changed nothing on Meta Ads.");
+    expect(document.body).not.toHaveTextContent("Approved, but not applied");
+    expect(document.body).not.toHaveTextContent("either the send failed");
+  });
+
+  it("after a read-back mismatch: what Meta Ads shows now, not what MIA sent (P24.49)", async () => {
+    await approve(
+      {
+        action_id: "act_pause",
+        outcome: "failed",
+        status: "failed",
+        detail: "read-back at 2026-12-21T09:01:00Z: not applied (daily_budget)",
+        read_back: {
+          read_at: "2026-12-21T09:01:00Z",
+          check: "read_back",
+          fields: [
+            {
+              field: "daily_budget",
+              expected: "45.00",
+              live: "42.00",
+              held: false,
+              outcome: "not_applied",
+            },
+          ],
+        },
+        outcome_kind: null,
+      },
+      META_BUDGET,
+    );
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Apply failed" }),
+    ).toBeInTheDocument();
+    expect(paragraphs()).toContain("What is live on Meta Ads now (read 2026-12-21 09:01 UTC):");
+    expect(paragraphs()).toContain(
+      "Meta Ads now shows Daily budget 42.00 USD, not the 45.00 USD MIA sent.",
+    );
+  });
+
+  it("after a partial the engine could not confirm: 'Not confirmed' (P24.49)", async () => {
+    await approve(
+      {
+        action_id: "act_pause",
+        outcome: "failed",
+        status: "partially_applied",
+        detail:
+          "read-back at 2026-12-21T09:01:00Z: applied none; not applied budget_resource; daily_budget read through the moved budget_resource, not confirmed",
+        read_back: {
+          read_at: "2026-12-21T09:01:00Z",
+          check: "read_back",
+          fields: [
+            {
+              field: "budget_resource",
+              expected: "customers/1/campaignBudgets/9",
+              live: "customers/1/campaignBudgets/7",
+              held: false,
+              outcome: "not_applied",
+            },
+            {
+              field: "daily_budget",
+              expected: "45.00",
+              live: "45.00",
+              held: true,
+              outcome: "not_confirmed",
+            },
+          ],
+        },
+        outcome_kind: "not_confirmed",
+      },
+      META_BUDGET,
+    );
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Not confirmed" }),
+    ).toBeInTheDocument();
+    expect(paragraphs()).toContain(
+      "Daily budget reads 45.00 USD, but through the moved campaign budget, so MIA can't confirm it holds on this campaign.",
+    );
   });
 });

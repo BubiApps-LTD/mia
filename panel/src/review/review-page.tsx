@@ -19,6 +19,7 @@ import {
   entityLabel,
   fieldLabel,
   fieldValueText,
+  liveNowSentences,
   platformLabel,
   readBackMatchText,
   type RejectCode,
@@ -57,11 +58,21 @@ type ReviewOutcome = components["schemas"]["ReviewOutcome"];
 /** The reason the human gave on this page, kept for the outcome screen (P24.27). */
 type RejectReason = { code: RejectCode; text: string };
 
-const OUTCOME_TITLES: Record<ReviewOutcome["outcome"], string> = {
+/** The titles of the outcomes that need no engine word; a non-applied one reads its state (P24.49). */
+const OUTCOME_TITLES: Record<Exclude<ReviewOutcome["outcome"], "failed">, string> = {
   approved_and_applied: "Approved and applied",
   rejected: "Rejected",
-  failed: "Approved, but not applied",
 };
+
+/** A refusal MIA wrote before sending anything ("…; nothing was sent"), or a stale value. */
+function changedNothing(outcome: ReviewOutcome): boolean {
+  return (
+    outcome.status === "stale" ||
+    outcome.status === "approved" ||
+    /;\s*nothing was sent\s*$/.test(outcome.detail ?? "") ||
+    outcome.detail?.startsWith("the platform refused it: ") === true
+  );
+}
 
 /**
  * The single-use page where the human decides on one ad change an agent proposed (P17.27, ADR-0044). The
@@ -437,7 +448,9 @@ function Decided({
             aria-hidden="true"
             className={`mt-1 size-5 shrink-0 ${failed ? "text-destructive" : outcome.outcome === "rejected" ? "" : "text-success"}`}
           />
-          {OUTCOME_TITLES[outcome.outcome]}
+          {outcome.outcome === "failed"
+            ? adState(outcome.status, outcome.outcome_kind).word
+            : OUTCOME_TITLES[outcome.outcome]}
         </h1>
         {detail === undefined ? null : (
           <div aria-label="The decided change" className="space-y-0.5">
@@ -460,14 +473,35 @@ function Decided({
         ) : null}
         {failed ? (
           <>
-            {outcome.detail === null ? null : (
-              <p className="break-words">{engineDetailText(utcInText(outcome.detail), platform)}</p>
+            {outcome.read_back !== null &&
+            outcome.read_back !== undefined &&
+            detail !== undefined ? (
+              <div className="space-y-1">
+                {liveNowSentences(detail.action, outcome.read_back, platform).map((line) => (
+                  <p key={line} className="break-words">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <>
+                {changedNothing(outcome) ? (
+                  <p className="break-words">MIA changed nothing on {platform}.</p>
+                ) : null}
+                {outcome.detail === null ? null : (
+                  <p className="break-words">
+                    {engineDetailText(utcInText(outcome.detail), platform)}
+                  </p>
+                )}
+              </>
             )}
-            <p>
-              The change was approved, but the platform did not end up as approved: either the send
-              failed or the read-back after it does not match. The full trail and the next step are
-              in the panel.
-            </p>
+            {outcome.detail === null ? null : (
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer">Technical details</summary>
+                <p className="mt-1 font-mono break-words">{utcInText(outcome.detail)}</p>
+              </details>
+            )}
+            <p>The full trail and the next step are in the panel.</p>
             <p>
               <Link to="/actions" className="font-medium underline underline-offset-4">
                 Open Approvals

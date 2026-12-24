@@ -135,8 +135,20 @@ const REVIEW_FORM = {
   ],
 };
 
-const reviewOutcome = (outcome: string, status: string, detail: string | null): Answer => ({
-  json: { action_id: "act_budget", outcome, status, detail },
+const reviewOutcome = (
+  outcome: string,
+  status: string,
+  detail: string | null,
+  readBack: unknown = null,
+): Answer => ({
+  json: {
+    action_id: "act_budget",
+    outcome,
+    status,
+    detail,
+    read_back: readBack,
+    outcome_kind: null,
+  },
 });
 
 interface Scenario {
@@ -372,11 +384,11 @@ const SCENARIOS: Scenario[] = [
       [`POST /api/review/${LINK}`]: reviewOutcome(
         "failed",
         "failed",
-        "the platform refused the budget: below the minimum for this currency",
+        "the platform refused it: the budget is below the minimum for this currency",
       ),
     },
     act: (page) => reauth(page, "Approve and apply"),
-    heading: /Approved, but not applied/,
+    heading: /Apply failed/,
   },
   {
     name: "review-read-back-mismatch",
@@ -386,12 +398,25 @@ const SCENARIOS: Scenario[] = [
       [`GET /api/review/${LINK}`]: { json: REVIEW_FORM },
       [`POST /api/review/${LINK}`]: reviewOutcome(
         "failed",
-        "partially_applied",
+        "failed",
         "read-back at 2026-12-21T09:01:00Z: not applied (daily_budget)",
+        {
+          read_at: "2026-12-21T09:01:00Z",
+          check: "read_back",
+          fields: [
+            {
+              field: "daily_budget",
+              expected: "45.00",
+              live: "42.00",
+              held: false,
+              outcome: "not_applied",
+            },
+          ],
+        },
       ),
     },
     act: (page) => reauth(page, "Approve and apply"),
-    heading: /Approved, but not applied/,
+    heading: /Apply failed/,
   },
   {
     name: "review-rejected",

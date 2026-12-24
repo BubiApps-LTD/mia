@@ -39,7 +39,9 @@ function InboxRow({
   search: InboxSearch;
 }) {
   const state =
-    item.kind === "ad" ? adState(item.action.status) : memoryState(item.held.proposal_status);
+    item.kind === "ad"
+      ? adState(item.action.status, item.action.outcome_kind)
+      : memoryState(item.held.proposal_status);
   const names = useCampaignNames();
   const title =
     item.kind === "ad"
@@ -93,7 +95,13 @@ const KINDS: readonly (readonly [Kind, string])[] = [
  * The guardrails' state with the way to them (V-10): when ad account changes are off, a callout says
  * what that means and links to Guardrails; when on, the badge with the Guardrails link.
  */
-function GuardrailsSummary({ waiting }: { waiting: number | undefined }) {
+function GuardrailsSummary({
+  waiting,
+  inProgress,
+}: {
+  waiting: number | undefined;
+  inProgress: number;
+}) {
   const settings = useWriteSettings();
   if (settings.data === undefined || waiting === undefined) return null;
   if (!settings.data.master_switch) {
@@ -102,7 +110,7 @@ function GuardrailsSummary({ waiting }: { waiting: number | undefined }) {
         <ShieldCheck aria-hidden="true" />
         <AlertTitle>Ad account changes are off</AlertTitle>
         <AlertDescription className="space-y-2">
-          <p>{masterOffCallout(waiting)}</p>
+          <p>{masterOffCallout(waiting, inProgress)}</p>
           <Button asChild size="sm" variant="outline">
             <Link to="/actions/guardrails">Review guardrails</Link>
           </Button>
@@ -200,7 +208,7 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
           cause={waiting ?? "No ad change or memory edit waits for your decision."}
         />
       )}
-      <GuardrailsSummary waiting={list.data?.pending_approval} />
+      <GuardrailsSummary waiting={list.data?.pending_approval} inProgress={inProgress} />
       {memory.failed.length === 0 ? null : (
         <Alert variant="warning" role="status">
           <AlertTitle>Some held memory edits could not be read</AlertTitle>

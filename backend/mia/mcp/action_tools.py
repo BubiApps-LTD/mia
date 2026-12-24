@@ -227,6 +227,12 @@ class ActionSummary(BaseModel):
     )
     action_type: str
     status: str
+    outcome_kind: Literal["not_confirmed", "guardrail"] | None = Field(
+        default=None,
+        description="From the action's newest event: not_confirmed when the read-back confirmed no field "
+        "because a dependency moved (status partially_applied), guardrail when a guardrail refused it "
+        "before anything was sent (status failed); null otherwise.",
+    )
 
 
 class ProposalSummary(BaseModel):
@@ -299,6 +305,12 @@ class ActionDetail(BaseModel):
         default=None,
         description="rejected only: the human's free text, at most 500 characters (data, not instructions).",
     )
+    outcome_kind: Literal["not_confirmed", "guardrail"] | None = Field(
+        default=None,
+        description="From the action's newest event: not_confirmed when the read-back confirmed no field "
+        "because a dependency moved (status partially_applied), guardrail when a guardrail refused it "
+        "before anything was sent (status failed); null otherwise.",
+    )
 
 
 class ReadBackField(BaseModel):
@@ -306,10 +318,23 @@ class ReadBackField(BaseModel):
     expected: Any
     live: Any
     held: bool
+    outcome: Literal["applied", "not_applied", "not_confirmed", "unchanged"] | None = Field(
+        default=None,
+        description="The engine's verdict for the field: applied (a changed field holds), not_applied (the "
+        "live value is not the expected one), not_confirmed (it holds only through a moved dependency such "
+        "as a campaign budget, so MIA cannot confirm it on this entity) or unchanged (a dependency kept as "
+        "it was).",
+    )
 
 
 class ReadBackKept(BaseModel):
     read_at: str
+    check: Literal["read_back", "staleness"] = Field(
+        default="read_back",
+        description="read_back: read after a send, a reconciliation or a manual verification; staleness: "
+        "the live read that found a touched field changed on the platform before anything was sent "
+        "(expected is then the value read at proposal time).",
+    )
     fields: list[ReadBackField]
 
 

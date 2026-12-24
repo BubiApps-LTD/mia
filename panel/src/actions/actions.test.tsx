@@ -14,6 +14,7 @@ import {
   setCsrfToken,
   type WriteSettings,
 } from "@/api/client";
+import { masterOffCallout } from "@/actions/inbox";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -217,6 +218,7 @@ class FakeActions {
           campaign_id: a.campaign_id,
           action_type: a.action_type,
           status: a.status,
+          outcome_kind: a.outcome_kind ?? null,
         })),
       })),
       pending_approval: this.pending,
@@ -1455,9 +1457,13 @@ describe("Approvals inbox (P24.04)", () => {
     renderPanel(server, "/actions?view=history&item=act_mismatch");
     const failed = await screen.findByRole("region", { name: "Selected item" });
     await within(failed).findByTestId("inbox-state");
-    // P24.25: the detail pane reads the engine's note as a sentence; the audit trail keeps the note
+    // P24.25: the detail pane reads the engine's note as a sentence; the audit trail keeps the note.
+    // P24.49: with the read-back kept, the sentence is what is live now; the note is under Technical details
     expect(failed).toHaveTextContent(
-      "MIA read it back from Meta Ads at 2026-12-21 14:11 UTC: not applied (daily_budget).",
+      "Meta Ads now shows Daily budget 42.00, not the 45.00 MIA sent.",
+    );
+    expect(failed).toHaveTextContent(
+      "read-back at 2026-12-21 14:11 UTC: not applied (daily_budget)",
     );
     expect(failed.textContent).not.toContain("T14:11:00Z");
     cleanup();
@@ -1500,8 +1506,11 @@ describe("Approvals inbox (P24.04)", () => {
     renderPanel(stateServer(), "/actions?view=history&item=act_mismatch");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Apply failed");
+    expect(detail).toHaveTextContent("MIA sent the change, but the value it read back differs.");
+    // P24.49: what is live now, per field, from the kept read-back
+    expect(detail).toHaveTextContent("What is live on Meta Ads now (read 2026-10-31 10:00 UTC):");
     expect(detail).toHaveTextContent(
-      "MIA sent the change, but the value it read back differs. MIA read it back from Meta Ads at",
+      "Meta Ads now shows Daily budget 42.00, not the 45.00 MIA sent.",
     );
     const trail = within(detail).getByRole("list", { name: "Trail" });
     expect(trail).toHaveTextContent("Apply failed · MIA");
@@ -1836,7 +1845,8 @@ describe("Approvals speaks one vocabulary (P24.25)", () => {
     expect(detail).toHaveTextContent(
       "MIA sent it, but reading the result back from Google Ads failed (TimeoutError).",
     );
-    expect(detail).not.toHaveTextContent("sent, but the read-back failed");
+    // P24.49: the raw note is folded under Technical details only
+    expect(outsideTechnical(detail)).not.toContain("sent, but the read-back failed");
     cleanup();
     renderPanel(stateServer(), "/actions?view=history&item=act_failed");
     const failed = await screen.findByRole("region", { name: "Selected item" });
@@ -2010,7 +2020,13 @@ describe("Ad changes are named by their synced campaign (P24.26)", () => {
   });
 });
 
-type ReadBackField = { field: string; expected: unknown; live: unknown; held: boolean };
+type ReadBackField = {
+  field: string;
+  expected: unknown;
+  live: unknown;
+  held: boolean;
+  outcome: "applied" | "not_applied" | "not_confirmed" | "unchanged";
+};
 
 /** One sent budget change per read-back outcome, with the event the engine writes (approval.py, P24.28). */
 function readBackServer(): FakeActions {
@@ -2024,6 +2040,7 @@ function readBackServer(): FakeActions {
     detail: string,
     fields: ReadBackField[] | null,
     diff = [budget],
+    extra: { kind?: "not_confirmed" | "guardrail"; check?: "read_back" | "staleness" } = {},
   ) => ({
     action: action({
       action_id: id,
@@ -2041,6 +2058,7 @@ function readBackServer(): FakeActions {
         currency: "USD",
       },
       updated_at: "2026-10-31T10:05:00Z",
+      outcome_kind: extra.kind ?? null,
     }),
     event: {
       action_id: id,
@@ -2050,7 +2068,10 @@ function readBackServer(): FakeActions {
       actor: "system",
       detail,
       reason_code: null,
-      read_back: fields === null ? null : { read_at: "2026-10-31T10:00:00Z", fields },
+      read_back:
+        fields === null
+          ? null
+          : { read_at: "2026-10-31T10:00:00Z", check: extra.check ?? "read_back", fields },
     },
   });
   const rows = [
@@ -2059,7 +2080,15 @@ function readBackServer(): FakeActions {
       1,
       "failed",
       "read-back at 2026-10-31T10:00:00Z: not applied (daily_budget)",
-      [{ field: "daily_budget", expected: "45.00", live: "42.00", held: false }],
+      [
+        {
+          field: "daily_budget",
+          expected: "45.00",
+          live: "42.00",
+          held: false,
+          outcome: "not_applied",
+        },
+      ],
     ),
     sent(
       "act_rb_partial",
@@ -2067,8 +2096,14 @@ function readBackServer(): FakeActions {
       "partially_applied",
       "read-back at 2026-10-31T10:00:00Z: applied status; not applied daily_budget",
       [
-        { field: "daily_budget", expected: "45.00", live: "40.00", held: false },
-        { field: "status", expected: "PAUSED", live: "PAUSED", held: true },
+        {
+          field: "daily_budget",
+          expected: "45.00",
+          live: "40.00",
+          held: false,
+          outcome: "not_applied",
+        },
+        { field: "status", expected: "PAUSED", live: "PAUSED", held: true, outcome: "applied" },
       ],
       [budget, { field: "status", before: "ACTIVE", after: "PAUSED" }],
     ),
@@ -2083,8 +2118,9 @@ function readBackServer(): FakeActions {
           expected: "customers/1/campaignBudgets/9",
           live: "customers/1/campaignBudgets/9",
           held: true,
+          outcome: "unchanged",
         },
-        { field: "daily_budget", expected: "45.00", live: "45.00", held: true },
+        { field: "daily_budget", expected: "45.00", live: "45.00", held: true, outcome: "applied" },
       ],
     ),
     sent(
@@ -2098,9 +2134,18 @@ function readBackServer(): FakeActions {
           expected: "customers/1/campaignBudgets/9",
           live: "customers/1/campaignBudgets/7",
           held: false,
+          outcome: "not_applied",
         },
-        { field: "daily_budget", expected: "45.00", live: "45.00", held: true },
+        {
+          field: "daily_budget",
+          expected: "45.00",
+          live: "45.00",
+          held: true,
+          outcome: "not_confirmed",
+        },
       ],
+      [budget],
+      { kind: "not_confirmed" },
     ),
     sent(
       "act_rb_old",
@@ -2109,6 +2154,53 @@ function readBackServer(): FakeActions {
       "read-back at 2026-10-31T10:00:00Z matches every changed field",
       null,
     ),
+    // P24.49: a real partial of one changed budget field and a status that did not take
+    sent(
+      "act_rb_real_partial",
+      6,
+      "partially_applied",
+      "read-back at 2026-10-31T10:00:00Z: applied daily_budget; not applied status",
+      [
+        { field: "daily_budget", expected: "45.00", live: "45.00", held: true, outcome: "applied" },
+        {
+          field: "status",
+          expected: "PAUSED",
+          live: "ACTIVE",
+          held: false,
+          outcome: "not_applied",
+        },
+      ],
+      [budget, { field: "status", before: "ACTIVE", after: "PAUSED" }],
+    ),
+    // P24.49: the budget changed on the platform before MIA sent anything (a staleness read)
+    sent(
+      "act_rb_stale",
+      7,
+      "stale",
+      "changed on the platform since the proposal: daily_budget; nothing was sent",
+      [
+        {
+          field: "daily_budget",
+          expected: "40.00",
+          live: "50.00",
+          held: false,
+          outcome: "not_applied",
+        },
+      ],
+      [budget],
+      { check: "staleness" },
+    ),
+    // P24.49: a guardrail refused it at execute, before anything was sent
+    sent(
+      "act_rb_guardrail",
+      8,
+      "failed",
+      "guardrail: the budget increase of 60.0% exceeds the limit of 50% per action; nothing was sent",
+      null,
+      [budget],
+      { kind: "guardrail" },
+    ),
+    sent("act_rb_unknown", 9, "unknown", "sent, but the read-back failed (TimeoutError)", null),
   ];
   server.proposals = {
     prop_rb: {
@@ -2156,21 +2248,16 @@ describe("Approvals shows each field's live value and outcome (P24.28)", () => {
 
   it("shows the live value of an applied change and of the dependency it checked", async () => {
     const { row } = await valuesOf("act_rb_applied");
-    expect(row("When suggested")).toBe(
-      "When suggested | 40.00 USD | customers/1/campaignBudgets/9",
-    );
-    expect(row("Read back")).toBe(
-      "Read back 2026-10-31 10:00 UTC | 45.00 USD | customers/1/campaignBudgets/9",
-    );
+    // P24.49: a budget resource reads "Budget 9"; its path stays in Technical details
+    expect(row("When suggested")).toBe("When suggested | 40.00 USD | Budget 9");
+    expect(row("Read back")).toBe("Read back 2026-10-31 10:00 UTC | 45.00 USD | Budget 9");
     expect(row("Outcome")).toBe("Outcome | Applied | Unchanged");
   });
 
   it("gives a moved budget resource its own column and does not confirm the budget read through it", async () => {
     const { row } = await valuesOf("act_rb_moved");
-    expect(row("Suggested")).toBe("Suggested | 45.00 USD | customers/1/campaignBudgets/9");
-    expect(row("Read back")).toBe(
-      "Read back 2026-10-31 10:00 UTC | 45.00 USD | customers/1/campaignBudgets/7",
-    );
+    expect(row("Suggested")).toBe("Suggested | 45.00 USD | Budget 9");
+    expect(row("Read back")).toBe("Read back 2026-10-31 10:00 UTC | 45.00 USD | Budget 7");
     expect(row("Outcome")).toBe("Outcome | Not confirmed | Not applied");
   });
 
@@ -2179,6 +2266,94 @@ describe("Approvals shows each field's live value and outcome (P24.28)", () => {
     expect(detail).toHaveTextContent("MIA did not keep the value it read back for this change.");
     expect(() => row("Read back")).toThrow();
     expect(() => row("Outcome")).toThrow();
+  });
+});
+
+/** The detail's text with the folded Technical details left out (P24.49). */
+function outsideTechnical(detail: HTMLElement): string {
+  const copy = detail.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("details").forEach((d) => {
+    d.remove();
+  });
+  return copy.textContent;
+}
+
+function inboxRow(text: string): HTMLElement | undefined {
+  return within(screen.getByRole("list", { name: "Inbox" }))
+    .getAllByRole("listitem")
+    .find((li) => li.textContent.includes(text));
+}
+
+describe("A sent change says per field what is live now (P24.49)", () => {
+  it("reads a moved budget as 'Not confirmed' in the row and the detail, in sentences", async () => {
+    const { detail } = await valuesOf("act_rb_moved");
+    expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Not confirmed");
+    expect(inboxRow("Campaign c4")).toHaveTextContent("Not confirmed");
+    expect(within(detail).getByRole("list", { name: "Trail" })).toHaveTextContent(
+      "Not confirmed · MIA",
+    );
+    expect(detail).toHaveTextContent("What is live on Google Ads now (read 2026-10-31 10:00 UTC):");
+    expect(detail).toHaveTextContent(
+      "Daily budget reads 45.00 USD, but through the moved campaign budget, so MIA can't confirm it holds on this campaign.",
+    );
+    const shown = outsideTechnical(detail);
+    for (const raw of ["Partially applied", "applied none", "budget_resource", "campaignBudgets"]) {
+      expect(shown).not.toContain(raw);
+    }
+    // the engine's note is still there, folded under Technical details
+    expect(within(detail).getByText("Technical details")).toBeInTheDocument();
+    expect(detail.textContent).toContain("applied none");
+  });
+
+  it("reads a real partial as 'Partially applied' and says what is live now", async () => {
+    const { detail } = await valuesOf("act_rb_real_partial");
+    expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Partially applied");
+    expect(detail).toHaveTextContent("Daily budget is now 45.00 USD.");
+    expect(detail).toHaveTextContent(
+      "Google Ads now shows Status Active, not the Paused MIA sent.",
+    );
+    expect(outsideTechnical(detail)).not.toContain("daily_budget");
+  });
+
+  it("shows a stale change's live value in the values and in words, never the raw field", async () => {
+    const { detail, row } = await valuesOf("act_rb_stale");
+    expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Blocked");
+    expect(row("Live now")).toBe("Live now 2026-10-31 10:00 UTC | 50.00 USD");
+    expect(() => row("Outcome")).toThrow();
+    expect(detail).toHaveTextContent(
+      "Daily budget is now 50.00 USD; it was 40.00 USD when suggested.",
+    );
+    expect(detail).toHaveTextContent(
+      "It changed on Google Ads since it was suggested: Daily budget. Nothing was sent.",
+    );
+    expect(outsideTechnical(detail)).not.toContain("daily_budget");
+  });
+
+  it("reads a guardrail refusal as 'Blocked' with the guardrail's message", async () => {
+    const { detail } = await valuesOf("act_rb_guardrail");
+    expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Blocked");
+    expect(inboxRow("Campaign c8")).toHaveTextContent("Blocked");
+    expect(detail).toHaveTextContent(
+      "A guardrail stopped it before anything was sent: the budget increase of 60.0% exceeds the limit of 50% per action.",
+    );
+    expect(detail).toHaveTextContent("MIA changed nothing on Google Ads.");
+    expect(detail).not.toHaveTextContent("What MIA recorded");
+    expect(detail).not.toHaveTextContent("Apply failed");
+  });
+
+  it("says an unknown outcome is read back and never sent again", async () => {
+    renderPanel(readBackServer(), "/actions?item=act_rb_unknown");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    await within(detail).findByTestId("inbox-state");
+    expect(detail).toHaveTextContent("never sends it again");
+    expect(detail).toHaveTextContent("this check runs even while ad account changes are off");
+  });
+
+  it("says changes already sent are still read back while ad account changes are off", () => {
+    expect(masterOffCallout(0, 1)).toContain(
+      "Changes already sent are still read back; nothing new is sent.",
+    );
+    expect(masterOffCallout(0)).not.toContain("still read back");
   });
 });
 
