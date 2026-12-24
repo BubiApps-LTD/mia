@@ -39,6 +39,22 @@ export function platformLabel(source: string): string {
   return PLATFORM_LABELS[source] ?? source;
 }
 
+/**
+ * The one sentence every proposal, review and outcome of a `mia demo` ad connection carries (P24.54,
+ * INDIE-05): an approved change runs on MIA's demo sandbox and never reaches the platform.
+ */
+export function demoSandboxText(source: string): string {
+  return `Demo sandbox: nothing is sent to ${platformLabel(source)}.`;
+}
+
+/**
+ * Where a change is applied and read back, in words (P24.54): "the demo sandbox" for an action of a demo
+ * connection (`demo_sandbox`), else the platform's name.
+ */
+export function sourceWord(action: { source: string; demo_sandbox?: boolean }): string {
+  return action.demo_sandbox === true ? "the demo sandbox" : platformLabel(action.source);
+}
+
 /** An action status in the one word the inbox, the proposal page and the review page use (P24.25). */
 export function statusLabel(status: string): string {
   return adState(status).word;

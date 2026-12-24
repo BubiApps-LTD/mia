@@ -2448,6 +2448,11 @@ export interface components {
             campaign_id: string;
             /** Connection Id */
             connection_id: string;
+            /**
+             * Demo Sandbox
+             * @default false
+             */
+            demo_sandbox: boolean;
             /** Entity */
             entity: string;
             /** Outcome Kind */
@@ -2502,6 +2507,11 @@ export interface components {
             connection_id: string;
             /** Connection Name */
             connection_name: string | null;
+            /**
+             * Demo Sandbox
+             * @default false
+             */
+            demo_sandbox: boolean;
             /** Diff */
             diff: components["schemas"]["DiffRow"][];
             /** Entity */

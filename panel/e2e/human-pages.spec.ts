@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { demoAccountName } from "./readme-fixture";
 
 // P24.07: the single-use pages an agent sends the human to (credential entry, the per-action review, the
 // confirm page and the admin setup page) on a phone, at 390 x 844 and 320 x 640, in both themes. Every
@@ -77,12 +78,17 @@ const CONFIRM_FORM = {
   requester: "ops agent",
 };
 
+/** P24.54: the sentence a demo connection's change carries on the review page. */
+const DEMO_SANDBOX = "Demo sandbox: nothing is sent to Meta Ads.";
+
+// P24.54: the change is on the demo Meta connection (`mia demo`'s conn-meta_ads, named as identity.py names it)
 const ACTION = {
   action_id: "act_budget",
   seq: 1,
   source: "meta_ads",
-  connection_id: "conn-meta",
-  connection_name: "Shared Meta account",
+  connection_id: "conn-meta_ads",
+  connection_name: demoAccountName("meta_ads"),
+  demo_sandbox: true,
   entity: "adset/120208841234567890",
   entity_kind: "adset",
   campaign_id: "120208841234500000",
@@ -120,7 +126,7 @@ const WRITE_SETTINGS = {
       platform: "meta_ads",
       accounts: [
         {
-          connection_id: "conn-meta",
+          connection_id: "conn-meta_ads",
           campaigns: [{ campaign_id: "120208841234500000", name: CAMPAIGN_NAME }],
         },
       ],
@@ -371,6 +377,7 @@ const SCENARIOS: Scenario[] = [
     // P24.52: the change is named by its synced campaign
     check: async (page) => {
       await expect(page.getByLabel("Account and campaign")).toContainText(CAMPAIGN_NAME);
+      await expect(page.getByLabel("Account and campaign")).toContainText(DEMO_SANDBOX);
     },
   },
   {
@@ -408,6 +415,12 @@ const SCENARIOS: Scenario[] = [
     },
     act: (page) => reauth(page, /^Approve/),
     heading: /Approved and applied/,
+    check: async (page) => {
+      await expect(
+        page.getByText("MIA read it back from the demo sandbox and it matches."),
+      ).toBeVisible();
+      await expect(page.getByLabel("The decided change")).toContainText(DEMO_SANDBOX);
+    },
   },
   {
     name: "review-apply-failed",

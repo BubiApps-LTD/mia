@@ -7,6 +7,7 @@ import { useActionPages, useHeldWrites, useWriteSettings } from "@/api/queries";
 import { MasterSwitchBadge } from "@/actions/write-settings";
 import { actionTitle, platformLabel, useCampaignNames } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import {
   adState,
   decisionsText,
@@ -66,6 +67,9 @@ function InboxRow({
             <UtcTime value={item.at} />
           </span>
         </span>
+        {item.kind === "ad" && item.action.demo_sandbox ? (
+          <DemoSandboxNote source={item.action.source} />
+        ) : null}
         <span className="block text-sm font-medium break-words">{title}</span>
         {item.kind === "ad" ? (
           <CampaignNote

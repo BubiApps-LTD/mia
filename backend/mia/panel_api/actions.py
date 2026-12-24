@@ -47,6 +47,7 @@ from mia.actions.store import ActionRecord, ProposalStore
 from mia.manage.guardrails import WriteSettings, write_settings
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelAuth, PanelSession
+from mia.state.demo import demo_connections
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import action_proposals, mcp_tokens, oauth_clients, oauth_grants
 from mia.warehouse.catalog import table_title
@@ -169,6 +170,10 @@ class ActionReview(_Body):
     outcome_kind: OutcomeKind | None = None
     """From the newest event (P24.49): ``not_confirmed`` when a read-back confirmed no field because a
     dependency moved, ``guardrail`` when a guardrail refused it before anything was sent; else null."""
+    demo_sandbox: bool = False
+    """The action's connection is a ``mia demo`` ad connection (demo_connections, the PlatformSettings.demo
+    rule of P24.43): an approved change is applied on MIA's demo sandbox and nothing is sent to the platform
+    (P24.54)."""
 
 
 class TablePull(_Body):
@@ -220,6 +225,8 @@ class ActionBrief(_Body):
     status: str
     outcome_kind: OutcomeKind | None = None
     """As ``ActionReview.outcome_kind`` (P24.49)."""
+    demo_sandbox: bool = False
+    """As ``ActionReview.demo_sandbox`` (P24.54)."""
 
 
 class ProposalListItem(_Body):
@@ -507,6 +514,7 @@ async def list_actions(
     by = await anyio.to_thread.run_sync(
         proposer_names, engine, [p["proposal_id"] for p in listed["proposals"]]
     )
+    demo = await anyio.to_thread.run_sync(demo_connections, engine)
     return ActionsList(
         proposals=[
             ProposalListItem(
@@ -517,7 +525,7 @@ async def list_actions(
                 created_at=p["created_at"],
                 expires_at=p["expires_at"],
                 statuses=p["statuses"],
-                actions=[ActionBrief(**a) for a in p["actions"]],
+                actions=[ActionBrief(**a, demo_sandbox=a["connection_id"] in demo) for a in p["actions"]],
             )
             for p in listed["proposals"]
         ],
@@ -550,6 +558,7 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
         if a["status"] == MANUAL
     }
     by = await anyio.to_thread.run_sync(proposer_names, _engine(request), [view["proposal_id"]])
+    demo = await anyio.to_thread.run_sync(demo_connections, _engine(request))
     return ProposalReview(
         proposal_id=view["proposal_id"],
         project_id=view["project_id"],
@@ -594,6 +603,7 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
                 reject_reason_code=a["reject_reason_code"],
                 reject_reason=a["reject_reason"],
                 outcome_kind=a["outcome_kind"],
+                demo_sandbox=a["connection_id"] in demo,
             )
             for a in view["actions"]
         ],

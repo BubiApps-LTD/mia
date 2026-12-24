@@ -1091,3 +1091,38 @@ def test_the_mcp_actions_list_and_get_schemas_carry_the_same_fields() -> None:
     assert "outcome_kind" in got["ActionDetail"]["properties"]
     assert "outcome" in got["ReadBackField"]["properties"]
     assert "check" in got["ReadBackKept"]["properties"]
+
+
+# --- P24.54: a demo ad connection's change says it runs on the demo sandbox -------------------------------
+
+
+async def test_actions_of_a_demo_connection_say_demo_sandbox(panel: Panel) -> None:
+    """INDIE-05, GROWTH-03: listActions, getProposalReview and getReviewForm say whether the action's
+    connection is a ``mia demo`` connection; a real connection's change says false."""
+    from mia.state.demo import mark_demo_connections
+
+    proposal = await panel.propose(DECREASE_S1)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    action = ProposalStore(panel.engine).action(action_id)
+    assert action is not None
+    link = HumanLinkStore(panel.engine).create(
+        "review",
+        principal="agent",
+        subject=action_id,
+        payload_digest=action.payload_digest,
+        project_id="p1",
+    )
+
+    def flags() -> tuple[object, object, object]:
+        listed = panel.client.get("/api/actions").json()
+        review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+        form = panel.client.get(f"/api/review/{link.link_id}").json()
+        return (
+            listed["proposals"][0]["actions"][0]["demo_sandbox"],
+            review["actions"][0]["demo_sandbox"],
+            form["action"]["demo_sandbox"],
+        )
+
+    assert flags() == (False, False, False)  # a real connection
+    mark_demo_connections(panel.engine, [CONN])
+    assert flags() == (True, True, True)

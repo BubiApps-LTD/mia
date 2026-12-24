@@ -26,10 +26,12 @@ import {
   REJECT_CODES,
   type RejectCode,
   rejectCodeLabel,
+  sourceWord,
   UNDO_NOTICE,
   VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import { RejectNote } from "@/actions/proposal-page";
 import { useRejectChoice } from "@/actions/reject-choice";
 import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
@@ -503,7 +505,8 @@ function StateExplanation({
   kept: ReadBack | null;
   masterOn: boolean | undefined;
 }) {
-  const platform = platformLabel(action.source);
+  // P24.54: a demo connection's change is applied and read back on the demo sandbox
+  const platform = sourceWord(action);
   // the engine's note as a sentence (P24.25); a note it does not know is quoted as MIA recorded it
   const said =
     detail === null ? null : (
@@ -549,7 +552,7 @@ function StateExplanation({
     case "reconciled_applied":
       return (
         <p className="text-sm">
-          MIA read the value back from {platform} and it matches the suggested value.
+          MIA read it back from {platform} and it matches the suggested value.
         </p>
       );
     case "failed":
@@ -726,6 +729,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
           {action.connection_name === null ? null : ` · ${action.connection_name}`} · project{" "}
           {data.project_name}
         </p>
+        {action.demo_sandbox ? <DemoSandboxNote source={action.source} /> : null}
       </header>
       <ValuesTable action={action} events={events} />
       <StateExplanation
@@ -750,8 +754,13 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
               <>
                 <ReauthSentence className="text-xs" />
                 <p className="text-xs text-muted-foreground">
-                  MIA checks the guardrails and the live value again on the full review.
+                  MIA checks the guardrails and the live value again on the full review
+                  {action.demo_sandbox
+                    ? ", then applies this one change in MIA's demo sandbox"
+                    : ""}
+                  .
                 </p>
+                {action.demo_sandbox ? <DemoSandboxNote source={action.source} /> : null}
               </>
             }
           />

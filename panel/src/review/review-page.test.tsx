@@ -694,3 +694,56 @@ describe("the review outcome restates the change (P24.27)", () => {
     );
   });
 });
+
+describe("a demo connection's change says it runs on the demo sandbox (P24.54)", () => {
+  const DEMO = "Demo sandbox: nothing is sent to Meta Ads.";
+  const DEMO_FORM = {
+    ...FORM,
+    action: { ...FORM.action, connection_id: "conn-meta_ads", demo_sandbox: true },
+  };
+  const APPLIED = {
+    action_id: "act_pause",
+    outcome: "approved_and_applied",
+    status: "applied",
+    detail: null,
+  };
+
+  async function open(form: unknown) {
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, [], { form, outcome: APPLIED })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+  }
+
+  it("puts the sentence under the account line and names the demo account; after approval it reads back from the demo sandbox", async () => {
+    await open(DEMO_FORM);
+    expect(screen.getByLabelText("Account and campaign")).toHaveTextContent(DEMO);
+    expect(
+      screen.getByText(/one change to the demo Meta Ads account in project Alpha/),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Approved and applied" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("MIA read it back from the demo sandbox and it matches."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("The decided change")).toHaveTextContent(DEMO);
+  });
+
+  it("shows none of it for a real connection", async () => {
+    await open(FORM);
+    expect(document.body).not.toHaveTextContent("Demo sandbox");
+    expect(screen.getByText(/one change to your Meta Ads account/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
+    expect(
+      await screen.findByText("MIA read it back from Meta Ads and it matches."),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Demo sandbox");
+  });
+});

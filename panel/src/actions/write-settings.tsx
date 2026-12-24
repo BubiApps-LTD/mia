@@ -19,6 +19,7 @@ import {
   sentence,
   UNDO_NOTICE,
 } from "@/actions/shared";
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import { accountLabel } from "@/lib/ad-account";
 import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
@@ -300,12 +301,7 @@ function Platform({ platform }: { platform: PlatformSettings }) {
         <h3 aria-hidden="true" className="font-semibold">
           Changes your agent may suggest for {name}
         </h3>
-        {platform.demo ? (
-          <p className="text-sm">
-            Demo connection: approved changes go to MIA&apos;s demo sandbox, never to a real {name}{" "}
-            account.
-          </p>
-        ) : null}
+        {platform.demo ? <DemoSandboxNote source={platform.platform} className="text-sm" /> : null}
         <p className="text-sm text-muted-foreground">Each switch saves as soon as you flip it.</p>
         <ul className="space-y-2" aria-label={`${name} action types`}>
           {platform.actions.map((action) => (

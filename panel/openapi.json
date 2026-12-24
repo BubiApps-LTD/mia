@@ -222,6 +222,11 @@
             "title": "Connection Id",
             "type": "string"
           },
+          "demo_sandbox": {
+            "default": false,
+            "title": "Demo Sandbox",
+            "type": "boolean"
+          },
           "entity": {
             "title": "Entity",
             "type": "string"
@@ -412,6 +417,11 @@
               }
             ],
             "title": "Connection Name"
+          },
+          "demo_sandbox": {
+            "default": false,
+            "title": "Demo Sandbox",
+            "type": "boolean"
           },
           "diff": {
             "items": {

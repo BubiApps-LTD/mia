@@ -95,6 +95,20 @@ export function demoProjects(): [string, string][] {
   return rows.map((r) => [`prj-${r[1]}`, r[2]]);
 }
 
+/**
+ * The display name of the demo studio's account-level connection to `source` (identity.py's
+ * demo_account_name: DEMO_ACCOUNT_OWNER · SOURCE_LABELS[source]), e.g. for the demo TikTok Ads account.
+ */
+export function demoAccountName(source: string): string {
+  const text = readFileSync(join(REPO, "backend/mia/demo/identity.py"), "utf-8");
+  const owner = must(text.match(/^DEMO_ACCOUNT_OWNER = "([^"]+)"$/m), "DEMO_ACCOUNT_OWNER")[1];
+  const label = must(
+    text.match(new RegExp(`^\\s*"${source}": "([^"]+)",$`, "m")),
+    `${source}'s label`,
+  )[1];
+  return `${owner} · ${label}`;
+}
+
 const PROJECTS = demoProjects();
 const NAME = new Map(PROJECTS);
 
@@ -204,6 +218,7 @@ const PENDING = {
       connection_id: "tiktok-demo-1",
       source: SOURCE,
       status: "pending_approval",
+      demo_sandbox: true,
     },
   ],
 };
@@ -213,7 +228,8 @@ const ACTION = {
   seq: 1,
   source: SOURCE,
   connection_id: "tiktok-demo-1",
-  connection_name: "Demo sandbox",
+  connection_name: demoAccountName(SOURCE),
+  demo_sandbox: true,
   entity: ENTITY,
   entity_kind: "campaign",
   campaign_id: ENTITY.split("/")[1] ?? ENTITY,
@@ -431,13 +447,15 @@ export function readmeApi(): Record<string, unknown> {
           accounts: [
             {
               connection_id: "tiktok-demo-1",
-              display_name: "Demo sandbox",
+              display_name: demoAccountName(SOURCE),
               daily_budget_increase_limit: null,
               account_id: null,
               account_name: null,
               campaigns: [{ campaign_id: ENTITY.split("/")[1] ?? ENTITY, name: CAMPAIGN }],
             },
           ],
+          connectable: false,
+          demo: true,
         },
       ],
       limits: [],

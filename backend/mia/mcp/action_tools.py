@@ -90,6 +90,7 @@ from mia.mcp.provenance import TableProvenance
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
 from mia.mcp.untrusted import escape, field_mark
+from mia.state.demo import demo_connections
 from mia.state.human_links import HumanLinkStore, LinkState
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.warehouse.catalog import table_title
@@ -234,6 +235,11 @@ class ActionSummary(BaseModel):
         "because a dependency moved (status partially_applied), guardrail when a guardrail refused it "
         "before anything was sent (status failed); null otherwise.",
     )
+    demo_sandbox: bool = Field(
+        default=False,
+        description="The action's connection is a `mia demo` ad connection: an approved change is applied "
+        "on MIA's demo sandbox and nothing is sent to the platform.",
+    )
 
 
 class ProposalSummary(BaseModel):
@@ -311,6 +317,11 @@ class ActionDetail(BaseModel):
         description="From the action's newest event: not_confirmed when the read-back confirmed no field "
         "because a dependency moved (status partially_applied), guardrail when a guardrail refused it "
         "before anything was sent (status failed); null otherwise.",
+    )
+    demo_sandbox: bool = Field(
+        default=False,
+        description="The action's connection is a `mia demo` ad connection: an approved change is applied "
+        "on MIA's demo sandbox and nothing is sent to the platform.",
     )
 
 
@@ -740,7 +751,30 @@ class ActionToolService:
             raise ReadError("this tool runs for one project: give a project ID, not 'portfolio'")
         return project
 
+    def _demo_sandbox(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Every listed action with ``demo_sandbox``: its connection is a ``mia demo`` connection (P24.54).
+        Read here, never in mia.actions: the engine does not know that a platform is a fake."""
+        engine = self._engine() if self._engine is not None else None
+        demo = demo_connections(engine) if engine is not None else frozenset()
+
+        def mark(actions: Any) -> Any:
+            if not isinstance(actions, list):
+                return actions
+            return [
+                {**a, "demo_sandbox": a.get("connection_id") in demo} if isinstance(a, dict) else a
+                for a in actions
+            ]
+
+        out = {**data, "actions": mark(data["actions"])} if "actions" in data else dict(data)
+        if isinstance(out.get("proposals"), list):
+            out["proposals"] = [
+                {**p, "actions": mark(p.get("actions"))} if isinstance(p, dict) else p
+                for p in out["proposals"]
+            ]
+        return out
+
     def _head(self, caller: Caller, data: dict[str, Any]) -> dict[str, Any]:
+        data = self._demo_sandbox(data)
         evidence = self._authorized(caller, data.get("evidence", []))
         return {
             "provenance": PROVENANCE,
@@ -889,6 +923,7 @@ class ActionToolService:
         data = self._proposals.list_proposals(
             proposer, scope, statuses, LIST_DEFAULT if limit is None else limit, before
         )
+        data = self._demo_sandbox(data)
         return {"provenance": PROVENANCE, "untrusted": field_mark([]), "scope": project, **data}
 
     async def live(

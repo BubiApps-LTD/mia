@@ -249,6 +249,7 @@ describe("Home at / (P24.02)", () => {
               source: "google_ads",
               connection_id: "conn-google",
               campaign_id: "",
+              demo_sandbox: false,
               status: "pending_approval",
             },
           ],

@@ -112,6 +112,7 @@ describe("needsYou", () => {
                 source: "google_ads",
                 connection_id: "conn-google",
                 campaign_id: "",
+                demo_sandbox: false,
                 status: "applied",
               },
             ],
@@ -270,6 +271,7 @@ describe("needsYou", () => {
                 source: "google_ads",
                 connection_id: "conn-google",
                 campaign_id: "",
+                demo_sandbox: false,
                 status: "pending_approval",
               },
             ],
@@ -294,6 +296,7 @@ describe("needsYou", () => {
       source: "google_ads",
       connection_id: connection,
       campaign_id: "40417736201",
+      demo_sandbox: false,
       status: "pending_approval",
     });
     const result = needsYou({

@@ -47,6 +47,10 @@ const SCREENS: { name: string; path: string; ready: (page: Page) => Promise<void
       await expect(page.getByText(project).first()).toBeVisible();
       await expect(page.getByText(CAMPAIGN_NAME).first()).toBeVisible();
       await expect(page.getByRole("button", { name: /Approve/ }).first()).toBeVisible();
+      // P24.54: the demo TikTok change says it never reaches TikTok Ads
+      await expect(
+        page.getByText("Demo sandbox: nothing is sent to TikTok Ads.").first(),
+      ).toBeVisible();
     },
   },
   {

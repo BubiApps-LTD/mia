@@ -513,6 +513,12 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             "default": null,
             "description": "From the action's newest event: not_confirmed when the read-back confirmed no field because a dependency moved (status partially_applied), guardrail when a guardrail refused it before anything was sent (status failed); null otherwise.",
             "title": "Outcome Kind"
+          },
+          "demo_sandbox": {
+            "default": false,
+            "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
+            "title": "Demo Sandbox",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1055,6 +1061,12 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "default": null,
             "description": "From the action's newest event: not_confirmed when the read-back confirmed no field because a dependency moved (status partially_applied), guardrail when a guardrail refused it before anything was sent (status failed); null otherwise.",
             "title": "Outcome Kind"
+          },
+          "demo_sandbox": {
+            "default": false,
+            "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
+            "title": "Demo Sandbox",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1524,6 +1536,12 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "default": null,
             "description": "From the action's newest event: not_confirmed when the read-back confirmed no field because a dependency moved (status partially_applied), guardrail when a guardrail refused it before anything was sent (status failed); null otherwise.",
             "title": "Outcome Kind"
+          },
+          "demo_sandbox": {
+            "default": false,
+            "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
+            "title": "Demo Sandbox",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2023,6 +2041,12 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
             "default": null,
             "description": "From the action's newest event: not_confirmed when the read-back confirmed no field because a dependency moved (status partially_applied), guardrail when a guardrail refused it before anything was sent (status failed); null otherwise.",
             "title": "Outcome Kind"
+          },
+          "demo_sandbox": {
+            "default": false,
+            "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
+            "title": "Demo Sandbox",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2625,6 +2649,12 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
             "default": null,
             "description": "From the action's newest event: not_confirmed when the read-back confirmed no field because a dependency moved (status partially_applied), guardrail when a guardrail refused it before anything was sent (status failed); null otherwise.",
             "title": "Outcome Kind"
+          },
+          "demo_sandbox": {
+            "default": false,
+            "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
+            "title": "Demo Sandbox",
+            "type": "boolean"
           }
         },
         "required": [

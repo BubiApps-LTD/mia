@@ -37,9 +37,11 @@ from mia.connectors.apple_ads.fake import ADGROUP_IOS
 from mia.mcp import action_tools
 from mia.mcp.action_tools import (
     CLIP_LEVELS,
+    ActionArg,
     ActionToolService,
     CancelResult,
     GetResult,
+    ListResult,
     ProposeResult,
     UndoResult,
     VerifyResult,
@@ -308,3 +310,35 @@ async def test_undo_proposes_and_verify_reads_back_without_writing(panel: Panel)
     assert len(panel.platform.sent) == sent
     assert _approval_count(panel) == approvals
     assert {"actions_undo_propose", "action_verify_manual"} <= set(action_tools.ACTIONS_TOOLS)
+
+
+async def test_actions_list_get_and_propose_say_demo_sandbox_like_the_panel(panel: Panel) -> None:  # noqa: F811
+    """P24.54 (R-MCP): actions_list, actions_get and actions_propose carry the panel's demo_sandbox."""
+    from mia.state.demo import mark_demo_connections
+
+    mcp = ActionToolService(panel.proposals, cast(ReadService, None), engine=lambda: panel.engine)
+    decrease = ActionArg(
+        source="meta_ads", entity="adset/s1", action_type="set_daily_budget", params={"amount": "30.00"}
+    )
+
+    async def flags() -> tuple[bool, bool, bool, bool]:
+        proposed = await mcp.propose(CALLER, "p1", [decrease], "why", [], None)
+        ProposeResult.model_validate(proposed)
+        pid = proposed["proposal_id"]
+        got = await mcp.get(CALLER, "p1", pid)
+        GetResult.model_validate(got)
+        listed = mcp.list_actions(CALLER, "p1", None, None)
+        ListResult.model_validate(listed)
+        (brief,) = [a for p in listed["proposals"] if p["proposal_id"] == pid for a in p["actions"]]
+        review = panel.client.get(f"/api/actions/proposals/{pid}").json()
+        assert got["actions"][0]["demo_sandbox"] is review["actions"][0]["demo_sandbox"]
+        return (
+            proposed["actions"][0]["demo_sandbox"],
+            got["actions"][0]["demo_sandbox"],
+            brief["demo_sandbox"],
+            review["actions"][0]["demo_sandbox"],
+        )
+
+    assert await flags() == (False, False, False, False)  # a real connection
+    mark_demo_connections(panel.engine, ["conn-meta"])
+    assert await flags() == (True, True, True, True)

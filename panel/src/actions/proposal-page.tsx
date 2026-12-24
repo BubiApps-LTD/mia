@@ -22,6 +22,7 @@ import {
   REJECT_CODES,
   REJECT_TEXT_MAX,
   type RejectCode,
+  sourceWord,
   statusLabel,
   UNDO_NOTICE,
   useCampaignNames,
@@ -29,6 +30,7 @@ import {
   VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import { EvidenceList } from "@/actions/evidence";
 import { actorName, adState, engineDetail } from "@/actions/inbox";
 import { useRejectChoice } from "@/actions/reject-choice";
@@ -140,12 +142,16 @@ export function RejectForm({
 }
 
 /** An outcome in the one state word, with the engine's note as a sentence (P24.25). */
-function outcomeText(outcome: ActionOutcome, source: string): string {
+function outcomeText(
+  outcome: ActionOutcome,
+  action: { source: string; demo_sandbox?: boolean } | undefined,
+): string {
   const status = statusLabel(outcome.status);
-  // the outcome detail is the engine's own note (read-back, refusal): its instants read as UTC (P24.23)
+  // the outcome detail is the engine's own note (read-back, refusal): its instants read as UTC (P24.23);
+  // a demo connection's change was read back from the demo sandbox (P24.54)
   return outcome.detail === null
     ? status
-    : `${status}. ${engineDetailText(utcInText(outcome.detail), platformLabel(source))}`;
+    : `${status}. ${engineDetailText(utcInText(outcome.detail), action === undefined ? "" : sourceWord(action))}`;
 }
 
 /** Refreshes the proposal and the lists after a change. */
@@ -411,7 +417,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
           Prepare undo
         </Button>
       ) : null}
-      {outcome === null ? null : <p role="status">{outcomeText(outcome, action.source)}</p>}
+      {outcome === null ? null : <p role="status">{outcomeText(outcome, action)}</p>}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
@@ -450,6 +456,7 @@ function ActionCard({
           connectionId={action.connection_id}
           names={names}
         />
+        {action.demo_sandbox ? <DemoSandboxNote source={action.source} /> : null}
       </p>
       <DiffTable action={action} />
       {action.platform_notes.length === 0 ? null : (
@@ -531,7 +538,7 @@ function ApproveAll({
               <span className="font-mono">{o.action_id}</span>:{" "}
               {outcomeText(
                 o,
-                proposal.actions.find((a) => a.action_id === o.action_id)?.source ?? "",
+                proposal.actions.find((a) => a.action_id === o.action_id),
               )}
             </li>
           ))}

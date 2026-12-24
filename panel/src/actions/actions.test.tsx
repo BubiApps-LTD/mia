@@ -46,6 +46,7 @@ function action(overrides: Partial<ActionReview>): ActionReview {
     approve_all_eligible: true,
     undo_available: false,
     platform_notes: [],
+    demo_sandbox: false,
     ...(own === undefined ? {} : { campaign_id: own }),
     ...overrides,
   };
@@ -233,6 +234,7 @@ class FakeActions {
           action_type: a.action_type,
           status: a.status,
           outcome_kind: a.outcome_kind ?? null,
+          demo_sandbox: a.demo_sandbox,
         })),
       })),
       pending_approval: this.pending,
@@ -975,12 +977,11 @@ describe("Approvals page", () => {
     const group = within(platforms).getByRole("group", {
       name: "Changes your agent may suggest for Meta Ads",
     });
+    // P24.54: Guardrails uses the one demo sandbox sentence every approval screen uses
     expect(
-      within(group).getByText(
-        "Demo connection: approved changes go to MIA's demo sandbox, never to a real Meta Ads account.",
-      ),
+      within(group).getByText("Demo sandbox: nothing is sent to Meta Ads."),
     ).toBeInTheDocument();
-    expect(within(platforms).queryByText(/never to a real Google Ads account/)).toBeNull();
+    expect(within(platforms).queryByText(/nothing is sent to Google Ads/)).toBeNull();
   });
 
   it("labels the guardrails with units and saves every limit with one button (V-15, V-30, P13.23)", async () => {
@@ -2714,5 +2715,118 @@ describe("Approvals uses one verb pair, one label pair and concrete titles (P24.
         { method: "POST", path: "/api/projects/p1/memory/proposals/mp_1/approve", body: {} },
       ]);
     });
+  });
+});
+
+/** P24.54: one pending and one applied change on the demo TikTok connection, and a real Google Ads one. */
+function demoServer(): FakeActions {
+  const server = new FakeActions();
+  server.settings.master_switch = true;
+  server.oldHistory = false;
+  const base = server.proposals.prop_1 as ProposalReview;
+  const demo = {
+    source: "tiktok_ads",
+    connection_id: "conn-tiktok_ads",
+    connection_name: "Northwind TikTok",
+    demo_sandbox: true,
+  };
+  server.proposals = {
+    prop_demo: {
+      ...base,
+      proposal_id: "prop_demo",
+      statuses: { pending_approval: 1, applied: 1 },
+      actions: [
+        action({ ...demo, action_id: "act_demo", entity: "campaign/c5" }),
+        action({
+          ...demo,
+          action_id: "act_demo_done",
+          seq: 2,
+          entity: "campaign/c6",
+          status: "applied",
+        }),
+      ],
+      events: [],
+    },
+    prop_real: {
+      ...base,
+      proposal_id: "prop_real",
+      statuses: { pending_approval: 1, applied: 1 },
+      actions: [
+        action({
+          action_id: "act_real",
+          source: "google_ads",
+          connection_id: "conn-google",
+          connection_name: "Run Club Google",
+          entity: "campaign/c7",
+        }),
+        action({
+          action_id: "act_real_done",
+          seq: 2,
+          source: "google_ads",
+          connection_id: "conn-google",
+          connection_name: "Run Club Google",
+          entity: "campaign/c9",
+          status: "applied",
+        }),
+      ],
+      events: [],
+    },
+  };
+  return server;
+}
+
+const DEMO_TIKTOK = "Demo sandbox: nothing is sent to TikTok Ads.";
+
+describe("A demo connection's change says it runs on the demo sandbox (P24.54)", () => {
+  it("shows the sentence in the list row, the inbox header and the decision, never on a real change", async () => {
+    renderPanel(demoServer(), "/actions?item=act_demo");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    await within(detail).findByTestId("inbox-state");
+    expect(inboxRow("Campaign c5")).toHaveTextContent(DEMO_TIKTOK);
+    expect(inboxRow("Campaign c7")).not.toHaveTextContent("Demo sandbox");
+    const header = detail.querySelector("header");
+    expect(header).toHaveTextContent(DEMO_TIKTOK);
+    expect(detail).toHaveTextContent(
+      "MIA checks the guardrails and the live value again on the full review, then applies this one change in MIA's demo sandbox.",
+    );
+    expect(detail).not.toHaveTextContent("sends this one change to TikTok Ads");
+    expect(within(detail).getAllByText(DEMO_TIKTOK)).toHaveLength(2);
+  });
+
+  it("keeps a real change's inbox free of the sentence", async () => {
+    renderPanel(demoServer(), "/actions?item=act_real");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    await within(detail).findByTestId("inbox-state");
+    expect(detail).not.toHaveTextContent("Demo sandbox");
+    expect(detail).toHaveTextContent(
+      "MIA checks the guardrails and the live value again on the full review.",
+    );
+  });
+
+  it("reads an applied demo change back from the demo sandbox and a real one from its platform", async () => {
+    renderPanel(demoServer(), "/actions?view=history&item=act_demo_done");
+    let detail = await screen.findByRole("region", { name: "Selected item" });
+    await within(detail).findByTestId("inbox-state");
+    expect(detail).toHaveTextContent("MIA read it back from the demo sandbox");
+    expect(detail).toHaveTextContent(DEMO_TIKTOK);
+    cleanup();
+    renderPanel(demoServer(), "/actions?view=history&item=act_real_done");
+    detail = await screen.findByRole("region", { name: "Selected item" });
+    await within(detail).findByTestId("inbox-state");
+    expect(detail).toHaveTextContent("MIA read it back from Google Ads");
+    expect(detail).not.toHaveTextContent("Demo sandbox");
+  });
+
+  it("shows the sentence on the proposal card and reads the outcome back from the demo sandbox", async () => {
+    const server = demoServer();
+    const demo = server.proposals.prop_demo as ProposalReview;
+    demo.actions = [action({ ...demo.actions[0], action_id: "act_pause" })];
+    renderPanel(server, "/actions/prop_demo");
+    const card = (await screen.findByRole("button", { name: "Approve action 1" })).closest("li");
+    expect(card).toHaveTextContent(DEMO_TIKTOK);
+    cleanup();
+    renderPanel(demoServer(), "/actions/prop_real");
+    const real = (await screen.findByRole("button", { name: "Approve action 1" })).closest("li");
+    expect(real).not.toHaveTextContent("Demo sandbox");
   });
 });

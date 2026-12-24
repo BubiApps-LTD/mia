@@ -26,6 +26,7 @@ import {
   readBackMatchText,
   type RejectCode,
   rejectCodeLabel,
+  sourceWord,
   statusLabel,
   UNDO_NOTICE,
   useCampaignNames,
@@ -33,6 +34,7 @@ import {
   VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import { EvidenceList } from "@/actions/evidence";
 import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
 import { ErrorText } from "@/components/form";
@@ -343,9 +345,9 @@ function ReviewDecision({
       </h1>
       <Requester name={detail.requester} project={detail.project_name} />
       <p>
-        Your agent asks you to decide on one change to your {platformLabel(action.source)} account
-        in project {detail.project_name}. Nothing changes until you approve it here; this link works
-        once.
+        Your agent asks you to decide on one change to {action.demo_sandbox ? "the demo" : "your"}{" "}
+        {platformLabel(action.source)} account in project {detail.project_name}. Nothing changes
+        until you approve it here; this link works once.
       </p>
       <p className="text-sm break-words text-muted-foreground">
         {actionTitle(action, names)} · {statusLabel(action.status)} · link expires{" "}
@@ -360,6 +362,7 @@ function ReviewDecision({
           connectionId={action.connection_id}
           names={names}
         />
+        {action.demo_sandbox ? <DemoSandboxNote source={action.source} /> : null}
       </p>
       <StackedDiff action={action} />
       <Guardrails action={action} />
@@ -467,6 +470,8 @@ function Decided({
   const names = useCampaignNames();
   const failed = outcome.outcome === "failed";
   const platform = platformLabel(detail?.action.source ?? "");
+  // P24.54: a demo connection's change was applied and read back on the demo sandbox
+  const word = detail === undefined ? platform : sourceWord(detail.action);
   const Icon =
     outcome.outcome === "approved_and_applied"
       ? CircleCheckIcon
@@ -492,10 +497,11 @@ function Decided({
               {platform} account {detail.action.connection_name ?? detail.action.connection_id} ·
               project {detail.project_name}
             </p>
+            {detail.action.demo_sandbox ? <DemoSandboxNote source={detail.action.source} /> : null}
           </div>
         )}
         {outcome.outcome === "approved_and_applied" ? (
-          <p className="break-words">{readBackMatchText(outcome.detail, platform)}</p>
+          <p className="break-words">{readBackMatchText(outcome.detail, word)}</p>
         ) : null}
         {outcome.outcome === "rejected" ? (
           <p className="break-words">
@@ -510,7 +516,7 @@ function Decided({
             outcome.read_back !== undefined &&
             detail !== undefined ? (
               <div className="space-y-1">
-                {liveNowSentences(detail.action, outcome.read_back, platform).map((line) => (
+                {liveNowSentences(detail.action, outcome.read_back, word).map((line) => (
                   <p key={line} className="break-words">
                     {line}
                   </p>
@@ -519,12 +525,10 @@ function Decided({
             ) : (
               <>
                 {changedNothing(outcome) ? (
-                  <p className="break-words">MIA changed nothing on {platform}.</p>
+                  <p className="break-words">MIA changed nothing on {word}.</p>
                 ) : null}
                 {outcome.detail === null ? null : (
-                  <p className="break-words">
-                    {engineDetailText(utcInText(outcome.detail), platform)}
-                  </p>
+                  <p className="break-words">{engineDetailText(utcInText(outcome.detail), word)}</p>
                 )}
               </>
             )}
