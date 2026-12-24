@@ -92,6 +92,15 @@ export function useWritesOff(): boolean {
   return useWriteSettings().data?.master_switch === false;
 }
 
+/**
+ * The one sentence that says when MIA asks for re-authentication (P24.51): `WriteSettings.reauthentication`
+ * as the engine builds it from its rules, `null` until the write settings load. Shown verbatim by
+ * `ReauthSentence` on Guardrails, the inbox decision bar, the proposal page and the review page.
+ */
+export function useReauthSentence(): string | null {
+  return useWriteSettings().data?.reauthentication ?? null;
+}
+
 /** The synced campaign names, empty until the write settings load (P24.26). */
 export function useCampaignNames(): CampaignNames {
   return campaignNamesOf(useWriteSettings().data);

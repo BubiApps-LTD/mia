@@ -102,18 +102,25 @@ export function linkFailure(status: number, message: string): Error {
   return new Error(message);
 }
 
-/** Six digits are an authenticator code; anything else is the password (the password has 8 or more). */
-const CODE = /^\d{6}$/;
-
 /**
- * The re-authentication body from the one input: `totp_code` for a code (TOTP on), else `password`. The
- * value is never trimmed: a password may begin or end with spaces (" 123456 " is a valid password), so only
- * exactly six digits as typed count as a code.
+ * The re-authentication body of a confirm (P24.51, ADR-0044 decision (d)): the password, plus the
+ * authenticator code when two-factor sign-in is on. The password is never trimmed: it may begin or end with
+ * spaces.
  */
 export function reauthBody(
-  value: string,
+  password: string,
+  code: string,
   totp: boolean,
-): { password?: string; totp_code?: string } {
-  if (totp && CODE.test(value)) return { totp_code: value };
-  return { password: value };
+): { password: string; totp_code?: string } {
+  return totp ? { password, totp_code: code.trim() } : { password };
+}
+
+/** The client-side check before a confirm posts: what is still missing, or `null` when both are filled. */
+export function reauthMissing(password: string, code: string, totp: boolean): string | null {
+  if (totp) {
+    return password.trim() === "" || code.trim() === ""
+      ? "Enter your password and your authenticator code."
+      : null;
+  }
+  return password.trim() === "" ? "Enter your password." : null;
 }

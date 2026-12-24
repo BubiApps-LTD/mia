@@ -161,39 +161,67 @@ export function LinkGone({ kind, headingId }: { kind: GoneKind; headingId: strin
 }
 
 /**
- * One re-authentication input (J-14): the password, or the authenticator code when two-factor sign-in is on.
- * It says "or a code" only where a code works, and it is never six code boxes.
+ * The re-authentication fields of every confirm (J-14, P24.51, ADR-0044 decision (d)): 'Password', plus
+ * 'Authenticator code' (one input, never six boxes) when two-factor sign-in is on. `suffix` names the
+ * action on a page with several ("Password for action 3"). Check both with `reauthMissing` before posting.
  */
-export function ReauthField({
+export function ReauthFields({
   totp,
-  value,
-  onChange,
+  password,
+  code,
+  onPassword,
+  onCode,
+  suffix,
 }: {
   totp: boolean;
-  value: string;
-  onChange: (value: string) => void;
+  password: string;
+  code: string;
+  onPassword: (value: string) => void;
+  onCode: (value: string) => void;
+  suffix?: string;
 }) {
+  const named = (label: string) => (suffix === undefined ? label : `${label} for ${suffix}`);
   return (
-    <Field
-      label={totp ? "Password or authenticator code" : "Password"}
-      hint={
-        totp
-          ? "Type your panel password, or the 6-digit code from your authenticator app."
-          : "Type your panel password again."
-      }
-    >
-      {(id, hintId) => (
-        <Input
-          id={id}
-          type="password"
-          autoComplete={totp ? "one-time-code" : "current-password"}
-          aria-describedby={hintId}
-          value={value}
-          onChange={(event) => {
-            onChange(event.target.value);
-          }}
-        />
-      )}
-    </Field>
+    <div className="flex flex-wrap gap-3">
+      <Field
+        label={named("Password")}
+        {...(suffix === undefined ? { hint: "Type your panel password again." } : {})}
+      >
+        {(id, hintId) => (
+          <Input
+            id={id}
+            type="password"
+            autoComplete="current-password"
+            aria-describedby={hintId}
+            value={password}
+            onChange={(event) => {
+              onPassword(event.target.value);
+            }}
+          />
+        )}
+      </Field>
+      {totp ? (
+        <Field
+          label={named("Authenticator code")}
+          {...(suffix === undefined
+            ? { hint: "The 6-digit code from your authenticator app." }
+            : {})}
+        >
+          {(id, hintId) => (
+            <Input
+              id={id}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              aria-describedby={hintId}
+              className="w-32"
+              value={code}
+              onChange={(event) => {
+                onCode(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+      ) : null}
+    </div>
   );
 }

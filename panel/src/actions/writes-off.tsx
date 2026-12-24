@@ -2,6 +2,7 @@
 
 import { Link } from "@tanstack/react-router";
 
+import { useReauthSentence } from "@/actions/shared";
 import { cn } from "@/lib/utils";
 
 /**
@@ -19,4 +20,14 @@ export function WritesOffNote({ className }: { className?: string }) {
       to approve this change.
     </p>
   );
+}
+
+/**
+ * P24.51: the engine's one re-authentication sentence (`useReauthSentence`), verbatim, so every screen says
+ * the same thing about when MIA asks again. Nothing while the write settings load.
+ */
+export function ReauthSentence({ className }: { className?: string }) {
+  const text = useReauthSentence();
+  if (text === null || text === "") return null;
+  return <p className={cn("text-sm text-muted-foreground", className)}>{text}</p>;
 }

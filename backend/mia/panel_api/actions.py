@@ -616,7 +616,7 @@ async def approve_action(
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     reauthenticated = False
     if action.reauth_required or body.password or body.totp_code:
-        reauthenticate(request, body.password, body.totp_code)
+        reauthenticate(request, body.password, body.totp_code, both_factors=True)
         reauthenticated = True
     try:
         approval_id = await anyio.to_thread.run_sync(

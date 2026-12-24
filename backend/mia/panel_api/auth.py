@@ -211,13 +211,33 @@ def _confirm_password(request: Request, auth: PanelAuth, password: str) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
 
 
-def reauthenticate(request: Request, password: str | None, code: str | None) -> None:
+def reauthenticate(
+    request: Request, password: str | None, code: str | None, *, both_factors: bool = False
+) -> None:
     """Re-authentication for a high-risk step (P9.04): the password, or a current TOTP code when TOTP is on.
 
-    Both count toward the login rate limit; a wrong value is a 403, neither given a 403 too."""
+    With ``both_factors`` (P24.51, ADR-0044 decision (d): an ad approval in the panel or on a review link and
+    an irreversible job on /confirm) and TOTP on, the password AND a current code are required; with TOTP off,
+    the password. Every attempt counts toward the login rate limit; a wrong or missing value is a 403."""
     auth = _auth(request)
     client = _client(request)
     _check_rate_limit(auth, client)
+    if both_factors:
+        totp = auth.totp_enabled()
+        if not password or (totp and not code):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "this action needs re-authentication: enter your password and your authenticator code"
+                if totp
+                else "this action needs re-authentication: enter your password",
+            )
+        if not auth.verify_password(password):
+            auth.limiter.failure(client)
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
+        if totp and not auth.verify_totp(code or ""):
+            auth.limiter.failure(client)
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong code")
+        return
     if password:
         if not auth.verify_password(password):
             auth.limiter.failure(client)

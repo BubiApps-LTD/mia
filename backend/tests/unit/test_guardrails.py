@@ -33,6 +33,8 @@ from sqlalchemy.exc import IntegrityError
 
 from mia.actions.guardrails import (
     LIMIT_DEFAULTS,
+    REAUTH_RULES,
+    BudgetLimit,
     GuardrailError,
     GuardrailSettings,
     GuardrailStore,
@@ -41,6 +43,7 @@ from mia.actions.guardrails import (
     Reservation,
     Verdict,
     evaluate,
+    reauthentication_sentence,
 )
 from mia.actions.proposals import ActionInput, ProposalError, ProposalService, Proposer
 from mia.actions.spec import ActionRejectedError, Change, Impact, WriteSpec
@@ -573,3 +576,85 @@ async def test_guardrail_results_are_stored_with_the_action_and_fixed(site: Site
             site.engine.begin() as conn,
         ):
             conn.execute(update(proposal_actions).values({column: value}))
+
+
+# --- one re-authentication rule (P24.51) ---------------------------------------------------------------
+
+_REAUTH_ENABLED = frozenset(
+    {
+        ("meta_ads", "set_daily_budget"),
+        ("meta_ads", "targeting_countries"),
+        ("meta_ads", "set_status"),
+        ("meta_ads", "set_bid_target"),
+    }
+)
+_REAUTH_SETTINGS = GuardrailSettings(
+    master_switch=True,
+    enabled=_REAUTH_ENABLED,
+    ceilings={(CONN, "campaign/c1"): BudgetLimit(Decimal("200"), "USD")},
+    account_limits={CONN: BudgetLimit(Decimal("100"), "USD")},
+)
+
+
+@pytest.mark.parametrize(
+    ("action_type", "entity", "kind", "impact", "rule"),
+    [
+        (
+            "set_daily_budget",
+            "campaign/c1",
+            "campaign",
+            Impact(currency="USD", budget_before=Decimal("100"), budget_after=Decimal("120")),
+            "budget_increase",
+        ),
+        ("targeting_countries", "adset/s1", "adset", Impact(countries_added=2), "countries_added"),
+        (
+            "set_status",
+            "campaign/c5",
+            "campaign",
+            Impact(currency="USD", starts_paused=True, started_budget=Decimal("40")),
+            "start_paused_campaign",
+        ),
+        ("set_status", "campaign/c1", "campaign", Impact(currency="USD"), None),
+        (
+            "set_daily_budget",
+            "campaign/c1",
+            "campaign",
+            Impact(currency="USD", budget_before=Decimal("100"), budget_after=Decimal("80")),
+            None,
+        ),
+        (
+            "set_bid_target",
+            "adset/s2",
+            "adset",
+            Impact(bid_before=Decimal("2.00"), bid_after=Decimal("2.20")),
+            None,
+        ),
+    ],
+    ids=["budget_increase", "countries_added", "start_paused", "pause", "budget_decrease", "bid_change"],
+)
+def test_re_authentication_is_set_only_by_naming_one_rule(
+    action_type: str, entity: str, kind: str, impact: Impact, rule: str | None
+) -> None:
+    plan = Planned(CONN, "meta_ads", action_type, entity, kind, impact)
+    (verdict,) = evaluate(_REAUTH_SETTINGS, [plan], Reservation())
+    assert isinstance(verdict, Verdict), verdict
+    assert verdict.reauth_required is (rule is not None)
+    assert verdict.reauth_rules == (() if rule is None else (rule,))
+    assert set(verdict.reauth_rules) <= {key for key, _ in REAUTH_RULES}
+
+
+def test_the_re_authentication_sentence_names_exactly_the_rules() -> None:
+    assert [key for key, _ in REAUTH_RULES] == ["budget_increase", "countries_added", "start_paused_campaign"]
+    sentence = reauthentication_sentence()
+    assert sentence == (
+        "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, "
+        "before a budget increase, adding countries or starting a paused campaign, and before any change you "
+        "approve from a link your agent sends."
+    )
+    for _, words in REAUTH_RULES:
+        assert words in sentence
+
+
+def test_the_write_settings_serve_the_re_authentication_sentence(site: Site) -> None:
+    settings = write_settings(site.service, None)
+    assert settings.reauthentication == reauthentication_sentence()

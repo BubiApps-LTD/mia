@@ -175,7 +175,9 @@ async function typeKey(page: Page, value: string, button: string): Promise<void>
 }
 
 async function reauth(page: Page, button: string): Promise<void> {
-  await page.getByLabel("Password or authenticator code").fill("123456");
+  // P24.51: with two-factor sign-in on, the password and the authenticator code
+  await page.getByLabel("Password", { exact: true }).fill("the panel password");
+  await page.getByLabel("Authenticator code", { exact: true }).fill("123456");
   await page.getByRole("button", { name: button }).click();
 }
 

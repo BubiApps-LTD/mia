@@ -143,7 +143,9 @@ async def confirm_submit(
     link, opened = await anyio.to_thread.run_sync(_open, request, link_id)
     if body.digest != link.payload_digest:
         raise HTTPException(status.HTTP_409_CONFLICT, _CHANGED)
-    reauthenticate(request, body.password, body.totp_code)  # a 403 runs nothing and keeps the link
+    reauthenticate(
+        request, body.password, body.totp_code, both_factors=True
+    )  # a 403 runs nothing and keeps the link
     engine = state_engine(request)
     links = HumanLinkStore(engine)
     now = panel_now(request)

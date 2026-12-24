@@ -228,7 +228,7 @@ const ACTION = {
   warnings: [],
   live_read_at: AT,
   guardrails: [],
-  reauthentication_required: true,
+  reauthentication_required: false, // the engine asks again for no pause (P24.51 REAUTH_RULES)
   approve_all_eligible: false,
   undo_available: false,
   platform_notes: [],
@@ -434,7 +434,8 @@ export function readmeApi(): Record<string, unknown> {
       ceilings: [],
       events: [],
       switch_history: [],
-      reauthentication: "",
+      reauthentication:
+        "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends.",
       notice: "",
     },
     "/api/activity": { events: [AGENT, MEMORY_EVENT], next_cursor: null },

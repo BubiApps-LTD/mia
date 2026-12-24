@@ -55,8 +55,13 @@ const FORM = {
   ],
 };
 
-/** The write settings' synced campaigns: only what the review page reads (P24.26). */
+/** The one re-authentication sentence the engine serves as `WriteSettings.reauthentication` (P24.51). */
+const REAUTH_SENTENCE =
+  "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends.";
+
+/** The write settings' synced campaigns and the re-authentication sentence: what the review page reads. */
 const SETTINGS = {
+  reauthentication: REAUTH_SENTENCE,
   platforms: [
     {
       platform: "meta_ads",
@@ -156,7 +161,10 @@ describe("single-use action review page (P17.27)", () => {
     expect(screen.queryByRole("button", { name: /approve all/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
-    expect(await screen.findByText("Enter your password to approve.")).toBeInTheDocument();
+    expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Authenticator code")).not.toBeInTheDocument();
+    // P24.51: the same sentence as Guardrails, the inbox and the proposal page, above the form
+    expect(await screen.findByText(REAUTH_SENTENCE)).toBeInTheDocument();
     expect(posted).toEqual([]);
 
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
@@ -189,7 +197,7 @@ describe("single-use action review page (P17.27)", () => {
     expect(screen.getByRole("list", { name: "The change" })).toHaveTextContent("Active");
   });
 
-  it("takes the password or a code in one input when two-factor sign-in is on (J-14)", async () => {
+  it("asks for the password and the authenticator code when two-factor sign-in is on (P24.51)", async () => {
     const posted: unknown[] = [];
     render(
       <App
@@ -198,13 +206,19 @@ describe("single-use action review page (P17.27)", () => {
       />,
     );
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
-    expect(screen.queryByLabelText("Authenticator code")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Password or authenticator code"), {
-      target: { value: "654321" },
-    });
+    expect(screen.queryByLabelText("Password or authenticator code")).not.toBeInTheDocument();
+    const code = screen.getByLabelText("Authenticator code");
+    expect(code).toHaveAttribute("inputmode", "numeric");
+    fireEvent.change(code, { target: { value: "654321" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    expect(
+      await screen.findByText("Enter your password and your authenticator code."),
+    ).toBeInTheDocument();
+    expect(posted).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
     await screen.findByRole("heading", { level: 1, name: "Approved and applied" });
-    expect(posted).toEqual([{ decision: "approve", password: null, totp_code: "654321" }]);
+    expect(posted).toEqual([{ decision: "approve", password: "secret pass", totp_code: "654321" }]);
   });
 
   it("disables Approve while ad account changes are off; Reject stays enabled (P24.50)", async () => {

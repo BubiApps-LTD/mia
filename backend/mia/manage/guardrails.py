@@ -32,6 +32,7 @@ from mia.actions.guardrails import (
     GuardrailChange,
     GuardrailStore,
     Tightening,
+    reauthentication_sentence,
 )
 from mia.actions.proposals import ProposalService
 from mia.connectors.base.card import syncs_on_schedule
@@ -386,7 +387,7 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
             for e in reversed(events)
         ],
         switch_history=switch_history(every),
-        reauthentication=dict(catalog.GUARDRAIL_DEFAULTS)["reauthentication"],
+        reauthentication=reauthentication_sentence(),
         notice=catalog.UNDO_NOTICE,
     )
 

@@ -223,7 +223,8 @@ const API: Record<string, unknown> = {
     ceilings: [],
     events: [],
     switch_history: [],
-    reauthentication: "budget increase, adding countries, starting a paused campaign",
+    reauthentication:
+      "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends.",
     notice: "Undo does not bring back money already spent.",
   },
   // P13.12: the Settings sub-pages

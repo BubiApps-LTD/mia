@@ -246,7 +246,7 @@ async def review_submit(
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     # ADR-0044: every approval from a link re-authenticates, before the link is used and before approve
-    reauthenticate(request, body.password, body.totp_code)
+    reauthenticate(request, body.password, body.totp_code, both_factors=True)
     await anyio.to_thread.run_sync(_use, request, link_id)
     try:
         approval_id = await anyio.to_thread.run_sync(

@@ -160,6 +160,25 @@ class Planned:
     impact: Impact
 
 
+REAUTH_RULES: Final = (
+    ("budget_increase", "a budget increase"),
+    ("countries_added", "adding countries"),
+    ("start_paused_campaign", "starting a paused campaign"),
+)
+"""(key, words): the only changes that ask for re-authentication in the panel (P24.51). ``_per_action``
+sets ``reauth_required`` only by naming one of these keys; ``reauthentication_sentence`` names their words."""
+
+
+def reauthentication_sentence() -> str:
+    """The one sentence every screen shows for when MIA asks again (``WriteSettings.reauthentication``)."""
+    words = [w for _, w in REAUTH_RULES]
+    listed = ", ".join(words[:-1]) + f" or {words[-1]}" if len(words) > 1 else words[0]
+    return (
+        "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, "
+        f"before {listed}, and before any change you approve from a link your agent sends."
+    )
+
+
 @dataclass(frozen=True)
 class Verdict:
     checks: tuple[Mapping[str, str], ...]
@@ -167,6 +186,8 @@ class Verdict:
     budget_increase: Decimal | None
     currency: str | None
     reauth_required: bool
+    reauth_rules: tuple[str, ...] = ()
+    """The ``REAUTH_RULES`` keys that made ``reauth_required`` true."""
 
 
 @dataclass(frozen=True)
@@ -593,7 +614,7 @@ def _per_action(s: GuardrailSettings, p: Planned) -> Verdict:
     i, limits = p.impact, s.limits
     checks: list[dict[str, str]] = []
     increase = Decimal(0)
-    reauth = False
+    reauth: list[str] = []
     if i.budget_before is not None and i.budget_after is not None and i.budget_after != i.budget_before:
         before, after = i.budget_before, i.budget_after
         if i.currency is None:
@@ -627,7 +648,7 @@ def _per_action(s: GuardrailSettings, p: Planned) -> Verdict:
                 )
             checks.append(_check("daily_budget_ceiling_per_entity", ceiling.show(), f"{after} {i.currency}"))
             increase += after - before
-            reauth = True
+            reauth.append("budget_increase")
         else:
             cap = limits["budget_decrease_per_action"]
             pct = _pct(before - after, before) if before > 0 else Decimal(0)
@@ -655,7 +676,7 @@ def _per_action(s: GuardrailSettings, p: Planned) -> Verdict:
                 f"{i.countries_added} countries added exceed the limit of {cap} per action"
             )
         checks.append(_check("countries_added_per_action", str(cap), str(i.countries_added)))
-        reauth = True
+        reauth.append("countries_added")
     if i.keywords_added:
         cap = limits["keywords_added_per_action"]
         if i.keywords_added > cap:
@@ -674,10 +695,11 @@ def _per_action(s: GuardrailSettings, p: Planned) -> Verdict:
                 )
             )
         if p.entity_kind == "campaign":
-            reauth = True
+            reauth.append("start_paused_campaign")
+    rules = tuple(reauth)
     if increase > 0:
-        return Verdict(tuple(checks), increase, i.currency, reauth)
-    return Verdict(tuple(checks), None, None, reauth)
+        return Verdict(tuple(checks), increase, i.currency, bool(rules), rules)
+    return Verdict(tuple(checks), None, None, bool(rules), rules)
 
 
 def evaluate(
@@ -740,5 +762,13 @@ def evaluate(
         if p.action_type == "set_daily_budget" and p.source in BUDGET_CHANGES_PER_HOUR:
             key3 = (p.source, p.connection_id, p.entity)
             changes[key3] = changes.get(key3, 0) + 1
-        out.append(Verdict(tuple(checks), verdict.budget_increase, verdict.currency, verdict.reauth_required))
+        out.append(
+            Verdict(
+                tuple(checks),
+                verdict.budget_increase,
+                verdict.currency,
+                verdict.reauth_required,
+                verdict.reauth_rules,
+            )
+        )
     return out

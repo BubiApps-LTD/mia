@@ -31,7 +31,7 @@ import {
 import { CampaignNote } from "@/actions/campaign-note";
 import { RejectNote } from "@/actions/proposal-page";
 import { useRejectChoice } from "@/actions/reject-choice";
-import { WritesOffNote } from "@/actions/writes-off";
+import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
 import {
   actorName,
   adState,
@@ -269,6 +269,7 @@ function DecisionBar({
       </div>
       {writesOff ? <WritesOffNote /> : null}
       <p className="text-xs text-muted-foreground">{note}</p>
+      <ReauthSentence className="text-xs" />
     </div>
   );
 }
@@ -690,7 +691,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
             onApply={() => {
               setConfirming(true);
             }}
-            note="Enter never applies; click Apply or press Space on it. You approve on the full review, where MIA checks the guardrails again and asks for your password when needed."
+            note="Enter never applies; click Apply or press Space on it. You approve on the full review, where MIA checks the guardrails again."
           />
           <AlertDialog open={confirming} onOpenChange={setConfirming}>
             <AlertDialogContent>

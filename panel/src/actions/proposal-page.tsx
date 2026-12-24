@@ -6,7 +6,7 @@ import { type SyntheticEvent, useState } from "react";
 
 import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
+import { ACTIONS_QUERY_KEY, useAuthStatus, useProposalReview } from "@/api/queries";
 import {
   actionCurrency,
   actionLabel,
@@ -29,11 +29,12 @@ import { CampaignNote } from "@/actions/campaign-note";
 import { actorName, adState, engineDetail } from "@/actions/inbox";
 import { useRejectChoice } from "@/actions/reject-choice";
 import { StatusBadge } from "@/actions/status-badge";
-import { WritesOffNote } from "@/actions/writes-off";
+import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
+import { reauthBody, reauthMissing } from "@/components/human-link";
+import { ReauthFields } from "@/components/human-page";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -219,6 +220,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const writesOff = useWritesOff();
+  const totp = useAuthStatus().data?.totp_enabled === true;
   const path = { params: { path: { action_id: action.action_id } } };
 
   async function run(
@@ -241,9 +243,14 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
 
   function approve(e: SyntheticEvent) {
     e.preventDefault();
-    const body = action.reauthentication_required
-      ? { password: password === "" ? null : password, totp_code: code === "" ? null : code }
-      : {};
+    if (action.reauthentication_required) {
+      const missing = reauthMissing(password, code, totp);
+      if (missing !== null) {
+        setError(missing);
+        return;
+      }
+    }
+    const body = action.reauthentication_required ? reauthBody(password, code, totp) : {};
     void run(
       client.POST("/api/actions/{action_id}/approve", { ...path, body }),
       "The action could not be approved.",
@@ -269,41 +276,14 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
       {action.status === "pending_approval" ? (
         <form className="space-y-2" onSubmit={approve}>
           {action.reauthentication_required ? (
-            <>
-              <p className="text-sm font-medium">
-                High-risk change: confirm with your password or an authenticator code if two-factor
-                sign-in is enabled.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Field label={`Password for ${label}`}>
-                  {(id) => (
-                    <Input
-                      id={id}
-                      type="password"
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => {
-                        setPassword(e.target.value);
-                      }}
-                    />
-                  )}
-                </Field>
-                <Field label={`Authenticator code for ${label}`}>
-                  {(id) => (
-                    <Input
-                      id={id}
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      className="w-32"
-                      value={code}
-                      onChange={(e) => {
-                        setCode(e.target.value);
-                      }}
-                    />
-                  )}
-                </Field>
-              </div>
-            </>
+            <ReauthFields
+              totp={totp}
+              password={password}
+              code={code}
+              onPassword={setPassword}
+              onCode={setCode}
+              suffix={label}
+            />
           ) : null}
           {writesOff ? <WritesOffNote /> : null}
           <div className="flex flex-wrap gap-2">
@@ -631,6 +611,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             Project {data.project_name} · suggested <UtcTime value={data.created_at} /> · pending
             changes expire <UtcTime value={data.expires_at} />
           </p>
+          {data.actions.some((a) => a.status === "pending_approval") ? <ReauthSentence /> : null}
           <ul className="space-y-4" aria-label="Suggested actions">
             {data.actions.map((action) => (
               <ActionCard key={action.action_id} action={action} names={names} onDone={refresh} />

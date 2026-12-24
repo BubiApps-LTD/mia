@@ -126,9 +126,7 @@ function MasterSwitch({ on, reauthentication }: { on: boolean; reauthentication:
         }}
         hint={on ? MASTER_ON_TEXT : MASTER_OFF_TEXT}
       />
-      <p className="text-sm text-muted-foreground">
-        MIA asks for your password again before these changes: {reauthentication}.
-      </p>
+      <p className="text-sm text-muted-foreground">{reauthentication}</p>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>

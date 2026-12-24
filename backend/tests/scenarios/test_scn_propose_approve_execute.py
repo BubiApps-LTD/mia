@@ -55,6 +55,7 @@ from mia.connectors.tiktok_ads.fake import ADGROUP_WEB as TIKTOK_WEB_ADGROUP
 from mia.connectors.tiktok_ads.fake import CAMPAIGN_ANDROID as TIKTOK_ANDROID
 from mia.connectors.tiktok_ads.fake import CAMPAIGN_IOS as TIKTOK_IOS
 from mia.mcp.tokens import TokenStore
+from mia.panel_api.security import CSRF_HEADER, totp_code
 from mia.state.action_log import applied_changes
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_events, proposal_actions
@@ -884,6 +885,47 @@ def test_review_link_approves_once_after_reauthentication(review_site: ReviewSit
     assert not [a for a in approval_ids if a in dumped]
     assert "apr_" not in dumped
     assert "approval_id" not in dumped
+
+
+def test_review_link_with_two_factor_on_needs_the_password_and_the_code(review_site: ReviewSite) -> None:
+    """P24.51 (ADR-0044 decision (d)): with two-factor sign-in on, a review approval with one factor is
+    refused, nothing is sent and the link stays usable; the password and a current code approve and apply."""
+    site = review_site
+    agent = McpAgent(site.client, site.token)
+    browser = HumanBrowser(site.client, {}, password=REVIEW_PASSWORD)
+    pause = {"source": "meta_ads", "entity": "campaign/c1", "action_type": "set_status",
+             "params": {"status": "paused"}}  # fmt: skip
+    [action_id] = _propose(agent, pause)
+    first, key, url = _ask(agent, action_id)
+    browser.page(url)  # signs in
+    http = browser._http
+    csrf = {CSRF_HEADER: browser._csrf()}
+    secret = http.post("/api/auth/totp/setup", json={"password": REVIEW_PASSWORD}, headers=csrf).json()[
+        "secret"
+    ]
+    step = int(datetime.now(UTC).timestamp()) // 30
+    enabled = http.post("/api/auth/totp/enable", json={"code": totp_code(secret, step)}, headers=csrf)
+    assert enabled.status_code == 204, enabled.text
+
+    for body in (
+        {"decision": "approve", "password": REVIEW_PASSWORD},
+        {"decision": "approve", "totp_code": totp_code(secret, step + 1)},
+    ):
+        refused = browser.submit(url, body)
+        assert refused.status_code == 403, refused.text
+        assert "password and your authenticator code" in refused.json()["detail"]
+    assert site.platform.sent == []
+    assert _approval_rows(site.engine) == 0
+    _, form = browser.page(url)
+    assert form.status_code == 200, form.text  # the link stays usable
+    assert _outcome(agent, action_id, first, key)["outcome"] == "pending"
+
+    done = browser.submit(
+        url, {"decision": "approve", "password": REVIEW_PASSWORD, "totp_code": totp_code(secret, step + 1)}
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["outcome"] == "approved_and_applied"
+    assert len(site.platform.sent) == 1
 
 
 def test_review_link_reports_applied_once_a_lost_response_is_reconciled(review_site: ReviewSite) -> None:

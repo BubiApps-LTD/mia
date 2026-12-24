@@ -117,14 +117,20 @@ function settings(): WriteSettings {
     ceilings: [],
     events: [],
     switch_history: [],
-    reauthentication: "budget increase, adding countries, starting a paused campaign",
+    reauthentication: REAUTH_SENTENCE,
     notice: "Undo does not bring back money already spent or the learning state.",
   };
 }
 
+/** The one re-authentication sentence the engine serves as `WriteSettings.reauthentication` (P24.51). */
+const REAUTH_SENTENCE =
+  "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends.";
+
 /** An in-memory stand-in for the P9.04 Actions API. */
 class FakeActions {
   requests: { method: string; path: string; body: unknown }[] = [];
+  /** Two-factor sign-in, as `/api/auth/status` reports it (P24.51). */
+  totp = false;
   settings = settings();
   proposals: Record<string, ProposalReview> = {
     prop_1: {
@@ -251,7 +257,7 @@ class FakeActions {
       return json({
         setup_required: false,
         authenticated: true,
-        totp_enabled: false,
+        totp_enabled: this.totp,
         csrf_token: "c",
       });
     }
@@ -702,8 +708,13 @@ describe("Approvals page", () => {
     server.settings.master_switch = true; // P24.50
     renderPanel(server, "/actions/prop_1");
     const password = await screen.findByLabelText("Password for action 3");
-    expect(screen.getByLabelText("Authenticator code for action 3")).toBeInTheDocument();
+    // P24.51: without two-factor sign-in there is no code field
+    expect(screen.queryByLabelText("Authenticator code for action 3")).toBeNull();
+    expect(screen.queryByLabelText("Authenticator code for action 1")).toBeNull();
     expect(screen.queryByLabelText("Password for action 1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve action 3" }));
+    expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
+    fireEvent.change(password, { target: { value: "wrong one" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve action 3" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("wrong password");
     fireEvent.change(password, { target: { value: "right password" } });
@@ -712,8 +723,47 @@ describe("Approvals page", () => {
     expect(server.requests.at(-1)).toEqual({
       method: "POST",
       path: "/api/actions/act_raise/approve",
-      body: { password: "right password", totp_code: null },
+      body: { password: "right password" },
     });
+  });
+
+  it("asks for the password and the code of a high-risk action with two-factor on (P24.51)", async () => {
+    const server = new FakeActions();
+    server.settings.master_switch = true;
+    server.totp = true;
+    renderPanel(server, "/actions/prop_1");
+    const password = await screen.findByLabelText("Password for action 3");
+    const code = await screen.findByLabelText("Authenticator code for action 3");
+    expect(code).toHaveAttribute("inputmode", "numeric");
+    expect(code).toHaveAttribute("autocomplete", "one-time-code");
+    fireEvent.change(password, { target: { value: "right password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve action 3" }));
+    expect(
+      await screen.findByText("Enter your password and your authenticator code."),
+    ).toBeInTheDocument();
+    expect(server.requests.filter((r) => r.path.endsWith("/approve"))).toEqual([]);
+    fireEvent.change(code, { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve action 3" }));
+    await screen.findByText("Applied");
+    expect(server.requests.at(-1)).toEqual({
+      method: "POST",
+      path: "/api/actions/act_raise/approve",
+      body: { password: "right password", totp_code: "123456" },
+    });
+  });
+
+  it("shows the one re-authentication sentence on Guardrails, the inbox and the proposal page (P24.51)", async () => {
+    const guardrails = renderPanel(new FakeActions(), "/actions/guardrails");
+    expect(await screen.findByText(REAUTH_SENTENCE)).toBeInTheDocument();
+    guardrails.unmount();
+    const inbox = renderPanel(new FakeActions(), "/actions?item=act_pause");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    expect(await within(detail).findByText(REAUTH_SENTENCE)).toBeInTheDocument();
+    expect(detail).not.toHaveTextContent("asks for your password when needed");
+    inbox.unmount();
+    renderPanel(new FakeActions(), "/actions/prop_1");
+    expect(await screen.findByText(REAUTH_SENTENCE)).toBeInTheDocument();
+    expect(screen.queryByText(/High-risk change/)).toBeNull();
   });
 
   it("approves all only after the list was expanded, with exactly the listed actions", async () => {

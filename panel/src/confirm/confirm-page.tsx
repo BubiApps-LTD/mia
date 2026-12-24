@@ -17,6 +17,7 @@ import {
   linkFailure,
   markLinkUsed,
   reauthBody,
+  reauthMissing,
   useSessionEnded,
   useSessionEndedQuery,
 } from "@/components/human-link";
@@ -25,7 +26,7 @@ import {
   HumanPage,
   HumanSignIn,
   LinkGone,
-  ReauthField,
+  ReauthFields,
   Requester,
 } from "@/components/human-page";
 import { UtcTime } from "@/components/utc-time";
@@ -38,7 +39,7 @@ type ConfirmOutcome = components["schemas"]["ConfirmOutcome"];
 /**
  * The single-use page where the human confirms an irreversible job an agent asked for (P16.22). The link
  * alone never shows the request: without a session the panel sign-in comes first. The job runs only after
- * the password (or a TOTP code) is entered again here; the agent learns the outcome only.
+ * the password (and the authenticator code when two-factor sign-in is on) is entered again here; the agent learns the outcome only.
  */
 export function ConfirmPage({ linkId }: { linkId: string }) {
   const auth = useAuthStatus();
@@ -80,7 +81,8 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
       return data;
     },
   });
-  const [secret, setSecret] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The outcome keeps the form it answered: the link is used from then on, so a later refetch of the stale
@@ -100,8 +102,9 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
     setError(null);
-    if (secret.trim() === "") {
-      setError(totp ? "Enter your password or an authenticator code." : "Enter your password.");
+    const missing = reauthMissing(password, code, totp);
+    if (missing !== null) {
+      setError(missing);
       return;
     }
     setBusy(true);
@@ -111,10 +114,11 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
       response,
     } = await client.POST("/api/confirm/{link_id}", {
       params: { path: { link_id: linkId } },
-      body: { digest: detail.digest, ...reauthBody(secret, totp) },
+      body: { digest: detail.digest, ...reauthBody(password, code, totp) },
     });
     setBusy(false);
-    setSecret("");
+    setPassword("");
+    setCode("");
     if (data === undefined) {
       if (response.status === 401) {
         ended();
@@ -162,7 +166,13 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
         noValidate
         aria-label="Confirm the job"
       >
-        <ReauthField totp={totp} value={secret} onChange={setSecret} />
+        <ReauthFields
+          totp={totp}
+          password={password}
+          code={code}
+          onPassword={setPassword}
+          onCode={setCode}
+        />
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="destructive" disabled={busy}>

@@ -26,6 +26,7 @@ from sqlalchemy import Engine, select
 
 from mia.actions import catalog
 from mia.actions.approval import ApprovalService
+from mia.actions.guardrails import reauthentication_sentence
 from mia.actions.proposals import ActionInput, EvidenceInput, ProposalService
 from mia.actions.store import ProposalStore
 from mia.app import create_app
@@ -263,16 +264,28 @@ async def test_a_high_risk_action_needs_the_password(panel: Panel) -> None:
     assert panel.platform.entities["adset/s1"]["daily_budget"] == "48.00"
 
 
-async def test_a_totp_code_also_re_authenticates(panel: Panel) -> None:
+async def test_with_two_factor_on_an_approval_needs_the_password_and_the_code(panel: Panel) -> None:
+    """P24.51 (ADR-0044 decision (d)): with TOTP on, one factor alone is refused; both approve and apply."""
     secret = panel.post("/api/auth/totp/setup", {"password": PASSWORD}).json()["secret"]
     step = int(datetime.now(UTC).timestamp()) // 30
     assert panel.post("/api/auth/totp/enable", {"code": totp_code(secret, step)}).status_code == 204
     _allow_increase(panel)
     proposal = await panel.propose(INCREASE_C3)
     (action_id,) = [a["action_id"] for a in proposal["actions"]]
-    replay = panel.post(f"/api/actions/{action_id}/approve", {"totp_code": totp_code(secret, step)})
+    code_only = panel.post(f"/api/actions/{action_id}/approve", {"totp_code": totp_code(secret, step + 1)})
+    assert code_only.status_code == 403
+    assert "password and your authenticator code" in code_only.json()["detail"]
+    password_only = panel.post(f"/api/actions/{action_id}/approve", {"password": PASSWORD})
+    assert password_only.status_code == 403
+    assert "password and your authenticator code" in password_only.json()["detail"]
+    assert panel.platform.sent == []
+    replay = panel.post(
+        f"/api/actions/{action_id}/approve", {"password": PASSWORD, "totp_code": totp_code(secret, step)}
+    )
     assert replay.status_code == 403  # a time step is never accepted twice
-    answer = panel.post(f"/api/actions/{action_id}/approve", {"totp_code": totp_code(secret, step + 1)})
+    answer = panel.post(
+        f"/api/actions/{action_id}/approve", {"password": PASSWORD, "totp_code": totp_code(secret, step + 1)}
+    )
     assert answer.status_code == 200, answer.text
     assert answer.json()["status"] == "applied"
     assert _approvals(panel.engine)[0]["reauthenticated"] == 1
@@ -436,7 +449,8 @@ def test_guardrail_settings_are_changed_and_audited(panel: Panel) -> None:
     }
     assert toggles["set_bid_target"]["supported"] is False
     assert {limit["name"]: limit["value"] for limit in settings["limits"]}["budget_increase_per_action"] == 30
-    assert settings["reauthentication"].startswith("budget increase")
+    # P24.51: the one sentence built from REAUTH_RULES, as every screen shows it
+    assert settings["reauthentication"] == reauthentication_sentence()
 
     off = panel.put("/api/actions/settings/master-switch", {"on": False}).json()
     assert off["master_switch"] is False

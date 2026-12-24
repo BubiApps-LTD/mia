@@ -30,7 +30,7 @@ import {
   useWritesOff,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
-import { WritesOffNote } from "@/actions/writes-off";
+import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
 import { ErrorText } from "@/components/form";
 import {
   type GoneKind,
@@ -39,6 +39,7 @@ import {
   linkFailure,
   markLinkUsed,
   reauthBody,
+  reauthMissing,
   useSessionEnded,
   useSessionEndedQuery,
 } from "@/components/human-link";
@@ -47,7 +48,7 @@ import {
   HumanPage,
   HumanSignIn,
   LinkGone,
-  ReauthField,
+  ReauthFields,
   Requester,
 } from "@/components/human-page";
 import { UtcTime } from "@/components/utc-time";
@@ -231,7 +232,8 @@ function ReviewDecision({
 }) {
   const client = useApi();
   const ended = useSessionEnded();
-  const [secret, setSecret] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState(false);
@@ -257,15 +259,12 @@ function ReviewDecision({
   async function approve(event: SyntheticEvent) {
     event.preventDefault();
     setError(null);
-    if (secret.trim() === "") {
-      setError(
-        totp
-          ? "Enter your password or an authenticator code to approve."
-          : "Enter your password to approve.",
-      );
+    const missing = reauthMissing(password, code, totp);
+    if (missing !== null) {
+      setError(missing);
       return;
     }
-    const typed = reauthBody(secret, totp);
+    const typed = reauthBody(password, code, totp);
     setBusy(true);
     const {
       data,
@@ -275,12 +274,13 @@ function ReviewDecision({
       params: { path: { link_id: linkId } },
       body: {
         decision: "approve",
-        password: typed.password ?? null,
+        password: typed.password,
         totp_code: typed.totp_code ?? null,
       },
     });
     setBusy(false);
-    setSecret("");
+    setPassword("");
+    setCode("");
     if (data === undefined) {
       if (lost(response.status)) return;
       setError(errorMessage(failure, "The decision could not be recorded."));
@@ -387,7 +387,14 @@ function ReviewDecision({
         noValidate
         aria-label="Decide"
       >
-        <ReauthField totp={totp} value={secret} onChange={setSecret} />
+        <ReauthSentence />
+        <ReauthFields
+          totp={totp}
+          password={password}
+          code={code}
+          onPassword={setPassword}
+          onCode={setCode}
+        />
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         {writesOff ? <WritesOffNote /> : null}
         <div className="flex flex-wrap gap-2">
