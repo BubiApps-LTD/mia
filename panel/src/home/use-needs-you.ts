@@ -14,7 +14,7 @@ import { type NeedsYou, needsYou } from "@/home/needs-you";
  * The queries behind Needs you, read once for Home and the sidebar (the same cached queries the
  * Approvals and Connections pages use), and the one selector over them (P24.02, J-20).
  */
-export function useNeedsYou(): NeedsYou & { failed: string[] } {
+export function useNeedsYou(): NeedsYou & { failed: string[]; failedAt: number } {
   const actions = useActions("open");
   const held = useHeldWrites();
   const connections = useConnections();
@@ -30,6 +30,14 @@ export function useNeedsYou(): NeedsYou & { failed: string[] } {
     ...(openRequests.isError ? ["open requests"] : []),
     ...(unassigned.isError ? ["unassigned items"] : []),
   ];
+  // P24.48: when the latest failed read ended (0 when none failed)
+  const failedAt = Math.max(
+    0,
+    ...[actions, connections, openRequests, unassigned].map((q) =>
+      q.isError ? q.errorUpdatedAt : 0,
+    ),
+    ...held.failedAt,
+  );
   return {
     ...needsYou({
       actions: actions.data,
@@ -40,5 +48,6 @@ export function useNeedsYou(): NeedsYou & { failed: string[] } {
       campaignNames,
     }),
     failed,
+    failedAt,
   };
 }

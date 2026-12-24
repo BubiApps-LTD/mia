@@ -100,6 +100,7 @@ function NeedsYouSection({ needs }: { needs: ReturnType<typeof useNeedsYou> }) {
       <ErrorState
         title="Part of Needs you did not load"
         message={`Not loaded: ${needs.failed.join(", ")}. The rest of Home still works.`}
+        failedAt={needs.failedAt}
         onRetry={() => {
           void queryClient.refetchQueries({ type: "active" });
         }}

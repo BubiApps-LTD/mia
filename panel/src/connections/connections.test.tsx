@@ -2913,3 +2913,41 @@ describe("Sync now really syncs (P11.44)", () => {
     expect(server.sync.history?.pending).toBe(20);
   });
 });
+
+/** Rejects GETs of `path` with the browser's network TypeError while `fail(n)` holds; counts them. */
+function abortWhile(server: FakeConnections, path: string, fail: (n: number) => boolean) {
+  const seen = { count: 0 };
+  const inner = server.fetch;
+  server.fetch = async (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    if (request.method === "GET" && new URL(request.url).pathname === path) {
+      seen.count += 1;
+      if (fail(seen.count)) throw new TypeError("Failed to fetch");
+    }
+    return inner(input);
+  };
+  return seen;
+}
+
+describe("a connection read hit by a one-off network abort (P24.48)", () => {
+  // OPS-08: a connection page showed 'Couldn't load' after one cancelled request
+  it("retries a network rejection, so the connection page renders", async () => {
+    const server = new FakeConnections();
+    const seen = abortWhile(server, "/api/connections/conn-ex", (n) => n === 1);
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(seen.count).toBe(2);
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+  });
+
+  it("a read the network rejects every time says the server did not answer", async () => {
+    const server = new FakeConnections();
+    abortWhile(server, "/api/connections/conn-ex", () => true);
+    renderPanel(server, "/connections/conn-ex");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load the connection");
+    expect(alert).toHaveTextContent("The MIA server did not answer.");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+    expect(alert.querySelector("time")).not.toBeNull();
+  });
+});

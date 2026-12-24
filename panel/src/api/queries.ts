@@ -40,6 +40,13 @@ import {
   setCsrfToken,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
+import { networkRetryDelay, retryNetworkOnly } from "@/shell/reachability";
+
+/**
+ * P24.48 (GROWTH-09): the reads a page cannot show without (a project, a connection, the Data page's
+ * table, preview and freshness) retry a network rejection only; an HTTP error shows at once.
+ */
+const NETWORK_RETRY = { retry: retryNetworkOnly, retryDelay: networkRetryDelay } as const;
 
 export const AUTH_QUERY_KEY = ["auth-status"] as const;
 export const SETUP_QUERY_KEY = ["setup"] as const;
@@ -166,7 +173,8 @@ export function useProject(projectId: string, enabled = true, poll: Poll = {}) {
     ...poll,
     queryKey: projectQueryKey(projectId),
     enabled,
-    retry: false, // a missing project is shown at once; the next mount or focus asks again
+    // P24.48: a one-off network abort is retried; a missing project (404) is shown at once
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<ProjectDetail> => {
       const { data, error } = await client.GET("/api/projects/{project_id}", {
         params: { path: { project_id: projectId } },
@@ -315,6 +323,7 @@ export function useHeldWrites() {
   });
   const held: HeldWrites[] = [];
   const failed: string[] = [];
+  const failedAt: number[] = [];
   list.forEach((project, n) => {
     const read = reads[n];
     if (read?.data !== undefined) {
@@ -325,13 +334,17 @@ export function useHeldWrites() {
       });
     } else if (read?.isError === true) {
       failed.push(project.name);
+      failedAt.push(read.errorUpdatedAt);
     }
   });
   // P24.34: without the project list no held read ran, so the held edits are unknown, not none
   const unknown = projects.isError && projects.data === undefined;
-  if (unknown) failed.push("the project list");
+  if (unknown) {
+    failed.push("the project list");
+    failedAt.push(projects.errorUpdatedAt);
+  }
   const loading = projects.isPending || reads.some((r) => r.isPending);
-  return { held, failed, loading, unknown };
+  return { held, failed, failedAt, loading, unknown };
 }
 
 export function useMemorySearch(projectId: string, query: string) {
@@ -398,7 +411,7 @@ export function useConnection(connectionId: string, enabled = true) {
   return useQuery({
     queryKey: connectionQueryKey(connectionId),
     enabled,
-    retry: false,
+    ...NETWORK_RETRY,
     refetchInterval: (query) =>
       syncing(query.state.data === undefined ? undefined : [query.state.data.connection])
         ? SYNC_POLL_MS
@@ -464,7 +477,7 @@ export function useDataTable(table: string | null) {
   return useQuery({
     queryKey: [...DATA_QUERY_KEY, "table", table] as const,
     enabled: table !== null,
-    retry: false,
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<TableDetail> => {
       const { data, error } = await client.GET("/api/data/tables/{table}", {
         params: { path: { table: table ?? "" } },
@@ -484,7 +497,7 @@ export function useTablePreview(table: string | null, project: string, limit: nu
   return useQuery({
     queryKey: [...DATA_QUERY_KEY, "preview", table, project, limit] as const,
     enabled: table !== null,
-    retry: false,
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<QueryRows> => {
       const { data, error } = await client.GET("/api/data/tables/{table}/preview", {
         params: { path: { table: table ?? "" }, query: { project, limit } },
@@ -500,7 +513,7 @@ export function useDataFreshness(project: string) {
   const client = useApi();
   return useQuery({
     queryKey: [...DATA_QUERY_KEY, "freshness", project] as const,
-    retry: false,
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<DataFreshness> => {
       const { data, error } = await client.GET("/api/data/freshness", {
         params: { query: { project } },

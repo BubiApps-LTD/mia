@@ -961,3 +961,55 @@ describe("assigned parts on a source row (P24.05, X-06)", () => {
     expect(partsSummary([])).toBeNull();
   });
 });
+
+/** Rejects requests to `path` with the browser's network TypeError while `fail(n)` holds; counts them. */
+function abortWhile(server: FakeProjects, path: string, fail: (n: number) => boolean) {
+  const seen = { count: 0 };
+  const inner = server.fetch;
+  server.fetch = async (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    if (request.method === "GET" && new URL(request.url).pathname === path) {
+      seen.count += 1;
+      if (fail(seen.count)) throw new TypeError("Failed to fetch");
+    }
+    return inner(input);
+  };
+  return seen;
+}
+
+describe("a project read hit by a one-off network abort (P24.48)", () => {
+  // OPS-06, XF-04: the project page showed the browser's 'Failed to fetch' after one cancelled request
+  it("retries a network rejection, so the project renders", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", []);
+    const seen = abortWhile(server, "/api/projects/p-1", (n) => n === 1);
+    renderPanel(server, "/projects/p-1");
+    await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
+    expect(seen.count).toBe(2);
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+  });
+
+  it("a read the network rejects every time says the server did not answer, never 'Failed to fetch'", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", []);
+    abortWhile(server, "/api/projects/p-1", () => true);
+    renderPanel(server, "/projects/p-1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load the project");
+    expect(alert).toHaveTextContent("The MIA server did not answer.");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+    expect(alert.querySelector("time")).not.toBeNull();
+    expect(within(alert).getByRole("link", { name: "Server logs (errors)" })).toHaveAttribute(
+      "href",
+      "/settings/logs?level=ERROR",
+    );
+  });
+
+  it("a missing project errors after one request", async () => {
+    const server = new FakeProjects();
+    const seen = abortWhile(server, "/api/projects/p-9", () => false);
+    renderPanel(server, "/projects/p-9");
+    expect(await screen.findByRole("alert")).toHaveTextContent("project p-9 does not exist");
+    expect(seen.count).toBe(1);
+  });
+});

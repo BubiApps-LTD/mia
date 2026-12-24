@@ -106,7 +106,8 @@ export function ConnectionPage({ connectionId }: { connectionId: string }) {
         <h1 className="text-2xl font-semibold">Connection</h1>
         <ErrorState
           title="Couldn't load the connection"
-          message={connection.error.message}
+          error={connection.error}
+          failedAt={connection.errorUpdatedAt}
           onRetry={() => {
             void connection.refetch();
           }}

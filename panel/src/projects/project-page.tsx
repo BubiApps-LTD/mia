@@ -89,7 +89,8 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
         <h1 className="text-2xl font-semibold">Project</h1>
         <ErrorState
           title="Couldn't load the project"
-          message={project.error.message}
+          error={project.error}
+          failedAt={project.errorUpdatedAt}
           onRetry={() => {
             void project.refetch();
           }}

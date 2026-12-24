@@ -996,3 +996,52 @@ describe("data page: no connection claim before the connections load (P24.34)", 
     expect(fresh).not.toHaveTextContent("no connection");
   });
 });
+
+/**
+ * Fetch that rejects the first `times` requests to `path` with the browser's network TypeError (a
+ * one-off abort such as net::ERR_NETWORK_CHANGED), and counts every request to that path.
+ */
+function abortFirst(server: FakeData, path: string, times: number) {
+  const seen = { count: 0 };
+  const inner = server.fetch;
+  server.fetch = async (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    if (new URL(request.url).pathname === path) {
+      seen.count += 1;
+      if (seen.count <= times) throw new TypeError("Failed to fetch");
+    }
+    return inner(input);
+  };
+  return seen;
+}
+
+describe("data page: a one-off network abort is retried (P24.48)", () => {
+  // GROWTH-09: Freshness showed 'Couldn't load' because the browser cancelled one request
+  it("a freshness read rejected once by the network renders the feeds", async () => {
+    const server = new FakeData();
+    const seen = abortFirst(server, "/api/data/freshness", 1);
+    renderPanel(server, "/data?tab=freshness");
+    await screen.findByRole("table", { name: /^Data feeds/ });
+    expect(seen.count).toBe(2);
+    expect(screen.queryByText("Couldn't load freshness")).toBeNull();
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+  });
+
+  it("an HTTP 500 shows the error after exactly one request", async () => {
+    const server = new FakeData();
+    server.broken.add("/api/data/freshness");
+    const seen = abortFirst(server, "/api/data/freshness", 0);
+    renderPanel(server, "/data?tab=freshness");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load freshness");
+    expect(alert).toHaveTextContent("the server failed");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(within(alert).getByRole("link", { name: "Server logs (errors)" })).toHaveAttribute(
+      "href",
+      "/settings/logs?level=ERROR",
+    );
+    expect(alert).toHaveTextContent(/Failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+    expect(alert.querySelector("time")).not.toBeNull();
+    expect(seen.count).toBe(1);
+  });
+});

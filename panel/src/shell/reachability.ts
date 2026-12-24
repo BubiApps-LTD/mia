@@ -54,6 +54,20 @@ export function isNetworkError(error: unknown): boolean {
   return error instanceof TypeError;
 }
 
+/**
+ * The `retry` of a read that should not wait on a real error (P24.48, GROWTH-09): a network rejection
+ * (a request the browser cancelled, such as net::ERR_NETWORK_CHANGED) is tried twice more; an HTTP
+ * error such as a 404 or a 500 is an answer and shows at once. Same-origin re-reads only (U-05).
+ */
+export function retryNetworkOnly(failureCount: number, error: Error): boolean {
+  return isNetworkError(error) && failureCount < 2;
+}
+
+/** The pause before a network retry: short, because a one-off abort answers on the next try. */
+export function networkRetryDelay(attempt: number): number {
+  return Math.min(250 * 2 ** attempt, 2_000);
+}
+
 export const ReachabilityContext = createContext<Reachability>(createReachability());
 
 export function useReachability(): ReachabilityState {

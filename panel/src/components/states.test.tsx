@@ -20,6 +20,7 @@ import {
   within,
 } from "@testing-library/react";
 import { PlugIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "@/api/client";
@@ -143,10 +144,22 @@ describe("loading: a skeleton only after 300 ms", () => {
   });
 });
 
+/** Renders a node inside a router: the error state links to the server logs (P24.48). */
+async function renderRouted(node: ReactNode) {
+  const root = createRootRoute({ component: () => node });
+  const router = createRouter({
+    routeTree: root,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  const result = render(<RouterProvider router={router} />);
+  await screen.findByRole("alert");
+  return result;
+}
+
 describe("error and empty states", () => {
   it("an error says what happened and retries", async () => {
     const refetch = vi.fn();
-    render(
+    await renderRouted(
       <QueryFallback
         query={{
           data: undefined,
@@ -166,8 +179,8 @@ describe("error and empty states", () => {
     await expectAccessible();
   });
 
-  it("says the server did not answer for a network failure, never the browser's 'Failed to fetch' (P24.35)", () => {
-    render(
+  it("says the server did not answer for a network failure, never the browser's 'Failed to fetch' (P24.35)", async () => {
+    await renderRouted(
       <QueryFallback
         query={{
           data: undefined,
@@ -182,6 +195,33 @@ describe("error and empty states", () => {
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Couldn't load connections");
     expect(alert).toHaveTextContent("The MIA server did not answer.");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+  });
+
+  // P24.48 (OPS-06, XF-04): every failed read shows when it failed, Retry and the server's error lines
+  it("a failed read shows its time, Retry and a link to the server's error logs", async () => {
+    await renderRouted(
+      <QueryFallback
+        query={{
+          data: undefined,
+          error: new TypeError("Failed to fetch"),
+          errorUpdatedAt: Date.parse("2026-12-21T14:11:00Z"),
+          isError: true,
+          fetchStatus: "idle",
+          refetch: vi.fn(),
+        }}
+        label="connections"
+      />,
+    );
+    const alert = await screen.findByRole("alert");
+    const time = alert.querySelector("time");
+    expect(time).toHaveAttribute("dateTime", "2026-12-21T14:11:00.000Z");
+    expect(alert).toHaveTextContent("Failed at 2026-12-21 14:11 UTC");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(within(alert).getByRole("link", { name: "Server logs (errors)" })).toHaveAttribute(
+      "href",
+      "/settings/logs?level=ERROR",
+    );
     expect(alert).not.toHaveTextContent("Failed to fetch");
   });
 

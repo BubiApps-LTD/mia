@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { ErrorComponent, type ErrorComponentProps } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { ErrorState, LoadingState } from "@/components/states";
 import { PageChunkError, pageReload } from "@/shell/lazy-page";
@@ -14,11 +15,14 @@ export function PagePending() {
 
 /** A page whose chunk failed to load: the error state with Reload. Any other error keeps the router's. */
 export function PageError({ error }: ErrorComponentProps) {
+  // P24.48: the time the page failed; the error comes once, so the first render's time is it
+  const [failedAt] = useState(Date.now);
   if (!(error instanceof PageChunkError)) return <ErrorComponent error={error} />;
   return (
     <ErrorState
       title="This page couldn't load"
       message="MIA may have been updated since this tab was opened. Reload to get the current version."
+      failedAt={failedAt}
       onRetry={() => {
         pageReload.reload();
       }}

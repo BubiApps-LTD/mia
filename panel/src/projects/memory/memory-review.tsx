@@ -84,7 +84,8 @@ export function MemoryReview({
             {proposals.isError ? (
               <ErrorState
                 title="The held agent writes could not be read again"
-                message={proposals.error.message}
+                error={proposals.error}
+                failedAt={proposals.errorUpdatedAt}
                 onRetry={() => void proposals.refetch()}
               />
             ) : null}
@@ -731,7 +732,8 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
       {read.isError ? (
         <ErrorState
           title="The note was not read"
-          message={read.error.message}
+          error={read.error}
+          failedAt={read.errorUpdatedAt}
           onRetry={() => {
             void read.refetch();
           }}

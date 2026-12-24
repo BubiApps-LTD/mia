@@ -23,7 +23,8 @@ function SetupGate({ children }: { children: ReactNode }) {
     return (
       <ErrorState
         title="Couldn't load the panel"
-        message={setup.error.message}
+        error={setup.error}
+        failedAt={setup.errorUpdatedAt}
         onRetry={() => {
           void setup.refetch();
         }}

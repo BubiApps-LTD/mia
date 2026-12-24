@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { UseQueryResult } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import { RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -16,6 +17,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { UtcTime } from "@/components/utc-time";
 import { useDelayedFlag } from "@/hooks/use-delayed-flag";
 import { queryErrorText } from "@/lib/query-error";
 import { cn } from "@/lib/utils";
@@ -23,7 +25,8 @@ import { cn } from "@/lib/utils";
 // The shared empty, loading and error states of every page (P13.13, design-mobbin §2.11):
 // - Loading: a skeleton shaped like the content, shown only after 300 ms so a fast answer never
 //   flashes; never a full-page spinner.
-// - Error: what happened + Retry, in a danger callout. Errors are never toasts.
+// - Error: what happened, when (P24.48) + Retry and the server logs, in a danger callout. Errors are
+//   never toasts.
 // - Empty: an icon tile, a title, one or two sentences and two to four next steps, the agent line first
 //   (P24.08).
 
@@ -88,33 +91,56 @@ export function LoadingState({
 }
 
 /**
- * An inline error: what happened, then Retry when the request can be repeated. `retryLabel` names the
- * action when it is not a plain retry (a page chunk that failed to load offers Reload, P24.17).
+ * An inline error: what happened, when, then Retry when the request can be repeated. `retryLabel`
+ * names the action when it is not a plain retry (a page chunk that failed to load offers Reload,
+ * P24.17). A failed read (P24.48) passes its `error`, whose sentence comes from `queryErrorText` (the
+ * browser's 'Failed to fetch' reads as the server not answering), and its `failedAt`
+ * (`query.errorUpdatedAt`): the block then shows 'Failed at <UTC time>' and a link to the server's
+ * error lines beside Retry. A composed `message` replaces the error's sentence.
  */
 export function ErrorState({
   title,
   message,
+  error,
+  failedAt,
   onRetry,
   retryLabel = "Retry",
   className,
 }: {
   title: string;
-  message: string;
+  message?: string;
+  error?: Error | null;
+  failedAt?: number;
   onRetry?: () => void;
   retryLabel?: string;
   className?: string;
 }) {
+  const logs = error !== undefined;
   return (
     <Alert variant="destructive" data-state="error" className={className}>
       <TriangleAlertIcon aria-hidden="true" />
       <AlertTitle>{title}</AlertTitle>
       <AlertDescription className="space-y-2">
-        <p>{message}</p>
-        {onRetry === undefined ? null : (
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            <RotateCwIcon aria-hidden="true" />
-            {retryLabel}
-          </Button>
+        <p>{message ?? queryErrorText(error)}</p>
+        {failedAt === undefined || failedAt <= 0 ? null : (
+          <p>
+            Failed at <UtcTime value={new Date(failedAt).toISOString()} />
+          </p>
+        )}
+        {onRetry === undefined && !logs ? null : (
+          <div className="flex flex-wrap items-center gap-3">
+            {onRetry === undefined ? null : (
+              <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+                <RotateCwIcon aria-hidden="true" />
+                {retryLabel}
+              </Button>
+            )}
+            {logs ? (
+              <Link to="/settings/logs" search={{ level: "ERROR" }} className="text-sm underline">
+                Server logs (errors)
+              </Link>
+            ) : null}
+          </div>
         )}
       </AlertDescription>
     </Alert>
@@ -183,6 +209,8 @@ export function EmptyState({
 /** A query's state; `refetch` only needs to start a reload, so a paged query fits too (P24.21). */
 type QueryLike<T> = Pick<UseQueryResult<T>, "data" | "error" | "isError" | "fetchStatus"> & {
   refetch: () => Promise<unknown>;
+  /** When the last failure ended, ms since the epoch (0 before any); shown as 'Failed at …' (P24.48). */
+  errorUpdatedAt?: number;
 };
 
 /**
@@ -206,7 +234,8 @@ export function QueryFallback<T>({
     return (
       <ErrorState
         title={`Couldn't load ${label}`}
-        message={queryErrorText(query.error)}
+        error={query.error}
+        {...(query.errorUpdatedAt === undefined ? {} : { failedAt: query.errorUpdatedAt })}
         onRetry={() => {
           void query.refetch();
         }}
