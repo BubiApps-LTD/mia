@@ -9,6 +9,7 @@ revision's ``downgrade`` only raises, and a database newer than this code stops 
 """
 
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Final
 
@@ -23,6 +24,10 @@ from mia.state.db import create_state_engine, state_path, take_transaction_contr
 
 _PACKAGED: Final = Path(__file__).resolve().parents[1] / "_migrations"
 _SOURCE: Final = Path(__file__).resolve().parents[2] / "migrations"
+# Alembic's ``context`` is one module proxy per process, installed and deleted around each run: two upgrades
+# overlapping in one process (a demo load's thread and the app's startup) broke each other with
+# ``KeyError: 'config'``, so one process runs one upgrade at a time (P24 review r2)
+_UPGRADE_LOCK: Final = threading.Lock()
 
 
 class MigrationError(RuntimeError):
@@ -65,7 +70,7 @@ def upgrade_engine(engine: Engine) -> None:
             f"state.sqlite is at revision {current}, which this version does not know; "
             "migrations are forward-only, so run a MIA version at least as new as the one that wrote it"
         )
-    with engine.connect() as conn:
+    with _UPGRADE_LOCK, engine.connect() as conn:
         command.upgrade(_config(conn), "head")
 
 
