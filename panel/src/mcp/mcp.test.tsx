@@ -318,6 +318,47 @@ async function createToken(name: string) {
 }
 
 describe("Agents page (P13.11)", () => {
+  // Regression (P25.16): the API returned the VS Code `code --add-mcp` line but the Connect tab had no
+  // VS Code client, so after setup the line the quick start promises could not be copied anywhere.
+  it("offers VS Code and fills its code --add-mcp line with the new token (P25.16)", async () => {
+    renderPanel(new FakeMcp());
+    await choose("VS Code");
+    expect(screen.getByLabelText("Token name")).toHaveValue("VS Code on this computer");
+    const steps = await screen.findByRole("list", { name: "VS Code steps" });
+    expect(within(steps).getByRole("region", { name: "VS Code command" })).toHaveTextContent(
+      TOKEN_PLACEHOLDER,
+    );
+    expect(screen.getByRole("button", { name: "Copy VS Code command" })).toBeDisabled();
+
+    await createToken("editor");
+    const command =
+      `code --add-mcp '{"name":"mia","type":"http","url":"http://127.0.0.1:8790/mcp",` +
+      `"headers":{"Authorization":"Bearer ${SECRET}"}}'`;
+    expect(screen.getByRole("region", { name: "VS Code command" })).toHaveTextContent(command);
+    fireEvent.click(screen.getByRole("button", { name: "Copy VS Code command" }));
+    await waitFor(() => {
+      expect(copied).toEqual([command]);
+    });
+    // the argument is one shell word holding the server JSON the backend's `client_snippets` sends
+    const arg = command.slice("code --add-mcp '".length, -1);
+    expect(JSON.parse(arg)).toEqual({
+      name: "mia",
+      type: "http",
+      url: LOCAL,
+      headers: { Authorization: `Bearer ${SECRET}` },
+    });
+  });
+
+  it("quotes a VS Code argument that holds a single quote, like shlex.quote (P25.16)", () => {
+    const text =
+      clientSteps("vscode", { endpoint: "https://mia.example/it's/mcp", token: "mia_t" })[0]
+        ?.code?.[0]?.text ?? "";
+    expect(text.startsWith("code --add-mcp '")).toBe(true);
+    expect(text).toContain(`it'"'"'s`);
+    expect(placeFor("vscode", null)).toBe("server");
+    expect(placeFor("vscode", "https://mia.example")).toBe("remote");
+  });
+
   it("has the two tabs and opens on Connect your agent", async () => {
     renderPanel(new FakeMcp());
     // P24.06 (ADR-0060): the page carries the sidebar's label
@@ -353,7 +394,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
       within(clients)
         .getAllByRole("radio")
         .map((r) => r.parentElement?.textContent),
-    ).toEqual(["Claude Desktop", "Claude Code", "Codex", "ChatGPT", "Cursor", "Other"]);
+    ).toEqual(["Claude Desktop", "Claude Code", "Codex", "ChatGPT", "Cursor", "VS Code", "Other"]);
   });
 
   // Regression (P20.04, X-26): the first screen paired Claude Desktop with "On this server" and showed an
@@ -566,6 +607,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
       "codex",
       "chatgpt",
       "cursor",
+      "vscode",
       "other",
     ] as const) {
       const steps = clientSteps(client, ctx);
@@ -1085,7 +1127,14 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
     expect(prompt).not.toContain(SECRET);
     expect(prompt).not.toMatch(TOKEN_SHAPE);
     expect(handOverPrompt("chatgpt", "https://mia.example/mcp")).toContain("Client: ChatGPT");
-    for (const client of ["claude_desktop", "claude_code", "codex", "cursor", "other"] as const)
+    for (const client of [
+      "claude_desktop",
+      "claude_code",
+      "codex",
+      "cursor",
+      "vscode",
+      "other",
+    ] as const)
       expect(handOverPrompt(client, LOCAL)).not.toMatch(/mia_/);
   });
 });

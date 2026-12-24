@@ -26,13 +26,14 @@ export const CLIENTS = [
   { id: "codex", label: "Codex" },
   { id: "chatgpt", label: "ChatGPT" },
   { id: "cursor", label: "Cursor" },
+  { id: "vscode", label: "VS Code" },
   { id: "other", label: "Other" },
 ] as const;
 
 export type ClientId = (typeof CLIENTS)[number]["id"];
 
 /** Clients that normally run on the owner's own computer, not on the server (P13.27, R-11). */
-export const DESKTOP_CLIENTS: readonly ClientId[] = ["claude_desktop", "cursor"];
+export const DESKTOP_CLIENTS: readonly ClientId[] = ["claude_desktop", "cursor", "vscode"];
 
 /** The places a client can run: ChatGPT connects from the internet, so only from another computer. */
 export function placesFor(client: ClientId): (typeof PLACES)[number][] {
@@ -230,6 +231,32 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
         {
           title: "Check the connection",
           text: "Open Cursor Settings → MCP and see mia with a green dot and its tools listed.",
+          check: true,
+        },
+      ];
+    case "vscode":
+      // P25.16: the same `code --add-mcp` line the backend's `client_snippets` returns as `vscode`
+      return [
+        {
+          title: "Add MIA to VS Code",
+          text: "Run this in a terminal on the computer with VS Code. It adds MIA to your VS Code user profile.",
+          code: [
+            {
+              label: "VS Code command",
+              text: `code --add-mcp ${shellQuote(
+                JSON.stringify({
+                  name: "mia",
+                  type: "http",
+                  url: ctx.endpoint,
+                  headers: { Authorization: `Bearer ${token}` },
+                }),
+              )}`,
+            },
+          ],
+        },
+        {
+          title: "Check the connection",
+          text: "In VS Code, run MCP: List Servers from the Command Palette and see mia running.",
           check: true,
         },
       ];
