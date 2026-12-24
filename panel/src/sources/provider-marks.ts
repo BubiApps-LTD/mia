@@ -66,7 +66,7 @@ export type ProviderMarkEntry =
       file: string;
       variant: "colour" | "black" | "white";
       source: MarkSource;
-      /** The file is an app icon or already carries its clear space, so it fills the whole tile. */
+      /** The file is an app icon or already carries its clear space, so it is shown at 28 px (under MIA's 32 px mark). */
       fill?: boolean;
     }
   | { kind: "text"; name: string; short: string; reason: string };

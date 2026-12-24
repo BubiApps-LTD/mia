@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { BrandLogo } from "@/components/brand-logo";
 import { expectAccessible } from "@/test/axe";
 
 import { ProviderMark } from "./provider-mark";
@@ -171,6 +172,39 @@ describe("ProviderMark", () => {
       expect(tile.className).toContain("border-border");
       expect(tile.className).toContain("size-10");
     }
+  });
+
+  it("keeps every vendor file, a filling one too, smaller than MIA's own mark and inside its tile (P23.06)", () => {
+    // Tailwind's size-N is N x 4 px; the tile's 1 px border leaves 38 px inside the 40 px tile.
+    const px = (className: string): number => {
+      const sizes = [...className.matchAll(/(?:^|\s)size-(\d+)(?=\s|$)/g)].map((m) => Number(m[1]));
+      expect(sizes, className).toHaveLength(1);
+      return (sizes[0] as number) * 4;
+    };
+    const { container: logo } = render(<BrandLogo variant="mark" />);
+    const miaMark = px((logo.querySelector("img") as HTMLImageElement).className);
+    expect(miaMark).toBe(32);
+    const vendors = entries.filter(([, m]) => m.kind === "vendor").map(([id]) => id);
+    const fills = vendors.filter((id) => {
+      const mark = resolveMark(id);
+      return mark.kind === "vendor" && mark.fill;
+    });
+    expect(fills).toEqual(expect.arrayContaining(["tiktok_ads", "applovin_max", "superwall"]));
+    const { container } = render(
+      <div>
+        {vendors.map((id) => (
+          <ProviderMark key={id} provider={id} />
+        ))}
+      </div>,
+    );
+    const imgs = [...container.querySelectorAll("img")];
+    expect(imgs).toHaveLength(vendors.length);
+    imgs.forEach((img, i) => {
+      const id = vendors[i] as ProviderId;
+      const size = px(img.className);
+      expect(size, id).toBeLessThan(miaMark);
+      expect(size, id).toBeLessThanOrEqual(38);
+    });
   });
 
   it("shows a text tile with its short form and the full name as accessible name", async () => {

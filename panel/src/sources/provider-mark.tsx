@@ -19,11 +19,12 @@ const TILE =
 
 /**
  * A source on the one 40 px tile (P23.03, ADR-0057). A vendor file is an `<img>` of the delivered
- * file, never masked, tinted, filtered, transformed or animated: a mark at 20 px, or the whole tile
- * for an app icon or a file that carries its own clear space. A text tile has the same size and
+ * file, never masked, tinted, filtered, transformed or animated: a mark at 20 px, or 28 px for an app
+ * icon or a file that carries its own clear space, so even a filling file stays under the 32 px MIA
+ * mark and inside the tile's border (P23.06). A text tile has the same size and
  * border and shows the short form (two letters at 14 px) in MIA's type, with the full name as its
  * accessible name; App Store Connect and Apple Ads are always text tiles, and every source is one
- * when the source-marks flag says text. A 40 px tile is never larger than MIA's own mark.
+ * when the source-marks flag says text. No vendor file is shown larger than MIA's own mark.
  */
 export function ProviderMark({ provider, label = false, className, title }: ProviderMarkProps) {
   const mark = resolveMark(provider);
@@ -42,7 +43,7 @@ export function ProviderMark({ provider, label = false, className, title }: Prov
       <img
         src={mark.url}
         alt=""
-        className={cn("object-contain", mark.fill ? "size-10" : "size-5")}
+        className={cn("object-contain", mark.fill ? "size-7" : "size-5")}
       />
     </span>
   );
