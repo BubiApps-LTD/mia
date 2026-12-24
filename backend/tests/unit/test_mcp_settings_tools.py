@@ -96,8 +96,11 @@ async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> No
     # settings_get is the panel's page, without key bytes; it names the rotate command
     got = await _data(site, ADMIN_ALL, "settings_get", {})
     panel = site.get("/api/settings").json()
-    for part in ("public_url", "backups", "retention", "security", "update_check", "about"):
+    for part in ("public_url", "backups", "retention", "security", "update_check", "about", "outbound"):
         assert got[part] == panel[part], part
+    # P24.41: the same outbound list as the panel's System & security card
+    assert [row["source"] for row in got["outbound"]] == ["ecb_fx", "update_check"]
+    assert got["outbound"][1]["hosts"] == ["api.github.com"]
     assert got["security"]["master_key"]["rotate_command"].startswith("docker exec mia mia rotate-key")
     material = site.app.state.master_key.key.material()  # type: ignore[attr-defined]
     text = json.dumps(got)

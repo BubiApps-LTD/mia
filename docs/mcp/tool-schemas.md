@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 492,444 bytes, about 164,148 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 493,629 bytes, about 164,543 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -22942,6 +22942,82 @@ Context cost: `tools/list`: 492,444 bytes, about 164,148 tokens (measured 2026-1
         "title": "MasterKeyInfo",
         "type": "object"
       },
+      "OutboundRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "at"
+        ],
+        "title": "OutboundRefusal",
+        "type": "object"
+      },
+      "OutboundSource": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "connections": {
+            "title": "Connections",
+            "type": "integer"
+          },
+          "last_pull_finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull Finished At"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/$defs/OutboundRefusal"
+            },
+            "title": "Refused",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "display_name",
+          "hosts",
+          "connections",
+          "last_pull_finished_at",
+          "on",
+          "refused"
+        ],
+        "title": "OutboundSource",
+        "type": "object"
+      },
       "PublicUrlSettings": {
         "additionalProperties": false,
         "properties": {
@@ -23143,6 +23219,14 @@ Context cost: `tools/list`: 492,444 bytes, about 164,148 tokens (measured 2026-1
       "about": {
         "$ref": "#/$defs/AboutInfo",
         "description": "Version, license, data folder, state and lake versions."
+      },
+      "outbound": {
+        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41).",
+        "items": {
+          "$ref": "#/$defs/OutboundSource"
+        },
+        "title": "Outbound",
+        "type": "array"
       }
     },
     "required": [
@@ -23152,7 +23236,8 @@ Context cost: `tools/list`: 492,444 bytes, about 164,148 tokens (measured 2026-1
       "retention",
       "security",
       "update_check",
-      "about"
+      "about",
+      "outbound"
     ],
     "title": "SettingsGetResult",
     "type": "object"

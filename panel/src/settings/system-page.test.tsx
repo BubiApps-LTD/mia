@@ -8,6 +8,7 @@ import {
   createApiClient,
   type DoctorReport,
   getCsrfToken,
+  type OutboundSource,
   type SessionInfo,
   setCsrfToken,
   type SettingsState,
@@ -41,6 +42,35 @@ class FakeSystem {
       { name: "ECB exchange rates", status: "warn", detail: "the newest fixing is 5 days old" },
     ],
   };
+  outbound: OutboundSource[] = [
+    {
+      source: "ecb_fx",
+      display_name: "ECB exchange rates (built-in)",
+      hosts: ["data-api.ecb.europa.eu"],
+      connections: 1,
+      last_pull_finished_at: "2026-12-22T06:00:00Z",
+      on: true,
+      refused: [],
+    },
+    {
+      source: "revenuecat",
+      display_name: "RevenueCat",
+      hosts: ["api.revenuecat.com", "storage.googleapis.com"],
+      connections: 1,
+      last_pull_finished_at: "2026-12-21T08:00:00Z",
+      on: true,
+      refused: [],
+    },
+    {
+      source: "update_check",
+      display_name: "Update check",
+      hosts: ["api.github.com"],
+      connections: 0,
+      last_pull_finished_at: null,
+      on: false,
+      refused: [],
+    },
+  ];
   switchHistory: WriteSettings["switch_history"] = [];
   masterSwitch = false;
   sessions: SessionInfo[] = [
@@ -103,6 +133,7 @@ class FakeSystem {
         open_file_limit: 65536,
         open_file_warning: null,
       },
+      outbound: this.outbound,
     };
   }
 
@@ -342,5 +373,51 @@ describe("System & security page (P24.09)", () => {
     await region("Installation report");
     await screen.findByText("Not backed up");
     await expectAccessible();
+  });
+});
+
+describe("Outbound calls (P24.41)", () => {
+  it("lists each source's allowed hosts, the update check, and None blocked", async () => {
+    renderPage(new FakeSystem());
+    const card = await region("Outbound calls");
+    expect(card).toHaveAttribute("id", "outbound");
+    expect(
+      within(card).getByText(
+        "MIA calls only these hosts. Every call goes through the source's allowlist; a call to any other host is blocked.",
+      ),
+    ).toBeInTheDocument();
+    const table = within(card).getByRole("table", { name: "Allowed hosts per source" });
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(headers).toEqual(["Source", "Allowed hosts", "Last sync finished", "Blocked calls"]);
+    const rc = within(table).getByText("RevenueCat").closest("tr");
+    expect(rc).not.toBeNull();
+    expect(within(rc as HTMLElement).getByText("api.revenuecat.com")).toBeInTheDocument();
+    expect(within(rc as HTMLElement).getByText("2026-12-21 08:00 UTC")).toBeInTheDocument();
+    expect(within(rc as HTMLElement).getByText("None")).toBeInTheDocument();
+    const update = within(table).getByText("Update check").closest("tr") as HTMLElement;
+    expect(within(update).getByText("api.github.com")).toBeInTheDocument();
+    expect(within(update).getByText("· Off", { exact: false })).toBeInTheDocument();
+    expect(within(update).getByText("None yet")).toBeInTheDocument();
+    expect(card.textContent).not.toMatch(/last call/i);
+    await expectAccessible(card);
+  });
+
+  it("names a blocked call and links to its connection", async () => {
+    const server = new FakeSystem();
+    server.outbound = server.outbound.map((row) =>
+      row.source === "revenuecat"
+        ? { ...row, refused: [{ connection_id: "rc-1", at: "2026-12-22T09:30:00Z" }] }
+        : row,
+    );
+    renderPage(server);
+    const card = await region("Outbound calls");
+    const rc = within(card).getByText("RevenueCat").closest("tr") as HTMLElement;
+    expect(within(rc).getByText("Host not allowed")).toBeInTheDocument();
+    const link = within(rc).getByRole("link", { name: /Blocked/ });
+    expect(link).toHaveAttribute("href", "/connections/rc-1");
+    expect(link.textContent).toContain("2026-12-22 09:30 UTC");
+    expect(rc.querySelector('[data-system-state="warn"]')).not.toBeNull();
   });
 });

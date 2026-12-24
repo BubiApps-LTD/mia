@@ -4585,6 +4585,30 @@ export interface components {
             /** Requests */
             requests: components["schemas"]["OpenRequest"][];
         };
+        /** OutboundRefusal */
+        OutboundRefusal: {
+            /** At */
+            at: string;
+            /** Connection Id */
+            connection_id: string;
+        };
+        /** OutboundSource */
+        OutboundSource: {
+            /** Connections */
+            connections: number;
+            /** Display Name */
+            display_name: string;
+            /** Hosts */
+            hosts: string[];
+            /** Last Pull Finished At */
+            last_pull_finished_at: string | null;
+            /** On */
+            on: boolean;
+            /** Refused */
+            refused: components["schemas"]["OutboundRefusal"][];
+            /** Source */
+            source: string;
+        };
         /** PasswordChange */
         PasswordChange: {
             /** Current Password */
@@ -5039,6 +5063,8 @@ export interface components {
         SettingsState: {
             about: components["schemas"]["AboutInfo"];
             backups: components["schemas"]["BackupSettings"];
+            /** Outbound */
+            outbound: components["schemas"]["OutboundSource"][];
             public_url: components["schemas"]["PublicUrlSettings"];
             retention: components["schemas"]["RetentionSettings"];
             security: components["schemas"]["SecuritySettings"];

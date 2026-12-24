@@ -6,9 +6,18 @@ import { useSettings } from "@/api/queries";
 import { QueryState } from "@/components/states";
 import { ErrorText } from "@/components/form";
 
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({
+  title,
+  id,
+  children,
+}: {
+  title: string;
+  id?: string;
+  children: ReactNode;
+}) {
   return (
     <section
+      id={id}
       aria-label={title}
       className="space-y-3 rounded-lg border border-border bg-card p-4 [&_form]:max-w-[30rem]"
     >

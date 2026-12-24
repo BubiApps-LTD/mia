@@ -358,7 +358,7 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 - [x] **P24.38 — Settings uses one term for two-factor sign-in and one place for sessions; Home gets a System line.** Spec: [polish](docs/product/public-readiness-panel-polish-tasks.md#p2438). Kaynak: panel hakem turu. Kritik yol.
 - [x] **P24.39 — The Backups page tells the real schedule and the next backup time and has Back up now.** Spec: [polish](docs/product/public-readiness-panel-polish-tasks.md#p2439). Kaynak: panel hakem turu. Kritik yol.
 - [x] ⛓P24.38 **P24.40 — The installation report carries its check time; the ports row leads with the panel's address.** Spec: [polish](docs/product/public-readiness-panel-polish-tasks.md#p2440). Kaynak: panel hakem turu. Kritik yol.
-- [ ] ⛓P24.40 **P24.41 — System & security shows the outbound hosts per source; `settings_get` returns the same list.** Spec: [polish](docs/product/public-readiness-panel-polish-tasks.md#p2441). Kaynak: panel hakem turu. Kritik yol.
+- [x] ⛓P24.40 **P24.41 — System & security shows the outbound hosts per source; `settings_get` returns the same list.** Spec: [polish](docs/product/public-readiness-panel-polish-tasks.md#p2441). Kaynak: panel hakem turu. Kritik yol.
 - [ ] **P24.42 — An access token can be created with an expiry from every create path.** Spec: [polish](docs/product/public-readiness-panel-polish-tasks.md#p2442). Kaynak: panel hakem turu. Kritik yol.
 - [ ] **P24.43 — Guardrails, the source catalog and the demo agree on which ad platforms this version writes to.** Spec: [polish](docs/product/public-readiness-panel-polish-tasks.md#p2443). Kaynak: panel hakem turu. Kritik yol.
 

@@ -433,7 +433,8 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "all-projects token) only adds patterns: removing one is the human's step on the page it returns.",
         "- After a warehouse run, `unassigned_list` shows data of no project with the reason (all-projects "
         "token); `unassigned_assign` (scope `configure`) gives a part to a project for the next run.",
-        "- `settings_get` (scope `admin`, all-projects token) reads the Settings page; `settings_set` "
+        "- `settings_get` (scope `admin`, all-projects token) reads the Settings page, with `outbound`: the "
+        "hosts each source may call and the connections whose last pull was blocked; `settings_set` "
         "applies only safe changes (more backups, longer retention, update check off) and returns the page "
         "for the rest, such as the public URL. The master key is rotated in a shell (`mia rotate-key`).",
         "- To see why something failed, `logs_get` (scope `admin`, all-projects token) reads MIA's redacted "

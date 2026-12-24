@@ -52,7 +52,7 @@ const BY_KIND: Readonly<Record<string, FixAction>> = {
     kind: "link",
     cause: "A request went to a host this source may not call, so MIA blocked it.",
     label: "Open System & security",
-    href: "/settings/system",
+    href: "/settings/system#outbound",
   },
 };
 

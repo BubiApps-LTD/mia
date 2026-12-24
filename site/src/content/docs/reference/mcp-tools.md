@@ -25157,6 +25157,7 @@ None.
 | `security` | SecuritySettings | Two-factor sign-in and the master key's id, source and rotation state with the rotate command (run in a shell on the host); never key material. |
 | `update_check` | UpdateCheckSettings | The opt-in update check and its last answer. |
 | `about` | AboutInfo | Version, license, data folder, state and lake versions. |
+| `outbound` | array of OutboundSource | Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). |
 
 <details>
 <summary>JSON schemas</summary>
@@ -25412,6 +25413,82 @@ None.
         "title": "MasterKeyInfo",
         "type": "object"
       },
+      "OutboundRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "at"
+        ],
+        "title": "OutboundRefusal",
+        "type": "object"
+      },
+      "OutboundSource": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "connections": {
+            "title": "Connections",
+            "type": "integer"
+          },
+          "last_pull_finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull Finished At"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/$defs/OutboundRefusal"
+            },
+            "title": "Refused",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "display_name",
+          "hosts",
+          "connections",
+          "last_pull_finished_at",
+          "on",
+          "refused"
+        ],
+        "title": "OutboundSource",
+        "type": "object"
+      },
       "PublicUrlSettings": {
         "additionalProperties": false,
         "properties": {
@@ -25613,6 +25690,14 @@ None.
       "about": {
         "$ref": "#/$defs/AboutInfo",
         "description": "Version, license, data folder, state and lake versions."
+      },
+      "outbound": {
+        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41).",
+        "items": {
+          "$ref": "#/$defs/OutboundSource"
+        },
+        "title": "Outbound",
+        "type": "array"
       }
     },
     "required": [
@@ -25622,7 +25707,8 @@ None.
       "retention",
       "security",
       "update_check",
-      "about"
+      "about",
+      "outbound"
     ],
     "title": "SettingsGetResult",
     "type": "object"

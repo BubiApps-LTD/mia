@@ -18,14 +18,18 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import insert
 
 from mia import __version__
 from mia.app import create_app
 from mia.backup import local_backups
+from mia.connectors.revenuecat import RevenueCatConnector
 from mia.manage.settings import backup_settings
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import SqliteRecordStore
 from mia.state.migrations import head_revision
+from mia.state.projects import ProjectStore
+from mia.state.schema import jobs
 from mia.state.settings import (
     LAST_UPGRADE_KEY,
     UPDATE_LATEST_KEY,
@@ -395,3 +399,96 @@ def test_the_log_buffer_leaves_with_the_app() -> None:
     with TestClient(create_app()):
         assert len(root.handlers) == len(before) + 1
     assert root.handlers == before
+
+
+# --- P24.41: the outbound hosts per source -------------------------------------------------------------
+
+
+def _pull(engine: Any, job_id: int, source_id: str, status: str, finished: str, kind: str | None) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            insert(jobs).values(
+                job_id=job_id,
+                kind="pull",
+                source_id=source_id,
+                stream="overview",
+                priority=10,
+                status=status,
+                attempts=1,
+                not_before="2026-12-01T00:00:00.000000Z",
+                dedupe_key=f"pull:{job_id}",
+                created_at="2026-12-01T00:00:00.000000Z",
+                started_at="2026-12-01T00:00:00.000000Z",
+                finished_at=finished,
+                error=None if status == "done" else "host 'evil.example' is not in egress_domains",
+                error_kind=kind,
+            )
+        )
+
+
+def _rows(client: TestClient) -> dict[str, Any]:
+    return {row["source"]: row for row in client.get("/api/settings").json()["outbound"]}
+
+
+def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None:
+    engine = _engine(client)
+    # without a connection: only the built-in ECB rates and the update check, which is off by default
+    rows = _rows(client)
+    assert list(rows) == ["ecb_fx", "update_check"]
+    assert rows["ecb_fx"] == {
+        "source": "ecb_fx",
+        "display_name": "ECB exchange rates (built-in)",
+        "hosts": ["data-api.ecb.europa.eu"],
+        "connections": 0,
+        "last_pull_finished_at": None,
+        "on": False,
+        "refused": [],
+    }
+    assert rows["update_check"] == {
+        "source": "update_check",
+        "display_name": "Update check",
+        "hosts": ["api.github.com"],
+        "connections": 0,
+        "last_pull_finished_at": None,
+        "on": False,
+        "refused": [],
+    }
+
+    projects = ProjectStore(engine)
+    projects.create_project("Kashbok", project_id="prj-k")
+    projects.add_connection(
+        "rc-1", source="revenuecat", level="project", display_name="RC", owner_project_id="prj-k"
+    )
+    _pull(engine, 1, "rc-1", "done", "2026-12-20T08:00:00.000000Z", None)
+    set_update_check_enabled(engine, True)
+    set_setting(engine, UPDATE_LATEST_KEY, {"checked_at": "2026-12-21T07:00:00Z", "version": "1.0.0"})
+    rows = _rows(client)
+    assert list(rows) == ["ecb_fx", "revenuecat", "update_check"]
+    assert rows["revenuecat"] == {
+        "source": "revenuecat",
+        "display_name": "RevenueCat",
+        "hosts": sorted(RevenueCatConnector().spec.egress_domains),
+        "connections": 1,
+        "last_pull_finished_at": "2026-12-20T08:00:00Z",
+        "on": True,
+        "refused": [],
+    }
+    assert "api.revenuecat.com" in rows["revenuecat"]["hosts"]
+    assert (rows["update_check"]["on"], rows["update_check"]["last_pull_finished_at"]) == (
+        True,
+        "2026-12-21T07:00:00Z",
+    )
+    # no other source without a connection gets a row
+    assert "google_ads" not in rows
+
+    # a newer pull blocked for a host not allowed is named; an older done pull stays the last finished
+    _pull(engine, 2, "rc-1", "failed", "2026-12-21T09:30:00.000000Z", "egress")
+    _pull(engine, 3, "rc-1", "failed", "2026-12-21T10:00:00.000000Z", "auth")
+    row = _rows(client)["revenuecat"]
+    assert row["refused"] == [{"connection_id": "rc-1", "at": "2026-12-21T09:30:00Z"}]
+    assert row["last_pull_finished_at"] == "2026-12-20T08:00:00Z"
+
+    # a later done pull clears it
+    _pull(engine, 4, "rc-1", "done", "2026-12-22T11:00:00.000000Z", None)
+    row = _rows(client)["revenuecat"]
+    assert (row["refused"], row["last_pull_finished_at"]) == ([], "2026-12-22T11:00:00Z")

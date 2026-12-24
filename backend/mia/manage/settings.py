@@ -13,10 +13,14 @@
   Settings page (a public URL change: the OAuth audience, S-09; the update check on: an outbound call, U-05;
   a lower backup keep or a shorter retention: irreversible deletions; a compaction change: a lake rewrite).
 
-The models keep their names; P24.39 added the backups' ``schedule`` and ``next_after``.
+The models keep their names; P24.39 added the backups' ``schedule`` and ``next_after``. P24.41 added
+``outbound``: the hosts MIA may call, per source (the U-05 allowlist), with each source's newest finished pull
+and its connections whose newest egress refusal has no later done pull. Jobs are recorded, not requests: no
+call log and no count beyond the connections (U-01).
 """
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,15 +28,19 @@ from resource import RLIM_INFINITY
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, select
 
 from mia import __version__
 from mia.backup import DAILY_BACKUP_INTERVAL, local_backups
+from mia.connectors.base.errors import EGRESS
+from mia.connectors.base.releases import UPDATE_EGRESS
+from mia.connectors.base.spec import ConnectorSpec
 from mia.mcp.tokens import endpoint_url, local_origin
 from mia.runtime import open_file_limit
 from mia.state import SqliteRecordStore
 from mia.state.generations import GenerationStore
 from mia.state.migrations import current_revision
+from mia.state.schema import connections, jobs
 from mia.state.settings import (
     LAST_UPGRADE_KEY,
     MAX_BACKUP_KEEP,
@@ -60,6 +68,8 @@ __all__ = [
     "BackupSchedule",
     "BackupSettings",
     "MasterKeyInfo",
+    "OutboundRefusal",
+    "OutboundSource",
     "PublicUrlSettings",
     "RetentionSettings",
     "SecuritySettings",
@@ -70,6 +80,7 @@ __all__ = [
     "apply_safe",
     "backup_settings",
     "classify_change",
+    "outbound_sources",
     "public_url_settings",
     "retention_settings",
     "settings_state",
@@ -175,6 +186,30 @@ class AboutInfo(_Body):
     """Set when the hard ``nofile`` limit is below 65,536: a lake of many pull files may not open."""
 
 
+class OutboundRefusal(_Body):
+    connection_id: str
+    at: str
+    """When the refused pull ended (UTC ``Z``)."""
+
+
+class OutboundSource(_Body):
+    source: str
+    """The connector id; ``update_check`` for MIA's own release check."""
+    display_name: str
+    hosts: list[str]
+    """The source's egress allowlist, sorted: every call of the source goes to one of these hosts (U-05)."""
+    connections: int
+    """The source's connections (``0`` for the update check)."""
+    last_pull_finished_at: str | None
+    """The newest done pull, backfill or gap fill of any of its connections (UTC ``Z``); for the update
+    check the last check's time. ``None``: none yet. MIA records jobs, not single requests."""
+    on: bool
+    """At least one connection is active; for the update check, whether the check is on."""
+    refused: list[OutboundRefusal]
+    """Connections whose newest pull that failed because a host was not allowed (``error_kind`` ``egress``)
+    has no later done pull."""
+
+
 class SettingsState(_Body):
     public_url: PublicUrlSettings
     backups: BackupSettings
@@ -182,6 +217,7 @@ class SettingsState(_Body):
     security: SecuritySettings
     update_check: UpdateCheckSettings
     about: AboutInfo
+    outbound: list[OutboundSource]
 
 
 # --- reads -----------------------------------------------------------------------------------------------
@@ -297,6 +333,99 @@ def update_check_settings(engine: Engine) -> UpdateCheckSettings:
     )
 
 
+BUILTIN_SOURCES: Final[dict[str, str]] = {"ecb_fx": "ECB exchange rates (built-in)"}
+"""Sources listed even without a connection, under the panel's name."""
+UPDATE_CHECK_SOURCE: Final = "update_check"
+PULL_KINDS: Final = ("pull", "backfill", "gap_fill")
+
+
+def _shipped_specs() -> Mapping[str, ConnectorSpec]:
+    from mia.connectors.registry import CONNECTORS  # the connectors load lazily
+
+    out: dict[str, ConnectorSpec] = {}
+    for factory in CONNECTORS:
+        spec = getattr(factory(), "spec", None)
+        if isinstance(spec, ConnectorSpec):
+            out[spec.id] = spec
+    return out
+
+
+def _job_time(value: str) -> str:
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value
+    return _iso(moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC))
+
+
+def outbound_sources(
+    engine: Engine, *, specs: Mapping[str, ConnectorSpec] | None = None
+) -> list[OutboundSource]:
+    """Every source that may call out, with its allowed hosts (P24.41, U-05): one row per shipped source with
+    at least one connection, the built-in ECB exchange rates and the update check, in the registry's order."""
+    shipped = _shipped_specs() if specs is None else specs
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(connections.c.connection_id, connections.c.source, connections.c.status)
+        ).all()
+        last_done = {
+            r.source_id: r.finished
+            for r in conn.execute(
+                select(jobs.c.source_id, func.max(jobs.c.finished_at).label("finished"))
+                .where(jobs.c.status == "done", jobs.c.kind.in_(PULL_KINDS), jobs.c.finished_at.is_not(None))
+                .group_by(jobs.c.source_id)
+            ).all()
+        }
+        last_refused = {
+            r.source_id: r.finished
+            for r in conn.execute(
+                select(jobs.c.source_id, func.max(jobs.c.finished_at).label("finished"))
+                .where(
+                    jobs.c.status == "failed",
+                    jobs.c.error_kind == EGRESS,
+                    jobs.c.kind.in_(PULL_KINDS),
+                    jobs.c.finished_at.is_not(None),
+                )
+                .group_by(jobs.c.source_id)
+            ).all()
+        }
+    out: list[OutboundSource] = []
+    for source, spec in shipped.items():
+        mine = sorted(r.connection_id for r in rows if r.source == source)
+        if not mine and source not in BUILTIN_SOURCES:
+            continue
+        finished = [last_done[c] for c in mine if c in last_done]
+        refused = [
+            OutboundRefusal(connection_id=c, at=_job_time(last_refused[c]))
+            for c in mine
+            if c in last_refused and (c not in last_done or last_done[c] < last_refused[c])
+        ]
+        out.append(
+            OutboundSource(
+                source=source,
+                display_name=BUILTIN_SOURCES.get(source, spec.display_name),
+                hosts=sorted(spec.egress_domains),
+                connections=len(mine),
+                last_pull_finished_at=_job_time(max(finished)) if finished else None,
+                on=any(r.status == "active" for r in rows if r.source == source),
+                refused=refused,
+            )
+        )
+    check = update_check_settings(engine)
+    out.append(
+        OutboundSource(
+            source=UPDATE_CHECK_SOURCE,
+            display_name="Update check",
+            hosts=sorted(UPDATE_EGRESS),
+            connections=0,
+            last_pull_finished_at=check.checked_at,
+            on=check.enabled,
+            refused=[],
+        )
+    )
+    return out
+
+
 def _last_upgrade(engine: Engine) -> str | None:
     last = get_setting(engine, LAST_UPGRADE_KEY)
     if not isinstance(last, dict):
@@ -335,6 +464,7 @@ def settings_state(
             open_file_limit=None if nofile.soft == RLIM_INFINITY else nofile.soft,
             open_file_warning=nofile.warning,
         ),
+        outbound=outbound_sources(engine),
     )
 
 

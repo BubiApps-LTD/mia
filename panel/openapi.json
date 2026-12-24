@@ -6841,6 +6841,82 @@
         "title": "OpenRequests",
         "type": "object"
       },
+      "OutboundRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "at"
+        ],
+        "title": "OutboundRefusal",
+        "type": "object"
+      },
+      "OutboundSource": {
+        "additionalProperties": false,
+        "properties": {
+          "connections": {
+            "title": "Connections",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "last_pull_finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull Finished At"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/OutboundRefusal"
+            },
+            "title": "Refused",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "display_name",
+          "hosts",
+          "connections",
+          "last_pull_finished_at",
+          "on",
+          "refused"
+        ],
+        "title": "OutboundSource",
+        "type": "object"
+      },
       "PasswordChange": {
         "additionalProperties": false,
         "properties": {
@@ -8335,6 +8411,13 @@
           "backups": {
             "$ref": "#/components/schemas/BackupSettings"
           },
+          "outbound": {
+            "items": {
+              "$ref": "#/components/schemas/OutboundSource"
+            },
+            "title": "Outbound",
+            "type": "array"
+          },
           "public_url": {
             "$ref": "#/components/schemas/PublicUrlSettings"
           },
@@ -8354,7 +8437,8 @@
           "retention",
           "security",
           "update_check",
-          "about"
+          "about",
+          "outbound"
         ],
         "title": "SettingsState",
         "type": "object"

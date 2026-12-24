@@ -6,7 +6,8 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
 
 - **settings_get()** (scope ``admin``, read-only): ``mia.manage.settings.settings_state``, the body of ``GET
   /api/settings`` (``getSettings``): the public URL (with the read-only ``local_url`` from ``MIA_LOCAL_URL``,
-  P20.03), backups, retention, security, update check and about.
+  P20.03), backups, retention, security, update check, about and ``outbound`` (P24.41: the hosts each source
+  may call, its newest finished pull and its blocked connections; no call log).
   The master key shows only its id, source, path and rotation state with the ``mia rotate-key`` command (a
   shell step: the running service holds the key, S-01); no key material (U-08).
 - **settings_set(public_url?, backups_keep?, retention?, update_check?)** (scope ``admin``): applies at once
@@ -168,6 +169,7 @@ from mia.manage.settings import (
     AboutInfo,
     BackupSchedule,
     BackupSettings,
+    OutboundSource,
     PublicUrlSettings,
     RetentionSettings,
     SecuritySettings,
@@ -324,6 +326,10 @@ class SettingsGetResult(_Out):
     )
     update_check: UpdateCheckSettings = Field(description="The opt-in update check and its last answer.")
     about: AboutInfo = Field(description="Version, license, data folder, state and lake versions.")
+    outbound: list[OutboundSource] = Field(
+        description="Every source that may call out with its allowed hosts (the U-05 allowlist), its newest "
+        "finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41)."
+    )
 
 
 class RetentionChange(BaseModel):

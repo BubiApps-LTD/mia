@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { DoctorCheck, SettingsState, SwitchChange } from "@/api/client";
+import type { DoctorCheck, OutboundSource, SettingsState, SwitchChange } from "@/api/client";
 import {
   useSessions,
   useSettings,
@@ -111,6 +111,7 @@ export function SettingsSystemPage() {
             <BackupsSummary state={state} />
             <KeySummary state={state} />
             <TwoFactorSummary enabled={state.security.totp_enabled} />
+            <OutboundSection sources={state.outbound} />
           </>
         )}
       </QueryState>
@@ -228,6 +229,79 @@ function TwoFactorSummary({ enabled }: { enabled: boolean }) {
       <Link to="/settings/security" className="text-sm font-medium underline">
         {enabled ? "Manage two-factor sign-in" : "Set up two-factor sign-in"}
       </Link>
+    </Section>
+  );
+}
+
+// --- outbound calls ------------------------------------------------------------------------------------
+
+/** The U-05 allowlist per source (P24.41): the hosts MIA may call, the newest finished pull and the
+ * connections whose newest pull was blocked for a host not allowed. MIA records jobs, not single requests,
+ * so there is no call log here. The egress fix of a connection links to this section (`#outbound`). */
+function OutboundSection({ sources }: { sources: OutboundSource[] }) {
+  return (
+    <Section title="Outbound calls" id="outbound">
+      <p className="text-sm">
+        MIA calls only these hosts. Every call goes through the source&apos;s allowlist; a call to
+        any other host is blocked.
+      </p>
+      <Table aria-label="Allowed hosts per source">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Source</TableHead>
+            <TableHead>Allowed hosts</TableHead>
+            <TableHead>Last sync finished</TableHead>
+            <TableHead>Blocked calls</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {sources.map((row) => (
+            <TableRow key={row.source} data-outbound={row.source}>
+              <TableCell className="whitespace-normal">
+                {row.display_name}
+                {row.on ? null : <span className="text-muted-foreground"> · Off</span>}
+              </TableCell>
+              <TableCell className="whitespace-normal">
+                <ul className="space-y-0.5">
+                  {row.hosts.map((host) => (
+                    <li key={host} className="font-mono break-all">
+                      {host}
+                    </li>
+                  ))}
+                </ul>
+              </TableCell>
+              <TableCell>
+                {row.last_pull_finished_at === null ? (
+                  <span className="text-muted-foreground">None yet</span>
+                ) : (
+                  <UtcTime value={row.last_pull_finished_at} />
+                )}
+              </TableCell>
+              <TableCell className="whitespace-normal">
+                {row.refused.length === 0 ? (
+                  <span className="text-muted-foreground">None</span>
+                ) : (
+                  <ul className="space-y-1">
+                    {row.refused.map((refusal) => (
+                      <li key={refusal.connection_id}>
+                        <SystemState tone="warn" word="Host not allowed">
+                          <Link
+                            to="/connections/$connectionId"
+                            params={{ connectionId: refusal.connection_id }}
+                            className="font-medium underline"
+                          >
+                            Blocked <UtcTime value={refusal.at} />
+                          </Link>
+                        </SystemState>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </Section>
   );
 }

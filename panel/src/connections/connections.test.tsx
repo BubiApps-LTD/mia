@@ -1170,7 +1170,7 @@ describe("connections", () => {
     });
     expect(fixAction("unknown_stream", "active")).toMatchObject({ href: "#connection-streams" });
     expect(fixAction("request_rejected", "active")).toMatchObject({ href: "#connection-streams" });
-    expect(fixAction("egress", "active")).toMatchObject({ href: "/settings/system" });
+    expect(fixAction("egress", "active")).toMatchObject({ href: "/settings/system#outbound" });
     expect(fixAction("transient_exhausted", "active")).toMatchObject({ kind: "sync" });
     expect(fixAction(null, "active")).toMatchObject({ kind: "sync" });
     expect(fixAction("something_new", "active")).toMatchObject({ kind: "sync" });

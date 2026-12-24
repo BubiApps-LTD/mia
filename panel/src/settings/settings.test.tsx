@@ -79,6 +79,7 @@ class FakeSettings {
       open_file_limit: 65536,
       open_file_warning: null,
     },
+    outbound: [],
   };
   sessions: SessionInfo[] = [
     {
