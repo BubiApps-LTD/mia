@@ -5,6 +5,7 @@ import { TriangleAlertIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useSettings, useSetupState } from "@/api/queries";
+import { SystemItemList } from "@/home/system-item-list";
 import { systemItems } from "@/home/system-items";
 
 /**
@@ -30,11 +31,7 @@ export function SystemLine() {
         <TriangleAlertIcon aria-hidden="true" className="size-4 shrink-0 text-warning" />
         System: {items.length} to check
       </h2>
-      <ul className="list-disc space-y-1 pl-6 text-sm">
-        {items.map((item) => (
-          <li key={item}>{item}</li>
-        ))}
-      </ul>
+      <SystemItemList items={items} />
       <Link to="/settings/system" className="text-sm font-medium underline">
         Open System &amp; security
       </Link>

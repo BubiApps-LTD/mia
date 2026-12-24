@@ -124,13 +124,20 @@ def test_the_ports_row_leads_with_the_panel_address(tmp_path: Path) -> None:
     assert "in the container the service listens on 0.0.0.0:8790, as expected" in only.detail
     assert "remote access only through the HTTPS public URL" in only.detail
     assert "other listening ports" not in only.detail
+    assert "opened none of these" not in only.detail
 
 
-def test_other_listening_ports_are_their_own_info_sentence(tmp_path: Path) -> None:
+def test_other_listening_ports_are_a_warning_mia_did_not_open(tmp_path: Path) -> None:
+    # P24.61 (OPS-12): was INFO in P24.40; another listener is a warning naming what MIA opened and what not
     check = check_ports(_proc(tmp_path / "b", ANY_8790, SSH_22))
-    assert check.status is Status.INFO
+    assert check.status is Status.WARN
     assert check.detail.startswith("panel address 127.0.0.1:8790")
     assert "other listening ports in this container: 22" in check.detail
+    assert (
+        "other listening ports in this container: 22. MIA listens only on 8790 and opened none of these;"
+        " if you did not start them, check what else runs in this container or whether it shares the"
+        " host network"
+    ) in check.detail
 
 
 def test_the_ports_row_names_mia_local_url_first(tmp_path: Path) -> None:

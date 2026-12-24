@@ -431,7 +431,7 @@ def check_ports(proc: Path = Path("/proc"), *, local: str = DEFAULT_LOCAL_ORIGIN
 
     The doctor sees only this container's sockets, never the host's publish address, so it states the
     configured panel address and the in-container bind without claiming a host exposure. OK when 8790 is
-    the only listener; any other listening port is its own INFO sentence.
+    the only listener; any other listening port is a WARN (P24.61) saying MIA opened none of them.
     """
     listening = _listening(proc)
     service = sorted(addr for addr, port in listening if port == SERVICE_PORT)
@@ -447,8 +447,13 @@ def check_ports(proc: Path = Path("/proc"), *, local: str = DEFAULT_LOCAL_ORIGIN
         idle = f"nothing listens on {SERVICE_PORT} in this container (the service is not running here)"
         detail = f"{lead}; {idle}"
     if others:
-        detail += f"; other listening ports in this container: {', '.join(map(str, others))}"
-    return Check("ports", Status.OK if service and not others else Status.INFO, detail)
+        detail += (
+            f"; other listening ports in this container: {', '.join(map(str, others))}."
+            f" MIA listens only on {SERVICE_PORT} and opened none of these; if you did not start them,"
+            " check what else runs in this container or whether it shares the host network"
+        )
+        return Check("ports", Status.WARN, detail)
+    return Check("ports", Status.OK if service else Status.INFO, detail)
 
 
 def _local(env: Mapping[str, str]) -> str:

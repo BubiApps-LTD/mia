@@ -9,10 +9,11 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { DoctorCheck, OutboundSource, SettingsState, SwitchChange } from "@/api/client";
 import {
+  useMcpTab,
   useSessions,
   useSettings,
   useSetupState,
@@ -30,10 +31,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { SystemItemList } from "@/home/system-item-list";
+import { systemItems } from "@/home/system-items";
 import { describeUserAgent } from "@/lib/user-agent";
+import { liveGrant } from "@/mcp/clients";
 import { cn } from "@/lib/utils";
 import { visibleText } from "@/lib/visible-text";
 
+import { BackupScheduleText } from "./backups-section";
 import { keyState } from "./key-state";
 import { Section } from "./shared";
 import { formatBytes } from "./settings-utils";
@@ -42,7 +47,8 @@ import { actorWords, BACKUP_GUIDE_URL } from "./system-text";
 // P24.09 (docs/panel/panel.md#system--security, J-22, X-39): one page answers "is this installation
 // safe": where the backups go and when the last one ran, whether the encryption key has a copy off the
 // server, two-factor sign-in, how many browsers are signed in (the full list is on Password & sign-in), the write master switch with its history, and the
-// `mia doctor` report. It changes nothing a human must decide elsewhere: enrolment and turning writes on
+// `mia doctor` report. P24.61: it opens with what to check (Home's list), sums up the access tokens and says
+// only what MIA knows about backups, the key copy and ports. It changes nothing a human must decide elsewhere: enrolment and turning writes on
 // stay on their own pages (panel-only). The agent reads the same over MCP (`system_doctor`,
 // `backups_list`, `settings_get`, `setup_status`, `guardrails_get`).
 
@@ -108,6 +114,7 @@ export function SettingsSystemPage() {
       <QueryState query={settings} label="the settings" shape="detail">
         {(state) => (
           <>
+            <ToCheckSummary state={state} />
             <BackupsSummary state={state} />
             <KeySummary state={state} />
             <TwoFactorSummary enabled={state.security.totp_enabled} />
@@ -116,9 +123,38 @@ export function SettingsSystemPage() {
         )}
       </QueryState>
       <SessionsSummary />
+      <AccessTokensSummary />
       <MasterSwitchSection />
       <DoctorSection />
     </div>
+  );
+}
+
+// --- what to check -------------------------------------------------------------------------------------
+
+/**
+ * The page opens with what needs a check (P24.61, OPS-01): the same list Home's System line names, each item
+ * linked to its card below. Until the setup state answers, the key item is unknown, so the fallback shows.
+ */
+function ToCheckSummary({ state }: { state: SettingsState }) {
+  const setup = useSetupState(true);
+  // the time the page opened: a backup's age is checked against it, as on Home
+  const [now] = useState(() => Date.now());
+  if (setup.data === undefined) return <QueryFallback query={setup} label="what to check" />;
+  const items = systemItems(state, setup.data, now);
+  if (items.length === 0) {
+    return (
+      <Section title="Nothing to check">
+        <SystemState tone="ok" word="All fine">
+          Two-factor sign-in, the encryption key copy and the local backups need nothing from you.
+        </SystemState>
+      </Section>
+    );
+  }
+  return (
+    <Section title={`To check: ${String(items.length)}`}>
+      <SystemItemList items={items} />
+    </Section>
   );
 }
 
@@ -130,10 +166,10 @@ function BackupsSummary({ state }: { state: SettingsState }) {
   const newest = backups.files[0];
   const check = doctor.data?.checks.find((c) => c.name === "backups");
   return (
-    <Section title="Backups">
+    <Section title="Backups" id="backups">
       {newest === undefined ? (
         <SystemState tone="info" word="No backup yet">
-          MIA takes a local backup once a day; the first runs when the service starts.
+          <BackupScheduleText backups={backups} />
         </SystemState>
       ) : (
         <SystemState tone={check?.status === "fail" ? "fail" : "ok"} word="Backed up">
@@ -180,18 +216,12 @@ function KeySummary({ state }: { state: SettingsState }) {
     doctor.data?.checks.find((c) => c.name === "master key"),
   );
   return (
-    <Section title="Encryption key">
+    <Section title="Encryption key" id="encryption-key">
       {found === null ? (
         <QueryFallback query={setup} label="the key backup state" />
       ) : (
         <SystemState tone={found.tone} word={found.word}>
-          {"at" in found ? (
-            <>
-              Copy confirmed <UtcTime value={found.at} />
-            </>
-          ) : (
-            found.cause
-          )}
+          {"at" in found ? <UtcTime value={found.at} /> : found.cause}
         </SystemState>
       )}
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
@@ -216,7 +246,7 @@ function KeySummary({ state }: { state: SettingsState }) {
 
 function TwoFactorSummary({ enabled }: { enabled: boolean }) {
   return (
-    <Section title="Two-factor sign-in">
+    <Section title="Two-factor sign-in" id="two-factor">
       {enabled ? (
         <SystemState tone="ok" word="On">
           Every sign-in asks for a code from your authenticator app.
@@ -352,6 +382,67 @@ function SessionsSummary() {
   );
 }
 
+// --- access tokens -------------------------------------------------------------------------------------
+
+/**
+ * Who holds access (P24.61, OPS-05): the owner's active access tokens, how many never expire, the newest
+ * agent call and whether the local agent is allowed; the list itself is on Agents & access. A pending or
+ * failed read shows the fallback, never a zero.
+ */
+function AccessTokensSummary() {
+  const tab = useMcpTab();
+  const data = tab.data;
+  return (
+    <Section title="Access tokens">
+      {data === undefined ? (
+        <QueryFallback query={tab} label="the access tokens" />
+      ) : (
+        <AccessTokensState tab={data} />
+      )}
+      <Link to="/agents" search={{ section: "tokens" }} className="text-sm font-medium underline">
+        Manage access tokens
+      </Link>
+    </Section>
+  );
+}
+
+function AccessTokensState({ tab }: { tab: NonNullable<ReturnType<typeof useMcpTab>["data"]> }) {
+  const active = tab.tokens.filter((t) => t.active && t.revoked_at === null);
+  const own = active.filter((t) => t.kind === "token");
+  const never = own.filter((t) => t.expires_at === null).length;
+  const calls = active
+    .map((t) => t.last_call_at ?? null)
+    .filter((at): at is string => at !== null)
+    .sort();
+  const newest = calls.at(-1);
+  const count =
+    own.length === 0
+      ? "No access tokens"
+      : `${String(own.length)} access token${own.length === 1 ? "" : "s"}`;
+  return (
+    <>
+      <p className="text-sm">{count}</p>
+      {never === 0 ? null : (
+        <SystemState tone="warn" word={`${String(never)} never expire${never === 1 ? "s" : ""}`}>
+          A token without an end date works until you revoke it.
+        </SystemState>
+      )}
+      <p className="text-sm">
+        {newest === undefined ? (
+          "No calls yet"
+        ) : (
+          <>
+            Last call <UtcTime value={newest} />
+          </>
+        )}
+      </p>
+      <p className="text-sm">
+        Local agent: {liveGrant(tab) === undefined ? "not allowed" : "allowed"}
+      </p>
+    </>
+  );
+}
+
 // --- the write master switch ---------------------------------------------------------------------------
 
 function MasterSwitchSection() {
@@ -422,52 +513,62 @@ function DoctorSection() {
   return (
     <Section title="Installation report">
       <QueryState query={doctor} label="the installation report" shape="rows" count={4}>
-        {(report) => (
-          <div className="space-y-3">
-            {report.result === "ok" ? (
-              <SystemState tone="ok" word="No failed check">
-                MIA {report.version} · build {report.build}
-              </SystemState>
-            ) : (
-              <SystemState tone="fail" word="A check failed">
-                MIA {report.version} · build {report.build}
-              </SystemState>
-            )}
-            <p className="text-sm text-muted-foreground">
-              Checked <UtcTime value={report.checked_at} />
-            </p>
-            <ul aria-label="Checks" className="divide-y divide-border text-sm">
-              {report.checks.map((check) => {
-                const Icon = TONE_ICON[check.status];
-                return (
-                  <li
-                    key={check.name}
-                    data-check={check.status}
-                    className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[6.5rem_12rem_1fr]"
-                  >
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1.5 font-semibold",
-                        TONE_CLASS[check.status],
-                      )}
+        {(report) => {
+          const warnings = report.checks.filter((c) => c.status === "warn").length;
+          return (
+            <div className="space-y-3">
+              {report.result === "ok" ? (
+                <SystemState
+                  tone={warnings === 0 ? "ok" : "warn"}
+                  word={
+                    warnings === 0
+                      ? "No server check failed"
+                      : `No server check failed · ${String(warnings)} warning${warnings === 1 ? "" : "s"}`
+                  }
+                >
+                  MIA {report.version} · build {report.build}
+                </SystemState>
+              ) : (
+                <SystemState tone="fail" word="A check failed">
+                  MIA {report.version} · build {report.build}
+                </SystemState>
+              )}
+              <p className="text-sm text-muted-foreground">
+                Checked <UtcTime value={report.checked_at} />
+              </p>
+              <ul aria-label="Checks" className="divide-y divide-border text-sm">
+                {report.checks.map((check) => {
+                  const Icon = TONE_ICON[check.status];
+                  return (
+                    <li
+                      key={check.name}
+                      data-check={check.status}
+                      className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[6.5rem_12rem_1fr]"
                     >
-                      <Icon aria-hidden="true" className="size-4 shrink-0" />
-                      {CHECK_WORD[check.status]}
-                    </span>
-                    <span className="font-medium">{check.name}</span>
-                    <span className="col-span-2 min-w-0 break-words text-muted-foreground sm:col-span-1">
-                      {visibleText(check.detail)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            <Button variant="outline" onClick={() => void doctor.refetch()}>
-              <RefreshCwIcon aria-hidden="true" />
-              Run the checks again
-            </Button>
-          </div>
-        )}
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5 font-semibold",
+                          TONE_CLASS[check.status],
+                        )}
+                      >
+                        <Icon aria-hidden="true" className="size-4 shrink-0" />
+                        {CHECK_WORD[check.status]}
+                      </span>
+                      <span className="font-medium">{check.name}</span>
+                      <span className="col-span-2 min-w-0 break-words text-muted-foreground sm:col-span-1">
+                        {visibleText(check.detail)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <Button variant="outline" onClick={() => void doctor.refetch()}>
+                <RefreshCwIcon aria-hidden="true" />
+                Run the checks again
+              </Button>
+            </div>
+          );
+        }}
       </QueryState>
     </Section>
   );

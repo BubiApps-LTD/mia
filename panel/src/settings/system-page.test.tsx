@@ -8,6 +8,7 @@ import {
   createApiClient,
   type DoctorReport,
   getCsrfToken,
+  type McpTokenInfo,
   type OutboundSource,
   type SessionInfo,
   setCsrfToken,
@@ -73,6 +74,10 @@ class FakeSystem {
     },
   ];
   switchHistory: WriteSettings["switch_history"] = [];
+  totp = false;
+  schedule: SettingsState["backups"]["schedule"] = "daily";
+  mcpBroken = false;
+  tokens: McpTokenInfo[] = [];
   masterSwitch = false;
   sessions: SessionInfo[] = [
     {
@@ -106,12 +111,12 @@ class FakeSystem {
         max_keep: 90,
         directory: "/data/backups",
         files: this.backups,
-        schedule: "daily",
+        schedule: this.schedule,
         next_after: null,
       },
       retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
       security: {
-        totp_enabled: false,
+        totp_enabled: this.totp,
         master_key: {
           key_id: "mk_0123456789abcdef",
           source: "file",
@@ -187,6 +192,17 @@ class FakeSystem {
           served_at: null,
           downloaded_at: this.keyBackedUp,
         },
+      });
+    }
+    if (path === "/api/mcp") {
+      if (this.mcpBroken) return json({ detail: "MCP tab broken" }, 500);
+      return json({
+        endpoint: "http://127.0.0.1:8790/mcp",
+        public_url: null,
+        tokens: this.tokens,
+        projects: [],
+        presets: [],
+        default_preset: "read",
       });
     }
     if (path === "/api/projects") return json([]);
@@ -270,7 +286,9 @@ describe("System & security page (P24.09)", () => {
     const server = new FakeSystem();
     renderPage(server);
     const key = await region("Encryption key");
-    const state = await within(key).findByText("Not backed up");
+    // P24.61 (OPS-07, requirement changed): was 'Not backed up'; MIA only knows whether you confirmed a copy
+    const state = await within(key).findByText("No copy confirmed");
+    expect(within(key).queryByText("Not backed up")).toBeNull();
     expect(state.closest("[data-system-state]")).toHaveAttribute("data-system-state", "warn");
     expect(
       state.closest("[data-system-state]")?.querySelector("svg[data-icon='warn']"),
@@ -283,8 +301,13 @@ describe("System & security page (P24.09)", () => {
     backedUp.keyBackedUp = "2026-12-18T08:10:00Z";
     renderPage(backedUp);
     const key = await region("Encryption key");
-    const state = await within(key).findByText("Backed up");
+    const state = await within(key).findByText("Copy confirmed by you");
     expect(state.closest("[data-system-state]")).toHaveAttribute("data-system-state", "ok");
+    // the time follows the word in the same state line
+    expect(
+      within(state.closest("[data-system-state]") as HTMLElement).getByText("2026-12-18 08:10 UTC"),
+    ).toBeInTheDocument();
+    expect(within(key).queryByText("Backed up")).toBeNull();
   });
 
   it("sums up the signed-in browsers and links to the one full list (P24.38)", async () => {
@@ -372,7 +395,9 @@ describe("System & security page (P24.09)", () => {
   it("has no critical or serious axe findings", async () => {
     renderPage(new FakeSystem());
     await region("Installation report");
-    await screen.findByText("Not backed up");
+    await screen.findByText("No copy confirmed");
+    await region("To check: 3");
+    await region("Access tokens");
     await expectAccessible();
   });
 });
@@ -467,5 +492,176 @@ describe("Outbound calls: each Off row says why (P24.55)", () => {
     expect((card.querySelector('[data-outbound="ecb_fx"] td') as HTMLElement).textContent).toBe(
       "ECB exchange rates (built-in) · Off: MIA adds it when its scheduler starts",
     );
+  });
+});
+
+function token(over: Partial<McpTokenInfo>): McpTokenInfo {
+  return {
+    token_id: "tok-1",
+    name: "laptop",
+    kind: "token",
+    scopes: ["read"],
+    projects: null,
+    tables: null,
+    user_level_tables: false,
+    created_at: "2026-12-20T08:00:00Z",
+    expires_at: null,
+    last_call_at: null,
+    revoked_at: null,
+    active: true,
+    ...over,
+  };
+}
+
+describe("System & security opens with what to check (P24.61)", () => {
+  it("lists two-factor sign-in off and no backup under To check, each linked to its card", async () => {
+    const server = new FakeSystem();
+    server.keyGenerated = false; // the owner supplied the key: nothing to check about the copy
+    renderPage(server);
+    const card = await region("To check: 2");
+    const links = within(card).getAllByRole("link");
+    expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["two-factor sign-in is off", "/settings/system#two-factor"],
+      ["no local backup yet", "/settings/system#backups"],
+    ]);
+    expect(await region("Two-factor sign-in")).toHaveAttribute("id", "two-factor");
+    expect(await region("Backups")).toHaveAttribute("id", "backups");
+    expect(await region("Encryption key")).toHaveAttribute("id", "encryption-key");
+  });
+
+  it("says Nothing to check when every item is fine", async () => {
+    const server = new FakeSystem();
+    server.totp = true;
+    server.keyBackedUp = "2026-12-18T08:10:00Z";
+    server.backups = [
+      { name: "mia-1.tar.zst", modified_at: new Date().toISOString(), size_bytes: 2048 },
+    ];
+    renderPage(server);
+    const card = await region("Nothing to check");
+    expect(within(card).queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("region", { name: /^To check/ })).toBeNull();
+  });
+
+  it("reads No server check failed and counts the warnings", async () => {
+    const server = new FakeSystem();
+    renderPage(server);
+    const report = await region("Installation report");
+    expect(
+      await within(report).findByText("No server check failed · 1 warning"),
+    ).toBeInTheDocument();
+    expect(report).not.toHaveTextContent("No failed check");
+    cleanup();
+
+    const two = new FakeSystem();
+    two.doctor = {
+      ...two.doctor,
+      checks: [
+        ...two.doctor.checks,
+        { name: "ports", status: "warn", detail: "other listening ports in this container: 22" },
+      ],
+    };
+    renderPage(two);
+    const second = await region("Installation report");
+    expect(
+      await within(second).findByText("No server check failed · 2 warnings"),
+    ).toBeInTheDocument();
+    cleanup();
+
+    const clean = new FakeSystem();
+    clean.doctor = {
+      ...clean.doctor,
+      checks: clean.doctor.checks.filter((c) => c.status !== "warn"),
+    };
+    renderPage(clean);
+    const third = await region("Installation report");
+    expect(await within(third).findByText("No server check failed")).toBeInTheDocument();
+    expect(third).not.toHaveTextContent(/warning/);
+  });
+});
+
+describe("Access tokens summary (P24.61)", () => {
+  it("counts the tokens, the never-expiring ones, the last call and links to Access tokens", async () => {
+    const server = new FakeSystem();
+    server.tokens = [
+      token({ token_id: "tok-1", name: "laptop" }),
+      token({ token_id: "tok-2", name: "ci" }),
+      token({ token_id: "tok-3", name: "old", active: false, revoked_at: "2026-12-21T08:00:00Z" }),
+    ];
+    renderPage(server);
+    const card = await region("Access tokens");
+    expect(await within(card).findByText("2 access tokens")).toBeInTheDocument();
+    const never = within(card).getByText("2 never expire");
+    expect(never.closest("[data-system-state]")).toHaveAttribute("data-system-state", "warn");
+    expect(card).toHaveTextContent("No calls yet");
+    expect(card).toHaveTextContent("Local agent: not allowed");
+    expect(within(card).getByRole("link", { name: "Manage access tokens" })).toHaveAttribute(
+      "href",
+      "/agents?section=tokens",
+    );
+    // the order: after Sessions
+    const names = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
+    expect(names.indexOf("Access tokens")).toBe(names.indexOf("Sessions") + 1);
+  });
+
+  it("names the local agent's grant and the newest call", async () => {
+    const server = new FakeSystem();
+    server.tokens = [
+      token({
+        token_id: "tok-1",
+        expires_at: "2027-03-20T08:00:00Z",
+        last_call_at: "2026-12-22T10:00:00Z",
+      }),
+      token({
+        token_id: "grant-1",
+        name: "Local agent",
+        kind: "grant",
+        last_call_at: "2026-12-23T11:30:00Z",
+      }),
+    ];
+    renderPage(server);
+    const card = await region("Access tokens");
+    expect(await within(card).findByText("1 access token")).toBeInTheDocument();
+    expect(card).toHaveTextContent("Local agent: allowed");
+    expect(card).toHaveTextContent("Last call 2026-12-23 11:30 UTC");
+    expect(card).not.toHaveTextContent(/never expire/);
+  });
+
+  it("shows the fallback, never a zero, when the tokens cannot be read", async () => {
+    const server = new FakeSystem();
+    server.mcpBroken = true;
+    renderPage(server);
+    const card = await region("Access tokens");
+    expect(await within(card).findByText(/Couldn't load the access tokens/)).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/0 access tokens|No access tokens/);
+  });
+});
+
+describe("Backups say only what MIA knows (P24.61)", () => {
+  it("the Backups card with a file still reads Backed up", async () => {
+    const server = new FakeSystem();
+    server.backups = [
+      { name: "mia-1.tar.zst", modified_at: "2026-12-23T03:00:00Z", size_bytes: 2048 },
+    ];
+    renderPage(server);
+    const backups = await region("Backups");
+    expect(await within(backups).findByText("Backed up")).toBeInTheDocument();
+  });
+
+  it("schedule off and no file says automatic backups are off, never once a day", async () => {
+    const server = new FakeSystem();
+    server.schedule = "off";
+    renderPage(server);
+    const backups = await region("Backups");
+    expect(backups).toHaveTextContent(
+      "Automatic backups are off on this server. Press Back up now to take one.",
+    );
+    expect(backups).not.toHaveTextContent(/once a day/);
+  });
+
+  it("daily with no file says the first local backup runs within the hour", async () => {
+    renderPage(new FakeSystem());
+    const backups = await region("Backups");
+    expect(backups).toHaveTextContent("The first local backup runs within the hour.");
+    expect(backups).not.toHaveTextContent(/once a day/);
   });
 });

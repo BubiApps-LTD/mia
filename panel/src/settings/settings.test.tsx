@@ -544,21 +544,39 @@ describe("settings page", () => {
     const server = new FakeSettings();
     renderPanel(server, "/settings/backups");
     const backups = await section("Backups");
-    expect(backups).toHaveTextContent("Next local backup: after 2026-10-31 03:00 UTC");
+    // P24.61: one schedule sentence (BackupScheduleText), was "Next local backup: after …"
+    expect(backups).toHaveTextContent("Next local backup after 2026-10-31 03:00 UTC");
     expect(backups).not.toHaveTextContent(/save a schedule/i);
     expect(backups).not.toHaveTextContent("Automatic backups are off");
   });
 
-  it("says the first backup runs at the service start, or within the hour (P24.39)", async () => {
+  it("says the first local backup runs within the hour (P24.39, P24.61)", async () => {
     const server = new FakeSettings();
     server.state.backups = { ...server.state.backups, files: [], next_after: null };
     renderPanel(server, "/settings/backups");
     const backups = await section("Backups");
-    expect(backups).toHaveTextContent(
-      "MIA backs up once a day; the first backup runs when the service starts.",
-    );
-    expect(backups).toHaveTextContent("Next local backup: within the hour");
+    // P24.61 (P24.45, requirement changed): the empty state says the real schedule, not "once a day"
+    expect(backups).toHaveTextContent("The first local backup runs within the hour.");
+    expect(backups).not.toHaveTextContent(/once a day/);
+    expect(backups).toHaveTextContent("Local backups are kept in /data/backups.");
     expect(backups).not.toHaveTextContent(/save a schedule/i);
+  });
+
+  it("schedule off and no file promise no daily backup (P24.45, P24.61)", async () => {
+    const server = new FakeSettings();
+    server.state.backups = {
+      ...server.state.backups,
+      files: [],
+      schedule: "off",
+      next_after: null,
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(backups).toHaveTextContent(
+      "Automatic backups are off on this server. Press Back up now to take one.",
+    );
+    expect(backups).not.toHaveTextContent(/once a day/);
+    expect(backups).not.toHaveTextContent("Daily local backups");
   });
 
   it("says when automatic backups are off on this server (P24.39)", async () => {

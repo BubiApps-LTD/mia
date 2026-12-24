@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
-import { type SyntheticEvent, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useState } from "react";
 import type { BackupJob, BackupRequest, SettingsState } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { Field } from "@/components/form";
@@ -44,9 +44,8 @@ export function BackupsSection({ state }: { state: SettingsState }) {
     <Section title="Backups">
       <KeyCopyNote />
       <p className="text-sm">
-        Daily local backups are kept in{" "}
-        <code className="font-mono break-all">{backups.directory}</code>. They sit on the same disk;
-        copy them elsewhere for full recovery.
+        Local backups are kept in <code className="font-mono break-all">{backups.directory}</code>.
+        They sit on the same disk; copy them elsewhere for full recovery.
       </p>
       <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void save(event)}>
         <Field label="Local backups to keep">
@@ -67,7 +66,7 @@ export function BackupsSection({ state }: { state: SettingsState }) {
         <Button type="submit">Save</Button>
       </form>
       <Outcome saved={saved} error={error} />
-      <NextBackup backups={backups} />
+      {backups.files.length === 0 ? null : <NextBackup backups={backups} />}
       <BackUpNow />
       {backups.files.length === 0 ? (
         <EmptyState
@@ -76,7 +75,9 @@ export function BackupsSection({ state }: { state: SettingsState }) {
           ask="Ask your agent to start a backup now and tell you where it went."
           steps={["Or press Back up now above."]}
         >
-          MIA backs up once a day; the first backup runs when the service starts.
+          <span data-backup-schedule={backups.schedule}>
+            <BackupScheduleText backups={backups} />
+          </span>
         </EmptyState>
       ) : (
         <ul aria-label="Local backups" className="space-y-1 text-sm">
@@ -93,27 +94,26 @@ export function BackupsSection({ state }: { state: SettingsState }) {
 }
 
 /**
- * The real schedule (P24.39): the service backs up at start, then once the newest backup is a day old,
- * checked every hour; a server started without the scheduler takes no automatic backup.
+ * The real schedule in one sentence (P24.39; one helper since P24.61, shared by this page's empty state and
+ * next-backup line and by System & security's Backups card): the service backs up at start, then once the
+ * newest backup is a day old, checked every hour; a server started without the scheduler takes none.
  */
-function NextBackup({ backups }: { backups: SettingsState["backups"] }) {
+export function BackupScheduleText({ backups }: { backups: SettingsState["backups"] }): ReactNode {
   if (backups.schedule === "off") {
-    return (
-      <p className="text-sm" data-backup-schedule="off">
-        Automatic backups are off on this server. Back up now still takes one.
-      </p>
-    );
+    return "Automatic backups are off on this server. Press Back up now to take one.";
   }
+  if (backups.next_after === null) return "The first local backup runs within the hour.";
   return (
-    <p className="text-sm" data-backup-schedule="daily">
-      Next local backup:{" "}
-      {backups.next_after === null ? (
-        "within the hour"
-      ) : (
-        <>
-          after <UtcTime value={backups.next_after} />
-        </>
-      )}
+    <>
+      Next local backup after <UtcTime value={backups.next_after} />
+    </>
+  );
+}
+
+function NextBackup({ backups }: { backups: SettingsState["backups"] }) {
+  return (
+    <p className="text-sm" data-backup-schedule={backups.schedule}>
+      <BackupScheduleText backups={backups} />
     </p>
   );
 }

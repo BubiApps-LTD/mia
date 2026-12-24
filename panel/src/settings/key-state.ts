@@ -6,6 +6,7 @@ import { visibleText } from "@/lib/visible-text";
 /**
  * The encryption key's backup state (P24.09; shared in P24.38 by System & security, Backups and Home's
  * System line): broken when the doctor's key check fails, else from the setup state's `master_key`.
+ * The words (P24.61) say only what MIA knows: whether you confirmed a copy, never that it is backed up.
  * Null while the setup state has not loaded (or failed); the caller then says nothing about the copy.
  */
 export function keyState(setup: SetupState | undefined, check: DoctorCheck | undefined) {
@@ -28,10 +29,11 @@ export function keyState(setup: SetupState | undefined, check: DoctorCheck | und
   if (key.downloaded_at === null) {
     return {
       tone: "warn" as const,
-      word: "Not backed up",
+      word: "No copy confirmed",
       cause:
         "MIA made this key and no copy off this server is confirmed. Without it, a restore can't open your saved credentials.",
     };
   }
-  return { tone: "ok" as const, word: "Backed up", cause: null, at: key.downloaded_at };
+  // P24.61 (OPS-07): MIA knows only that you confirmed a copy, not where it is; the caller prints the time
+  return { tone: "ok" as const, word: "Copy confirmed by you", cause: null, at: key.downloaded_at };
 }
