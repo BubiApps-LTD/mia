@@ -395,13 +395,16 @@ def test_reduced_motion_shows_the_question_the_calls_and_the_answer_in_one_frame
         assert len(inside) == len(seen), (layout, 'a line of the reduced-motion frame is off the window')
 
 
-def _capture_rec1(rs, d, image_demo):
+def _capture_rec1(rs, d, image_demo, served_by='5e1f0a2b3c4d'):
     keep = rs.REPO, rs.RAW, rs.image_demo
     rs.REPO, rs.RAW, rs.image_demo = d, os.path.join(d, 'raw'), image_demo
     try:
         os.makedirs(rs.RAW, exist_ok=True)
         with open(rs.raw('REC-1', 'jsonl'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(_stream()) + '\n')
+        if served_by:
+            with open(rs.raw('REC-1', rs.SERVED_BY), 'w', encoding='utf-8') as f:
+                f.write(served_by)
         rs.capture('REC-1', ['Which campaigns lost installs?'], dict(rs.SHOWN_CONFIG, headersHelper=sr.HELPER),
                    {'source': 'agent-header', 'scopes': ['read']})
         with open(os.path.join(d, sr.RECORDINGS, 'REC-1.json'), encoding='utf-8') as f:
@@ -415,7 +418,7 @@ def test_a_capture_records_the_demo_it_was_recorded_on():
     media = sr.media()
     current = (media.demo_hash(sr.REPO), media.truths_version(sr.REPO))
     with tempfile.TemporaryDirectory() as d:
-        demo = _capture_rec1(rs, d, lambda: current)
+        demo = _capture_rec1(rs, d, lambda cid: current)
     assert (demo['hash'], demo['truths_version']) == current, demo
 
 
@@ -436,7 +439,7 @@ def test_a_recording_made_on_an_unrecorded_setup_says_so():
                     rs.write_setup_by(by)
             finally:
                 rs.RAW = keep
-            _capture_rec1(rs, d, lambda: current)
+            _capture_rec1(rs, d, lambda cid: current)
             with open(os.path.join(d, sr.RECORDINGS, 'REC-1.json'), encoding='utf-8') as f:
                 head = json.load(f)
             assert says in head['instance'], (by, head['instance'])
@@ -453,11 +456,75 @@ def test_a_capture_on_an_image_with_an_older_demo_is_refused():
     for stale in (('sha256:' + '0' * 64, current), (media.demo_hash(sr.REPO), (current or 0) + 1)):
         with tempfile.TemporaryDirectory() as d:
             try:
-                _capture_rec1(rs, d, lambda: stale)
+                _capture_rec1(rs, d, lambda cid: stale)
                 raise AssertionError(f'captured a session run on demo {stale}')
             except SystemExit as e:
                 assert 'rebuild' in str(e), e
             assert not os.path.exists(os.path.join(d, sr.RECORDINGS, 'REC-1.json')), 'nothing is written'
+
+
+def test_the_demo_check_is_bound_to_the_container_that_served_the_session():
+    """P25.14: the demo check looked `mia` up by name, so a recording that replaced the container between
+    run_turns() and the check passed the old session on the new container's demo. run_turns() binds the session
+    to the id of the container serving it; the check reads that id and refuses when that container is gone."""
+    import record_sessions as rs
+    media = sr.media()
+    current = (media.demo_hash(sr.REPO), media.truths_version(sr.REPO))
+    asked = []
+    with tempfile.TemporaryDirectory() as d:
+        _capture_rec1(rs, d, lambda cid: asked.append(cid) or current, served_by='5e1f0a2b3c4d')
+    assert asked == ['5e1f0a2b3c4d'], asked
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            _capture_rec1(rs, d, lambda cid: current, served_by=None)
+            raise AssertionError('captured a session bound to no container')
+        except SystemExit as e:
+            assert 'no container' in str(e), e
+        assert not os.path.exists(os.path.join(d, sr.RECORDINGS, 'REC-1.json')), 'nothing is written'
+
+    calls = []
+
+    class Done:
+        def __init__(self, code, out=''):
+            self.returncode, self.stdout, self.stderr = code, out, 'No such container'
+
+    def gone(cmd, **kw):  # the session's container was replaced: only the new `mia` answers
+        calls.append(cmd)
+        if cmd[:2] == ['docker', 'exec'] and cmd[2] == 'mia':
+            return Done(0, '/app/mia/demo\n')
+        return Done(1)
+    keep = rs.subprocess.run
+    try:
+        rs.subprocess.run = gone
+        try:
+            rs.image_demo('5e1f0a2b3c4d')
+            raise AssertionError('checked the demo of a container that no longer exists')
+        except SystemExit as e:
+            assert 'gone' in str(e), e
+        assert all('mia' not in c[2:3] for c in calls if c[:2] in (['docker', 'exec'], ['docker', 'cp'])), calls
+        assert not [c for c in calls if c[:2] == ['docker', 'cp']], calls
+        # run_turns() binds the session to the id `mia` has when the session starts
+        calls, rs.subprocess.run = _docker({rs.OWNER_LABEL: rs.OWNER_VALUE}, cid='77aa88bb99cc')
+        with tempfile.TemporaryDirectory() as d:
+            raw_dir, rs.RAW = rs.RAW, d
+            try:
+                assert rs.bind_container('REC-2') == '77aa88bb99cc'
+                with open(rs.raw('REC-2', rs.SERVED_BY), encoding='utf-8') as f:
+                    assert f.read().strip() == '77aa88bb99cc'
+                calls, rs.subprocess.run = _docker(None)
+                try:
+                    rs.bind_container('REC-2')
+                    raise AssertionError('bound a session to no container')
+                except SystemExit as e:
+                    assert 'no container' in str(e), e
+                assert not os.path.exists(rs.raw('REC-2', rs.SERVED_BY)), 'an old binding is not left behind'
+            finally:
+                rs.RAW = raw_dir
+    finally:
+        rs.subprocess.run = keep
+    source = open(rs.__file__, encoding='utf-8').read()
+    run_turns = source.split('def run_turns(')[1].split('\ndef ')[0]
+    assert 'bind_container(name)' in run_turns, 'run_turns binds the session to its container'
 
 
 def test_rec4_takes_its_token_from_the_single_use_reveal_page():

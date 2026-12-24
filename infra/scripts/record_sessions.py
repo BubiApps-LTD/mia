@@ -23,8 +23,10 @@ Every stream line is wrapped as {"t": seconds on the recording's clock, "e": eve
 docs/assets/recordings/raw/ (git-ignored; never committed). `session_recording.py` turns the stream into the
 committed transcript; this script adds the header: the client, model, MCP config (the URL written as
 `<MIA_LOCAL_URL>/mcp`), the token's source and scopes, the pinned demo end and the human steps. The demo
-hash and truths version are those of the demo inside the container's image; a capture is refused when they
-differ from the work tree's (an image built before the demo changed: rebuild `mia:dev`).
+hash and truths version are those of the demo inside the image of the container that served the session (its
+id, kept when the session starts, not the name `mia`, which a later recording may have given to a fresh
+container); a capture is refused when that container is gone or when they differ from the work tree's (an
+image built before the demo changed: rebuild `mia:dev`).
 
 Order: REC-0 starts a fresh container and sets MIA up with the demo pinned to end on DEMO_END; REC-1, REC-2,
 REC-5, REC-6 and REC-3 (its conversation one first) use that instance with the agent REC-0 allowed; REC-4
@@ -65,6 +67,8 @@ PASSWORD = 'a panel password for the demo recordings'  # noqa: S105 - a throwawa
 # install of MIA on the same Docker daemon (also named `mia`, the one-line install) is never touched
 OWNER_LABEL = 'mia.recorder'
 OWNER_VALUE = 'record_sessions'
+# raw `<name>.container`: the id of the container that served the session (run_turns binds it, capture reads it)
+SERVED_BY = 'container'
 DOCKER_RUN = ['docker', 'run', '-d', '--name', CONTAINER, '--label', 't3.project=mia',
               '--label', f'{OWNER_LABEL}={OWNER_VALUE}',
               '-p', f'127.0.0.1:{PORT}:8790', '-e', f'MIA_LOCAL_URL={ORIGIN}', '-e', 'MIA_TRY=demo',
@@ -292,16 +296,53 @@ def stop():
     subprocess.run(['docker', 'rm', '-fv', cid], capture_output=True)
 
 
-def image_demo():
-    """(demo hash, truths version) of the demo inside the running container's image: the data the session ran
-    on, hashed as media.py hashes the work tree's backend/mia/demo."""
-    where = subprocess.run(['docker', 'exec', CONTAINER, 'python', '-c',
-                            'import mia.demo, os; print(os.path.dirname(mia.demo.__file__))'],
-                           capture_output=True, text=True, check=True).stdout.strip()
+def bind_container(name):
+    """The id of the container named `mia` as a session starts, kept in a raw file: the demo check reads the
+    demo from that container, never from whatever holds the name later (another recording may have replaced
+    it with a fresh container on a newer image between the session and the check)."""
+    path = raw(name, SERVED_BY)
+    if os.path.exists(path):
+        os.remove(path)
+    r = subprocess.run(['docker', 'inspect', '--type', 'container', CONTAINER], capture_output=True, text=True)
+    try:
+        cid = ((json.loads(r.stdout or 'null') or [{}])[0].get('Id') or '') if not r.returncode else ''
+    except (ValueError, IndexError, AttributeError, TypeError):
+        cid = ''
+    if not cid:
+        raise SystemExit(f'record_sessions: no container named {CONTAINER!r} to run {name} on: record REC-0 or '
+                         'run `record_sessions.py instance` first')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(cid)
+    return cid
+
+
+def served_by(name):
+    path = raw(name, SERVED_BY)
+    cid = ''
+    if os.path.exists(path):
+        with open(path, encoding='utf-8') as f:
+            cid = f.read().strip()
+    if not cid:
+        raise SystemExit(f'record_sessions: {name} is bound to no container (no raw {name}.{SERVED_BY}); '
+                         'nothing was written: record it again')
+    return cid
+
+
+def image_demo(cid):
+    """(demo hash, truths version) of the demo inside the image of container `cid`, the one that served the
+    session: the data the session ran on, hashed as media.py hashes the work tree's backend/mia/demo. Refused
+    when that container is gone (replaced by another recording): its demo can no longer be read."""
+    r = subprocess.run(['docker', 'exec', cid, 'python', '-c',
+                        'import mia.demo, os; print(os.path.dirname(mia.demo.__file__))'],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f'record_sessions: the container {cid[:12]} that served the session is gone (another '
+                         'recording replaced it?); nothing was written: record the session again')
+    where = r.stdout.strip()
     import tempfile
     with tempfile.TemporaryDirectory(dir=RAW) as d:
         os.makedirs(os.path.join(d, 'backend/mia'))
-        subprocess.run(['docker', 'cp', f'{CONTAINER}:{where}', os.path.join(d, sr.media().DEMO)],
+        subprocess.run(['docker', 'cp', f'{cid}:{where}', os.path.join(d, sr.media().DEMO)],
                        capture_output=True, check=True)
         return sr.media().demo_hash(d), sr.media().truths_version(d)
 
@@ -331,6 +372,7 @@ def run_turns(name, server, prompts, between=None):
     hooks = {'hooks': {'Elicitation': [{'hooks': [{'type': 'command', 'command':
                                                   f'python3 {os.path.abspath(__file__)} human'}]}]}}
     session = None
+    bind_container(name)
     env = dict(_env(), MIA_REC_NAME=name)
     for n, prompt in enumerate(prompts):
         if n and between:
@@ -357,7 +399,7 @@ def run_turns(name, server, prompts, between=None):
 
 
 def start(name):
-    for suffix in ('jsonl', 'events.jsonl', 't0', 'review.json'):
+    for suffix in ('jsonl', 'events.jsonl', 't0', 'review.json', SERVED_BY):
         if os.path.exists(raw(name, suffix)):
             os.remove(raw(name, suffix))
     with open(raw(name, 't0'), 'w', encoding='utf-8') as f:
@@ -413,7 +455,7 @@ def capture(name, prompts, server_shown, token, events_first=()):
         start_at = min(e['t'] for e in first)
     t = sr.transcript_from_stream(lines, prompts, start=start_at, events=events)
     demo_hash, truths = sr.media().demo_hash(REPO), sr.media().truths_version(REPO)
-    ran_on = image_demo()
+    ran_on = image_demo(served_by(name))
     if ran_on != (demo_hash, truths):
         raise SystemExit(f'record_sessions: {name} ran on the demo in the {IMAGE} image (hash {ran_on[0]}, '
                          f'truths {ran_on[1]}), not on the work tree\'s (hash {demo_hash}, truths {truths}); '

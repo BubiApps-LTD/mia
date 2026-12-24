@@ -404,7 +404,7 @@ pnpm -C panel budget
 - [x] ⛓P25.05 **P25.11 — Quick start gives Cursor, Gemini CLI and VS Code a connection step.** `docs/quickstart.md:78` promises client configuration that `mia setup-token` does not print; add the per-client step or print it. Kaynak: P25 faz review.
 - [x] ⛓P25.03 **P25.12 — The hero shows J-06's `PR #212` finding.** `docs/assets/readme/hero.json:57` says only that trial starts fell; REC-1 has no PR #212, so re-record or add the finding to the recording. Kaynak: P25 faz review.
 - [x] ⛓P25.02 **P25.13 — REC-6's still phone frame shows the whole weekly table.** `infra/scripts/session_recording.py:340`: at 324 px with reduced motion the table is cut before Mossy Riddle's `Left`, Saffron Ladder's amount and the -$543.87 spend. Kaynak: P25 faz review.
-- [ ] ⛓P25.02 **P25.14 — Demo check is bound to the container that served the session.** `infra/scripts/record_sessions.py:408`: `image_demo()` finds `mia` by name, so a second recording that replaces it between `run_turns()` and the check passes the old demo's answers; bind to the container id. Kaynak: P25 faz review.
+- [x] ⛓P25.02 **P25.14 — Demo check is bound to the container that served the session.** `infra/scripts/record_sessions.py:408`: `image_demo()` finds `mia` by name, so a second recording that replaces it between `run_turns()` and the check passes the old demo's answers; bind to the container id. Kaynak: P25 faz review.
 - [ ] ⛓P25.08 **P25.15 — The landing page shows one demo question twice under «The same question».** `site/src/content/docs/index.mdx:79`: the hero record asks which Mossy Riddle campaigns lose installs, the 15 s loop shows why Saffron Ladder earns less; use the same question or reword the caption. Kaynak: KARAR faz review.
 
 ### Kabul kriterleri
