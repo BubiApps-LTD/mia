@@ -333,7 +333,7 @@ function Guide({ card }: { card: SourceCard }) {
           </span>
           {card.setup_minutes === null ? null : (
             <span className="text-xs font-normal text-muted-foreground">
-              About {String(card.setup_minutes)} min
+              About {String(card.setup_minutes)} min to set up
             </span>
           )}
         </button>

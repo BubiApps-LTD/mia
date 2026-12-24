@@ -74,6 +74,18 @@ describe("source catalog", () => {
     expect(revenue).toHaveTextContent("~2 min");
   });
 
+  // P24.66 (INDIE-19): the minutes on a tile are the setup time, and a long line wraps instead of being cut
+  it("says what a tile's minutes measure and wraps the line", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), setup_minutes: 15 }, revenueCard()];
+    renderCatalog(fake);
+    const ads = await screen.findByRole("button", { name: /Example Ads/ });
+    expect(ads).toHaveTextContent("Shared · ~15 min to set up");
+    const line = within(ads).getByText("Shared · ~15 min to set up");
+    expect(line.className).not.toContain("truncate");
+    expect(line.parentElement?.className).not.toContain("whitespace-nowrap");
+  });
+
   // P24.64: a narrow tile wraps "Not syncing in this version" instead of cutting it
   it("never cuts Not syncing in this version on a tile", async () => {
     const fake = new FakeSources();
@@ -131,9 +143,9 @@ describe("source catalog", () => {
     expect(screen.getByText("Project-only: a key for this project alone")).toBeInTheDocument();
     expect(tileNames()).toEqual(["revenuecat", "example_ads", "ecb_fx", "github"]);
     const rc = screen.getByRole("button", { name: /^Connect RevenueCat/ });
-    expect(rc).toHaveTextContent("Project-only · ~2 min");
+    expect(rc).toHaveTextContent("Project-only · ~2 min to set up");
     expect(screen.getByRole("button", { name: /^Connect Example Ads/ })).toHaveTextContent(
-      "Shared · ~2 min",
+      "Shared · ~2 min to set up",
     );
     // ECB is built in: a tile without a dialog
     expect(screen.getByText("ECB exchange rates")).toBeInTheDocument();

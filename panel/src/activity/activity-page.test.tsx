@@ -271,3 +271,77 @@ describe("who wrote the quoted text (P24.37)", () => {
     expect(screen.queryByText("Text from an agent, a person or a source")).not.toBeInTheDocument();
   });
 });
+
+describe("a repeated quote shows once (P24.66)", () => {
+  function memoryEvent(n: number, overrides: Partial<ActivityEvent> = {}): ActivityEvent {
+    return event({
+      event_id: `memory:${String(n)}`,
+      at: `2026-12-21T14:0${String(9 - n)}:00Z`,
+      kind: "memory",
+      actor_kind: "mia",
+      actor: "MIA",
+      summary: "Memory note added",
+      detail: "demo seed",
+      ...overrides,
+    });
+  }
+
+  function serverWith(events: ActivityEvent[]): FakeActivity {
+    const server = new FakeActivity();
+    server.pages = [{ events, next_cursor: null }];
+    return server;
+  }
+
+  function boxes(): HTMLElement[] {
+    return Array.from(document.querySelectorAll<HTMLElement>("figure"));
+  }
+
+  it("folds three equal MIA memory events into one box on the first row", async () => {
+    renderPanel(serverWith([memoryEvent(1), memoryEvent(2), memoryEvent(3)]));
+    const list = await screen.findByRole("list", { name: "Activity" });
+    const rows = within(list)
+      .getAllByRole("listitem")
+      .filter((li) => li.parentElement === list);
+    expect(rows).toHaveLength(3);
+    expect(boxes()).toHaveLength(1);
+    expect(within(rows[0] as HTMLElement).getByText("demo seed")).toBeInTheDocument();
+    expect(
+      within(rows[0] as HTMLElement).getByText(
+        "Recorded by MIA; it may quote the source or ad platform · same text on the next 2 events",
+      ),
+    ).toBeInTheDocument();
+    expect(rows[1]?.querySelector("figure")).toBeNull();
+    expect(rows[2]?.querySelector("figure")).toBeNull();
+  });
+
+  it("breaks the run on a different detail, actor or kind in between", async () => {
+    for (const between of [
+      { detail: "other text" },
+      { actor: "MIA scheduler" },
+      { kind: "pull" as const },
+    ]) {
+      const view = renderPanel(
+        serverWith([memoryEvent(1), memoryEvent(2, between), memoryEvent(3)]),
+      );
+      await screen.findByRole("list", { name: "Activity" });
+      expect(boxes()).toHaveLength(3);
+      expect(screen.queryByText(/same text on the next/)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("keeps two boxes for two agents writing the same text, and keeps markup literal", async () => {
+    const agent = (n: number, actor: string) =>
+      memoryEvent(n, { actor_kind: "agent", actor, detail: "<b>x</b>" });
+    const { container } = renderPanel(
+      serverWith([agent(1, "Claude Code"), agent(2, "Codex"), agent(3, "Codex")]),
+    );
+    await screen.findByRole("list", { name: "Activity" });
+    expect(boxes()).toHaveLength(2);
+    expect(
+      screen.getByText("Written by the agent Codex · same text on the next 1 event"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("<b>x</b>")).toHaveLength(2);
+    expect(container.querySelector("pre b")).toBeNull();
+  });
+});

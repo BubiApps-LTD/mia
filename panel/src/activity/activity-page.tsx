@@ -113,7 +113,45 @@ function detailLabel(event: ActivityEvent): string {
   return "Recorded by MIA; it may quote the source or ad platform";
 }
 
-function EventRow({ event }: { event: ActivityEvent }) {
+/** True when two events quote the same text from the same author (P24.66): a run shows that text once. */
+function sameQuote(a: ActivityEvent, b: ActivityEvent): boolean {
+  return (
+    a.detail !== undefined &&
+    a.detail !== null &&
+    a.detail === b.detail &&
+    a.actor === b.actor &&
+    a.actor_kind === b.actor_kind &&
+    a.kind === b.kind
+  );
+}
+
+/**
+ * Per event, how its quoted text shows (P24.66, OPS-14): the first event of a run of consecutive events
+ * with the same author, kind and text keeps the box and says how many follow (`repeats`); the later
+ * events of the run show no box (`null`).
+ */
+function quoteRuns(events: readonly ActivityEvent[]): (number | null)[] {
+  const out: (number | null)[] = [];
+  let start = 0;
+  events.forEach((event, n) => {
+    const prev = events[n - 1];
+    if (prev !== undefined && sameQuote(prev, event)) {
+      out.push(null);
+      out[start] = (out[start] ?? 0) + 1;
+    } else {
+      start = n;
+      out.push(0);
+    }
+  });
+  return out;
+}
+
+function repeatNote(repeats: number): string {
+  if (repeats === 0) return "";
+  return ` · same text on the next ${String(repeats)} ${repeats === 1 ? "event" : "events"}`;
+}
+
+function EventRow({ event, repeats }: { event: ActivityEvent; repeats: number | null }) {
   const when =
     event.first_at !== undefined && event.first_at !== null && event.first_at !== event.at
       ? utcRange(event.first_at, event.at)
@@ -132,8 +170,8 @@ function EventRow({ event }: { event: ActivityEvent }) {
         </span>
       </div>
       <p className="text-sm">{plainSummary(event.summary)}</p>
-      {event.detail === undefined || event.detail === null ? null : (
-        <Untrusted label={detailLabel(event)} text={event.detail} />
+      {event.detail === undefined || event.detail === null || repeats === null ? null : (
+        <Untrusted label={`${detailLabel(event)}${repeatNote(repeats)}`} text={event.detail} />
       )}
       {event.kind === "agent" ? <SessionCalls event={event} /> : null}
     </li>
@@ -163,6 +201,7 @@ export function ActivityPage() {
   const activity = useActivity(filters);
   const projects = useProjects();
   const events = activity.data?.pages.flatMap((page) => page.events) ?? [];
+  const runs = quoteRuns(events);
   const filtered = Object.keys(filters).length > 0;
   return (
     <section className="space-y-6">
@@ -318,8 +357,12 @@ export function ActivityPage() {
       ) : (
         <>
           <ol aria-label="Activity" className="space-y-0">
-            {events.map((event) => (
-              <EventRow key={event.event_id} event={event} />
+            {events.map((event, n) => (
+              <EventRow
+                key={event.event_id}
+                event={event}
+                repeats={runs[n] === undefined ? 0 : runs[n]}
+              />
             ))}
           </ol>
           {activity.hasNextPage ? (

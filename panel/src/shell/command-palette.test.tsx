@@ -12,8 +12,8 @@ import {
   PALETTE_ACTIONS,
   paletteMatch,
 } from "@/shell/palette";
-import type { McpTab } from "@/api/client";
-import { demoBody, demoClient } from "@/test/demo-api";
+import type { McpTab, ProjectInfo } from "@/api/client";
+import { DEMO_PROJECTS, demoBody, demoClient } from "@/test/demo-api";
 import { expectAccessible } from "@/test/axe";
 
 // P24.08 (docs/panel/panel.md#command-palette): Ctrl K and ⌘ K open the palette from any signed-in page,
@@ -64,9 +64,10 @@ describe("command palette (P24.08)", () => {
       await within(dialog).findByText("Ad change waits for your approval"),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("Memory edit held for your review")).toBeInTheDocument();
+    const goTo = within(dialog).getByRole("group", { name: "Go to" });
     for (const target of GO_TARGETS) {
       expect(
-        within(dialog).getByRole("option", { name: new RegExp(`^${target.label}`) }),
+        within(goTo).getByRole("option", { name: new RegExp(`^${target.label}`) }),
       ).toBeInTheDocument();
     }
     await expectAccessible(dialog);
@@ -172,6 +173,86 @@ describe("command palette (P24.08)", () => {
     for (const text of entries) {
       expect(text).not.toMatch(/\b(approve|apply|applies|reveal)\b/i);
     }
+  });
+});
+
+describe("project tabs and settings pages in the palette (P24.66)", () => {
+  const MOSSY = {
+    ...(DEMO_PROJECTS[0] as ProjectInfo),
+    project_id: "p-garden",
+    name: "Mossy Garden",
+  };
+
+  it("lists a Memory entry per project and Enter opens that project's Memory tab", async () => {
+    const router = await signedInAt("/");
+    const dialog = await openPalette();
+    const input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "mem" } });
+    for (const project of DEMO_PROJECTS) {
+      expect(
+        await within(dialog).findByRole("option", {
+          name: new RegExp(`^Memory\\s*Project tab · ${project.name}$`),
+        }),
+      ).toBeInTheDocument();
+    }
+    const selected = () =>
+      within(dialog)
+        .getAllByRole("option")
+        .find((o) => o.getAttribute("aria-selected") === "true")?.textContent ?? "";
+    for (let n = 0; n < 20 && selected() !== "MemoryProject tab · Kite Notes"; n++) {
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+    }
+    expect(selected()).toBe("MemoryProject tab · Kite Notes");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/projects/p-puzzle/memory");
+    });
+  });
+
+  it("narrows 'sources mossy' to that project's Sources tab", async () => {
+    const client = demoClient([], { "/api/projects": [...DEMO_PROJECTS, MOSSY] });
+    const router = createAppRouter({ initialPath: "/" });
+    render(<App router={router} client={client} />);
+    await screen.findByRole("navigation", { name: "Main" });
+    const dialog = await openPalette();
+    fireEvent.change(within(dialog).getByRole("combobox"), {
+      target: { value: "sources mossy" },
+    });
+    const option = await within(dialog).findByRole("option", {
+      name: /^Sources\s*Project tab · Mossy Garden$/,
+    });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.click(option);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/projects/p-garden/sources");
+    });
+  });
+
+  it("finds a settings page by its name", async () => {
+    const router = await signedInAt("/");
+    const dialog = await openPalette();
+    fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "backups" } });
+    const option = await within(dialog).findByRole("option", { name: /^Backups\s*Settings$/ });
+    fireEvent.click(option);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/backups");
+    });
+  });
+
+  it("matches a Cyrillic or Japanese project name or alias to its tabs", async () => {
+    await signedInAt("/");
+    const dialog = await openPalette();
+    const input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "москва overview" } });
+    expect(
+      await within(dialog).findByRole("option", { name: /^Overview\s*Project tab · Москва Maps$/ }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.change(input, { target: { value: "東京 sources" } });
+    expect(
+      await within(dialog).findByRole("option", { name: /^Sources\s*Project tab · Москва Maps$/ }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
   });
 });
 

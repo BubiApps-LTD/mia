@@ -29,6 +29,7 @@ import {
   paletteMatch,
   SEQUENCE_MS,
 } from "@/shell/palette";
+import { PROJECT_TABS, SETTINGS_PAGES } from "@/shell/nav";
 import { useThemePreference } from "@/theme/theme";
 
 // P24.08 (docs/panel/panel.md#command-palette): Ctrl K or ⌘ K opens the palette from any signed-in page;
@@ -194,6 +195,20 @@ function PaletteBody({ close }: { close: () => void }) {
               />
             </Command.Item>
           ))}
+          {/* P24.66 (GROWTH-19): each settings page by its name, so "backups" opens Settings > Backups */}
+          {SETTINGS_PAGES.map(({ page, label }) => (
+            <Command.Item
+              key={`settings:${page}`}
+              value={`settings:${page}`}
+              keywords={[label, "Settings"]}
+              className={ITEM}
+              onSelect={() => {
+                go(() => navigate({ to: `/settings/${page}` }));
+              }}
+            >
+              <Entry text={label} detail="Settings" />
+            </Command.Item>
+          ))}
         </Command.Group>
         <Command.Group heading="Search" className={GROUP_HEADING}>
           {(projects.data ?? []).map((project) => (
@@ -214,6 +229,27 @@ function PaletteBody({ close }: { close: () => void }) {
               <Entry text={project.name} detail="Project" />
             </Command.Item>
           ))}
+          {(projects.data ?? []).flatMap((project) =>
+            // P24.66 (GROWTH-19): every project tab by its label, so "mem" or "sources mossy" finds it
+            PROJECT_TABS.map(({ tab, label }) => (
+              <Command.Item
+                key={`tab:${project.project_id}:${tab}`}
+                value={`tab:${project.project_id}:${tab}`}
+                keywords={[label, project.name, ...project.aliases]}
+                className={ITEM}
+                onSelect={() => {
+                  go(() =>
+                    navigate({
+                      to: `/projects/$projectId/${tab}`,
+                      params: { projectId: project.project_id },
+                    }),
+                  );
+                }}
+              >
+                <Entry text={label} detail={`Project tab · ${project.name}`} />
+              </Command.Item>
+            )),
+          )}
           {(connections.data ?? []).map((connection) => (
             <Command.Item
               key={`connection:${connection.connection_id}`}

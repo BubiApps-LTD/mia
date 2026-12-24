@@ -97,7 +97,7 @@ describe("provider dialog", () => {
     // "How to get the key" is collapsed, with the effort next to it
     const how = within(dialog).getByRole("button", { name: /How to get the key/ });
     expect(how).toHaveAttribute("aria-expanded", "false");
-    expect(how).toHaveTextContent("About 2 min");
+    expect(how).toHaveTextContent("About 2 min to set up");
     fireEvent.click(how);
     expect(within(dialog).getByRole("link", { name: /Open Example Ads/ })).toHaveAttribute(
       "href",

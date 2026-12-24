@@ -383,31 +383,17 @@ function Tile({
           </Badge>
         ) : null}
         {state === null ? (
-          // P24.64: "Not syncing in this version" wraps instead of being cut; a syncing tile keeps one line
-          <span
-            className={cn(
-              "flex gap-1 text-xs text-muted-foreground",
-              card.syncs ? "items-center whitespace-nowrap" : "items-start",
-            )}
-          >
+          // P24.64, P24.66: the line wraps instead of being cut, so "~15 min to set up" fits at 320 px
+          <span className="flex items-start gap-1 text-xs text-muted-foreground">
             {shared ? (
-              <Share2
-                aria-hidden="true"
-                className={cn("size-3.5 shrink-0", card.syncs ? "" : "mt-px")}
-              />
+              <Share2 aria-hidden="true" className="mt-px size-3.5 shrink-0" />
             ) : (
-              <Lock
-                aria-hidden="true"
-                className={cn("size-3.5 shrink-0", card.syncs ? "" : "mt-px")}
-              />
+              <Lock aria-hidden="true" className="mt-px size-3.5 shrink-0" />
             )}
-            <span
-              className={card.syncs ? "truncate" : "min-w-0"}
-              {...(card.syncs ? {} : { "data-not-syncing": "" })}
-            >
+            <span className="min-w-0" {...(card.syncs ? {} : { "data-not-syncing": "" })}>
               {/* P14.08: a source MIA cannot pull on a schedule yet says so instead of its setup time */}
               {card.syncs
-                ? `${level.name}${card.setup_minutes === null ? "" : ` · ~${String(card.setup_minutes)} min`}`
+                ? `${level.name}${card.setup_minutes === null ? "" : ` · ~${String(card.setup_minutes)} min to set up`}`
                 : NOT_SYNCING}
             </span>
           </span>
