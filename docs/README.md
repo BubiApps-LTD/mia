@@ -23,6 +23,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Which demo story and brand system does the public-readiness round build (P22–P23)? | [product/public-readiness-demo-brand-tasks.md](product/public-readiness-demo-brand-tasks.md) |
 | Which panel console, README, media and launch files does the public-readiness round build (P24–P25)? | [product/public-readiness-panel-readme-tasks.md](product/public-readiness-panel-readme-tasks.md) |
 | Which fixes came out of the judge round on the built panel (P24.22–P24.43)? | [product/public-readiness-panel-polish-tasks.md](product/public-readiness-panel-polish-tasks.md) |
+| Which fixes came out of the clean-install walkthrough and the README, hero and logo judges (P24.78–P24.91, P25.24–P25.37)? | [product/public-readiness-launch-polish-tasks.md](product/public-readiness-launch-polish-tasks.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
