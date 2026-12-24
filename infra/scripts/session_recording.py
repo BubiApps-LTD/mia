@@ -379,7 +379,7 @@ def still_lines(transcript, cols, rows):
 def _still_table(text, cols, room):
     """The answer of a still frame that does not fit but opens with a table (P25.13): that table whole, after the
     paragraph before it when that fits too, in the table's usual form or else its compact grid, then a dim "…" line
-    for what is left out. None when even the grid does not fit."""
+    for what is left out. None when even the grid does not fit, or when the table has no data rows."""
     lines = text.splitlines()
     first = next((i for i, x in enumerate(lines) if x.lstrip().startswith('|')), None)
     # only a table that is the answer's head: at its start or right after its first paragraph (REC-6's
@@ -390,6 +390,8 @@ def _still_table(text, cols, room):
     end = next((i for i in range(first, len(lines)) if not lines[i].lstrip().startswith('|')), len(lines))
     before = _answer_lines('\n'.join(lines[:first]), cols)
     table = lines[first:end]
+    if len(_cells(table)) < 2:
+        return None  # a table without data rows (P25.17): the answer's text, cut, is the frame
     lead = before + [''] if before else []
     for shown in (lead + _table(table, cols - 2), lead + _grid(table, cols - 2), _grid(table, cols - 2)):
         if len(shown) + 1 <= room:

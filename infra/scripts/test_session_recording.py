@@ -637,6 +637,29 @@ def test_rec6_still_phone_frame_shows_the_whole_weekly_table():
                 assert v in after, (app, v, inside[row:row + 3])
 
 
+def test_an_answer_whose_table_has_no_data_rows_still_gets_its_reduced_motion_frame():
+    """P25.17: a still frame whose answer opens with a table that has only its header (and separator) row raised
+    ValueError in the compact grid; the frame now falls back to the answer's text cut with a dim "…" line."""
+    answer = '| App | Revenue | Refunds | Ad spend | Left |\n|---|---|---|---|---|\n' + '\n'.join(
+        f'Line {i} of a long note after the empty table.' for i in range(40))
+    t = {'steps': [{'t': 0.0, 'kind': 'prompt', 'text': 'How much is left this week?'},
+                   {'t': 1.0, 'kind': 'tool', 'name': 'sql_query', 'args': 'prj-x'},
+                   {'t': 2.0, 'kind': 'text', 'text': answer}]}
+    width, height, font, _, pad, cols = sr.LAYOUTS['phone']
+    rows = 12
+    frame = sr.still_lines(t, cols, rows)
+    assert len(frame) == rows, frame
+    assert frame[0] == ('p', '> How much is left this week?'), frame[:2]
+    assert ('t', '● mia - sql_query (prj-x)') in frame, frame
+    assert frame[-1] == ('w', '  …'), frame[-2:]
+    text = [('a', ('● ' if i == 0 else '  ') + x) for i, x in enumerate(sr._answer_lines(answer, cols))]
+    assert frame[4:-1] == text[:rows - 5], frame  # the answer's text frame, cut before its dim "…" line
+    assert all(len(text) <= cols for _, text in frame), frame
+    for layout in sr.LAYOUTS:
+        assert sr.render(t | {'format': 'mia-session-recording', 'version': 1, 'client': 'c', 'model': 'm',
+                              'data': 'd'}, 'dark', layout)
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
