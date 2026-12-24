@@ -1057,12 +1057,13 @@ const P2405_SCREENS: {
     name: "memory-history",
     path: "/projects/p-1/memory?view=history",
     ready: async (page) => {
-      // X-10: the project's changes across notes, each with a link to its diff
+      // X-10: the project's changes across notes, each with a link to its diff; P24.19: the link opens the
+      // clicked revision ("edited ads (revision 2)")
       const list = page.getByRole("list", { name: "Memory changes" });
       await expect(list.getByRole("listitem")).toHaveCount(2);
       await expect(list.getByRole("link", { name: "View diff of ads" })).toHaveAttribute(
         "href",
-        "/projects/p-1/memory?note=ads&history=true",
+        "/projects/p-1/memory?note=ads&history=true&revision=2",
       );
     },
   },
