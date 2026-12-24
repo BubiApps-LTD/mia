@@ -344,6 +344,53 @@ export function readmeApi(): Record<string, unknown> {
       csrf_token: "csrf-readme",
     },
     "/api/system": { name: "MIA", version: "0.0.0-readme" },
+    // P24.38: Home's System line reads the settings; a well-kept install (two-factor on, a backup from
+    // this morning, the key copy confirmed) so the README still shows no System line
+    "/api/settings": {
+      public_url: {
+        public_url: null,
+        mcp_endpoint: "http://127.0.0.1/mcp",
+        local_url: "http://127.0.0.1:8790",
+      },
+      backups: {
+        keep: 7,
+        max_keep: 90,
+        directory: "/data/backups",
+        files: [
+          {
+            name: `mia-backup-${DAY.replaceAll("-", "")}T030000Z.tar`,
+            size_bytes: 389120,
+            modified_at: `${DAY}T03:00:00Z`,
+          },
+        ],
+        schedule: "daily",
+        next_after: `${DAY}T03:00:00Z`,
+      },
+      retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
+      security: {
+        totp_enabled: true,
+        master_key: {
+          key_id: "mk_readme",
+          source: "file",
+          path: "/run/secrets/mia_master_key",
+          rotation: "ready",
+          rotate_command: "docker exec mia mia rotate-key",
+        },
+      },
+      update_check: { enabled: false },
+      about: {
+        name: "MIA",
+        version: "0.0.0-readme",
+        license: "AGPL-3.0-only",
+        data_dir: "/data",
+        state_revision: "0046",
+        generation: null,
+        published_at: null,
+        lake_format_version: 1,
+        last_upgrade: null,
+      },
+      outbound: [],
+    },
     "/api/setup": {
       completed: true,
       completed_at: `${DAY}T07:19:21Z`,
