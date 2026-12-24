@@ -273,7 +273,10 @@ describe("Memory tab: index", () => {
   it("keeps the usage line in the tab footer and warns only past 80 % (P24.05, X-13)", async () => {
     const fake = new FakeMemory();
     renderAt(fake, "/projects/p-1/memory");
-    const line = await screen.findByText("38,400 of 80,000 bytes · 4 of 30 notes");
+    // P24.69: the count includes the runlog, and the line says so
+    const line = await screen.findByText(
+      "38,400 of 80,000 bytes · 4 of 30 notes, the runlog included",
+    );
     const footer = screen.getByRole("region", { name: "Memory usage" });
     expect(footer).toContainElement(line);
     // the footer comes after the notes, not ahead of them
@@ -285,9 +288,19 @@ describe("Memory tab: index", () => {
     const full = new FakeMemory();
     full.overview.usage = { ...full.overview.usage, bytes_used: 66_000 };
     renderAt(full, "/projects/p-1/memory");
-    expect(await screen.findByText("66,000 of 80,000 bytes · 4 of 30 notes")).toBeInTheDocument();
+    expect(
+      await screen.findByText("66,000 of 80,000 bytes · 4 of 30 notes, the runlog included"),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("memory-usage-bar")).toHaveAttribute("data-level", "warning");
     expect(screen.getByRole("status")).toHaveTextContent("The memory is almost full.");
+    cleanup();
+    // without an active runlog note the line is the plain count
+    const bare = new FakeMemory();
+    bare.overview.notes = bare.overview.notes.filter((n) => n.kind !== "runlog");
+    bare.overview.usage = { ...bare.overview.usage, notes: 3 };
+    renderAt(bare, "/projects/p-1/memory");
+    expect(await screen.findByText("38,400 of 80,000 bytes · 3 of 30 notes")).toBeInTheDocument();
+    expect(screen.queryByText(/the runlog included/)).toBeNull();
   });
 
   it("searches the notes and lists the hits instead of the index", async () => {
@@ -351,11 +364,16 @@ describe("Memory tab: index", () => {
 
 describe("Memory tab: reader", () => {
   it("renders the note with its provenance, backlinks and actions, without script or image", async () => {
-    renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads");
+    const fake = new FakeMemory();
+    fake.notes.ads = { ...(fake.notes.ads as MemoryNoteView), verified_at: "2026-12-09T08:00:00Z" };
+    renderAt(fake, "/projects/p-1/memory?note=ads");
     const reader = await screen.findByRole("article", { name: "Ads" });
-    expect(within(reader).getByText(/Revision r3/)).toHaveTextContent(
-      "Revision r3 · updated 2026-12-10 · by Claude Code · not confirmed",
+    // P24.69: 'facts checked' (was 'verified'), and the confirmation goes last, said as who
+    const line = within(reader).getByText(/Revision r3/);
+    expect(line).toHaveTextContent(
+      /^Revision r3 · updated 2026-12-10 · by Claude Code · facts checked 2026-12-09 · not confirmed by you$/,
     );
+    expect(line).not.toHaveTextContent(/verified/i);
     expect(within(reader).getByRole("heading", { name: "Networks" })).toBeInTheDocument();
     expect(within(reader).getByText("Meta").tagName).toBe("STRONG");
     // a script and an image in the body are never rendered as elements, only as text
@@ -379,7 +397,20 @@ describe("Memory tab: reader", () => {
     );
     const actions = within(reader).getByRole("group", { name: "Note actions" });
     expect(within(actions).getByRole("button", { name: "Archive" })).toBeInTheDocument();
+    // P24.69: Confirm comes first among the note actions
+    const names = (group: HTMLElement) =>
+      Array.from(group.querySelectorAll("a, button")).map((el) => el.textContent);
+    expect(names(actions)).toEqual(["Confirm", "Edit", "History", "Archive"]);
     await expectAccessible(document.body);
+    cleanup();
+    renderAt(new FakeMemory(), "/projects/p-1/memory?note=campaign-naming");
+    const confirmed = await screen.findByRole("article", { name: "Campaign naming" });
+    expect(within(confirmed).getByText(/Revision r1/)).toHaveTextContent(/ · confirmed$/);
+    expect(names(within(confirmed).getByRole("group", { name: "Note actions" }))).toEqual([
+      "Edit",
+      "History",
+      "Archive",
+    ]);
   });
 
   it("follows a [[wikilink]] to the linked note inside the app", async () => {

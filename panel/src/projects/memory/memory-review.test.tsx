@@ -360,6 +360,8 @@ describe("Memory review queue", () => {
     const held = await card(/Change to Ads/);
     expect(held).toHaveTextContent("by Claude Code");
     expect(held).toHaveTextContent("the owner added iPadOS");
+    // P24.69: the default source in words (was 'Sources: conversation')
+    expect(held).toHaveTextContent("Sources: the conversation with the agent");
     const diff = within(held).getByLabelText("Changes against the note now");
     expect(diff).toHaveTextContent("+- Apple Ads for search on iOS and iPadOS.");
     fireEvent.click(within(held).getByRole("button", { name: "Approve" }));
@@ -697,6 +699,41 @@ describe("Memory review queue", () => {
     });
   });
 
+  it("says a long body continues inside its box, and only then (P24.69)", async () => {
+    const MORE = "The note continues. Scroll inside the box to read the rest.";
+    const stub = (scroll: number, client: number) => {
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+        configurable: true,
+        get: () => scroll,
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+        configurable: true,
+        get: () => client,
+      });
+    };
+    try {
+      stub(800, 320);
+      renderAt(new FakeReview(), "/projects/p-1/memory?review=true");
+      let stale = await card(/^Competitors/);
+      await within(stale).findByRole("region", { name: "Note text at r4" });
+      const box = within(stale).getByLabelText("Body at r4");
+      await waitFor(() => {
+        expect(box).toHaveAccessibleDescription(MORE);
+      });
+      expect(within(stale).getByText(MORE)).toBeInTheDocument();
+      cleanup();
+      stub(320, 320);
+      renderAt(new FakeReview(), "/projects/p-1/memory?review=true");
+      stale = await card(/^Competitors/);
+      await within(stale).findByRole("region", { name: "Note text at r4" });
+      expect(within(stale).getByLabelText("Body at r4")).not.toHaveAccessibleDescription();
+      expect(within(stale).queryByText(MORE)).toBeNull();
+    } finally {
+      delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    }
+  });
+
   it("archives the shown revision", async () => {
     const fake = new FakeReview();
     renderAt(fake, "/projects/p-1/memory?review=true");
@@ -982,7 +1019,8 @@ describe("Memory review queue", () => {
     );
     const same = await card(/Change to Same/);
     expect(within(same).queryByRole("list", { name: "Fact changes" })).not.toBeInTheDocument();
-    expect(same).toHaveTextContent("No changes.");
+    // P24.69: one empty text for every diff (was "No changes.")
+    expect(same).toHaveTextContent("No visible change.");
     await expectAccessible(document.body);
   });
 
@@ -1000,9 +1038,9 @@ describe("Memory review queue", () => {
     renderAt(fake, "/projects/p-1/memory?review=true");
     const held = await card(/Change to Ads/);
     const facts = within(held).getByRole("list", { name: "Fact changes" });
-    expect(facts).toHaveTextContent("Verified: 2026-06-01 → 2026-12-22");
+    expect(facts).toHaveTextContent("Facts checked: 2026-06-01 → 2026-12-22");
     expect(facts).toHaveTextContent("Review by: 2026-08-30 → 2027-03-22");
-    expect(held).not.toHaveTextContent("No changes.");
+    expect(held).not.toHaveTextContent("No visible change.");
     await expectAccessible(document.body);
   });
 
@@ -1025,11 +1063,11 @@ describe("Memory review queue", () => {
     const held = await card(/Change to Ads/);
     // plain approval applies the held dates
     expect(within(held).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
-      "Verified: 2026-06-01 → 2026-12-22",
+      "Facts checked: 2026-06-01 → 2026-12-22",
     );
     fireEvent.click(within(held).getByRole("button", { name: "Edit and approve" }));
     const facts = within(held).getByRole("list", { name: "Fact changes" });
-    expect(facts).toHaveTextContent("Verified: 2026-06-01 → 2026-12-24");
+    expect(facts).toHaveTextContent("Facts checked: 2026-06-01 → 2026-12-24");
     expect(facts).toHaveTextContent("Review by: 2026-08-30 → 2027-03-24");
     expect(facts).not.toHaveTextContent("2026-12-22");
     expect(facts).not.toHaveTextContent("2027-03-22");
@@ -1037,7 +1075,7 @@ describe("Memory review queue", () => {
     expect(within(held).queryByLabelText("Changes against the note now")).not.toBeInTheDocument();
     fireEvent.click(within(held).getByRole("button", { name: "Cancel" }));
     expect(within(held).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
-      "Verified: 2026-06-01 → 2026-12-22",
+      "Facts checked: 2026-06-01 → 2026-12-22",
     );
     await expectAccessible(document.body);
   });
@@ -1061,7 +1099,7 @@ describe("Memory review queue", () => {
     const form = await card(/Change to Ads/);
     fireEvent.click(within(form).getByRole("button", { name: "Edit and approve" }));
     const before = within(form).getByRole("list", { name: "Fact changes" });
-    expect(before).toHaveTextContent("Verified: 2026-06-01 → 2026-12-22");
+    expect(before).toHaveTextContent("Facts checked: 2026-06-01 → 2026-12-22");
     expect(before).toHaveTextContent("Review by: 2026-08-30 → 2027-03-22");
     fireEvent.change(within(form).getByRole("textbox", { name: "Title" }), {
       target: { value: "Ads, edited" },
@@ -1076,7 +1114,7 @@ describe("Memory review queue", () => {
     });
     await waitFor(() => {
       expect(within(form).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
-        "Verified: 2026-06-01 → 2026-12-23",
+        "Facts checked: 2026-06-01 → 2026-12-23",
       );
     });
     const facts = within(form).getByRole("list", { name: "Fact changes" });
@@ -1123,7 +1161,7 @@ describe("Memory review queue", () => {
     });
     await waitFor(() => {
       expect(within(form).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
-        "Verified: 2026-06-01 → 2026-12-23",
+        "Facts checked: 2026-06-01 → 2026-12-23",
       );
     });
     expect(within(form).getByRole("button", { name: "Approve my version" })).toBeEnabled();

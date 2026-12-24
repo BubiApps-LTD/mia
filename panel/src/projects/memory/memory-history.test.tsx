@@ -171,7 +171,7 @@ class FakeMemory {
       actor: "tok_7",
       client_name: "Claude Code",
       reason: "TikTok account closed",
-      sources: ["sql:q_81f2", "repo:acme/snap:docs/ads.md", "TikTok UI"],
+      sources: ["sql:q_81f2", "repo:acme/snap:docs/ads.md", "TikTok UI", "conversation"],
     }),
     revision(2, R2, { reason: "Google Ads added" }),
     revision(1, R1),
@@ -380,6 +380,9 @@ describe("Memory tab: history drawer", () => {
     expect(repoHref.searchParams.get("path")).toBe("docs/ads.md");
     expect(within(sources).queryByRole("link", { name: "TikTok UI" })).toBeNull();
     expect(within(sources).getByText("TikTok UI")).toBeInTheDocument();
+    // P24.69: the default source reads in words; a source the agent typed stays verbatim
+    expect(within(sources).getByText("the conversation with the agent")).toBeInTheDocument();
+    expect(within(sources).queryByText("conversation")).toBeNull();
 
     // P24.05 (X-11): the diff is inline by default; side by side is an option
     const inline = within(drawer).getByRole("list", { name: "Changes from r2 to r3" });

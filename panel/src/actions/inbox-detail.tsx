@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 
 import type { ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -77,6 +77,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { UnifiedDiff } from "@/projects/memory/diff-view";
+import { Source } from "@/projects/memory/memory-history";
+import { CONVERSATION_SOURCE } from "@/projects/memory/sources";
 
 /** A state's icon and word (P24.04): the word carries the state, the tone only repeats it. */
 export function InboxStateBadge({ state }: { state: InboxState }) {
@@ -796,6 +799,27 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   );
 }
 
+/**
+ * What a held memory edit cites, in words (P24.69): the default source alone says MIA keeps no copy of
+ * the conversation; otherwise the sources are listed, `sql:` and `repo:` ones as links.
+ */
+function CitedSources({ projectId, sources }: { projectId: string; sources: string[] }) {
+  if (sources.length === 0) return <>It cites no source</>;
+  if (sources.length === 1 && sources[0] === CONVERSATION_SOURCE)
+    return <>It cites the conversation with the agent; MIA keeps no copy of it</>;
+  return (
+    <>
+      It cites{" "}
+      {sources.map((source, i) => (
+        <Fragment key={source}>
+          {i === 0 ? null : ", "}
+          <Source projectId={projectId} source={source} />
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }) {
   const client = useApi();
   const queryClient = useQueryClient();
@@ -863,12 +887,7 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
       ) : null}
       <section className="space-y-1">
         <h3 className="text-sm font-semibold">Change</h3>
-        <pre
-          aria-label="Change"
-          className="rounded-md border border-border bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap"
-        >
-          {held.diff === "" ? "No visible change." : held.diff}
-        </pre>
+        <UnifiedDiff diff={held.diff} label="Change" />
       </section>
       {held.reason === null ? null : (
         <section className="space-y-1">
@@ -936,11 +955,7 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
             at={held.created_at}
           />
           <TrailStep
-            text={
-              held.sources.length === 0
-                ? "It cites no source"
-                : `It cites ${held.sources.join(", ")}`
-            }
+            text={<CitedSources projectId={item.projectId} sources={held.sources} />}
             at={null}
           />
           {held.proposal_status === "pending" ? null : (

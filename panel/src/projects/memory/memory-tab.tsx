@@ -279,7 +279,7 @@ export function MemoryTab({
           )}
         </>
       )}
-      <Usage usage={overview.usage} />
+      <Usage usage={overview.usage} notes={overview.notes} />
     </div>
   );
 }
@@ -461,7 +461,16 @@ function Changes({ projectId }: { projectId: string }) {
  * The byte and note budget in the tab footer (P24.05, ux-audit X-13): an operational limit, useful only
  * near the cap, so the bar and a warning appear only past `WARN_RATIO`.
  */
-function Usage({ usage }: { usage: MemoryOverview["usage"] }) {
+function Usage({
+  usage,
+  notes,
+}: {
+  usage: MemoryOverview["usage"];
+  notes: MemoryOverview["notes"];
+}) {
+  // P24.69: the note count includes the runlog, which the index lists apart; say so. A count of MIA's own
+  // items, not a metric (U-01).
+  const runlog = notes.some((n) => n.kind === "runlog" && n.status === "active");
   const ratio = Math.max(
     usage.bytes_limit > 0 ? usage.bytes_used / usage.bytes_limit : 0,
     usage.note_limit > 0 ? usage.notes / usage.note_limit : 0,
@@ -477,7 +486,7 @@ function Usage({ usage }: { usage: MemoryOverview["usage"] }) {
         </p>
       ) : null}
       <p className="text-sm text-muted-foreground">
-        {`${fmt(usage.bytes_used)} of ${fmt(usage.bytes_limit)} bytes · ${fmt(usage.notes)} of ${fmt(usage.note_limit)} notes`}
+        {`${fmt(usage.bytes_used)} of ${fmt(usage.bytes_limit)} bytes · ${fmt(usage.notes)} of ${fmt(usage.note_limit)} notes${runlog ? ", the runlog included" : ""}`}
       </p>
       {near ? (
         <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -604,10 +613,11 @@ function provenance(note: MemoryNoteView): string {
     `Revision r${String(note.revision)}`,
     `updated ${note.updated_at.slice(0, 10)}`,
     `by ${authorMark(note)}`,
-    note.confirmed ? "confirmed" : "not confirmed",
   ];
   if (note.as_of !== null) parts.push(`facts as of ${note.as_of}`);
-  if (note.verified_at !== null) parts.push(`verified ${note.verified_at.slice(0, 10)}`);
+  // P24.69: 'facts checked' (was 'verified'), apart from the owner's confirmation, which goes last
+  if (note.verified_at !== null) parts.push(`facts checked ${note.verified_at.slice(0, 10)}`);
+  parts.push(note.confirmed ? "confirmed" : "not confirmed by you");
   return parts.join(" · ");
 }
 
@@ -716,6 +726,18 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Note actions" className="flex flex-wrap gap-2">
+        {/* P24.69: Confirm first, then Edit, History, Archive or Restore and Delete */}
+        {confirmable ? (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              void confirm();
+            }}
+          >
+            Confirm
+          </Button>
+        ) : null}
         {note.status === "active" && note.kind !== "runlog" ? (
           <Link
             to="/projects/$projectId/memory"
@@ -734,17 +756,6 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
         >
           History
         </Link>
-        {confirmable ? (
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              void confirm();
-            }}
-          >
-            Confirm
-          </Button>
-        ) : null}
         {note.kind === "runlog" ? null : (
           <Button
             variant="outline"

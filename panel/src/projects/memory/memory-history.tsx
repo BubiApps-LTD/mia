@@ -32,6 +32,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { lineDiff, revisionText, sideBySide } from "@/projects/memory/editing";
+import { sourceWords } from "@/projects/memory/sources";
 import { parseRepoSource } from "@/projects/repo-source";
 import {
   Table,
@@ -62,8 +63,8 @@ function when(iso: string): string {
 }
 
 /** A source as the owner can follow it: `sql:` opens the Data page's console, `repo:` the cited file on
- * the Repos tab. */
-function Source({ projectId, source }: { projectId: string; source: string }) {
+ * the Repos tab; any other source is plain text, the default one in words (P24.69). */
+export function Source({ projectId, source }: { projectId: string; source: string }) {
   const className = "text-primary underline";
   if (source.startsWith("sql:")) {
     const rest = source.slice(4).trim();
@@ -93,7 +94,8 @@ function Source({ projectId, source }: { projectId: string; source: string }) {
       </Link>
     );
   }
-  return <span>{source}</span>;
+  // P24.69: the default source reads in words; any other stays the agent's text, verbatim (S-08)
+  return <span>{sourceWords(source)}</span>;
 }
 
 function diffName(before: MemoryRevisionView | undefined, after: MemoryRevisionView): string {

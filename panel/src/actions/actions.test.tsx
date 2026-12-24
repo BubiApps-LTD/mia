@@ -1658,6 +1658,39 @@ describe("Approvals inbox (P24.04)", () => {
     });
   });
 
+  it("names a held memory edit's sources in words and colours its diff (P24.69)", async () => {
+    const server = new FakeActions();
+    server.memory = [
+      heldWrite("mp_1", {
+        diff: "--- r2\n+++ held write\n@@ -3 +3 @@\n-- Launch in Osaka first.\n+- Launch in Tokyo first.",
+      }),
+      heldWrite("mp_2", { slug: "ads", title: "Ads", sources: ["sql:q_1", "conversation"] }),
+    ];
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
+    let detail = await screen.findByRole("region", { name: "Selected item" });
+    const change = await within(detail).findByLabelText("Change");
+    expect(within(change).getByText("+- Launch in Tokyo first.")).toHaveClass("text-success");
+    expect(within(change).getByText("-- Launch in Osaka first.")).toHaveClass("text-destructive");
+    for (const header of ["--- r2", "+++ held write"]) {
+      const line = within(change).getByText(header);
+      expect(line).not.toHaveClass("text-success");
+      expect(line).not.toHaveClass("text-destructive");
+    }
+    let trail = within(detail).getByRole("list", { name: "Trail" });
+    expect(trail).toHaveTextContent(
+      "It cites the conversation with the agent; MIA keeps no copy of it",
+    );
+    expect(trail).not.toHaveTextContent("It cites conversation");
+    cleanup();
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_2");
+    detail = await screen.findByRole("region", { name: "Selected item" });
+    trail = await within(detail).findByRole("list", { name: "Trail" });
+    expect(trail).toHaveTextContent("It cites sql:q_1, the conversation with the agent");
+    expect(trail).not.toHaveTextContent("MIA keeps no copy of it");
+    const sql = within(trail).getByRole("link", { name: "sql:q_1" });
+    expect(sql.getAttribute("href")).toMatch(/^\/data\?/);
+  });
+
   it("decides a held memory edit: Approve asks first, Reject rejects with the chosen reason", async () => {
     const server = new FakeActions();
     server.memory = [heldWrite("mp_1"), heldWrite("mp_2", { slug: "ads", title: "Ads" })];
@@ -1666,7 +1699,10 @@ describe("Approvals inbox (P24.04)", () => {
     expect(await within(detail).findByText(/A puzzle game for kids\./)).toBeInTheDocument();
     const trail = within(detail).getByRole("list", { name: "Trail" });
     expect(trail).toHaveTextContent("Suggested by Claude Desktop for Alpha");
-    expect(trail).toHaveTextContent("It cites conversation");
+    // P24.69: the default source reads in words (was the bare 'It cites conversation')
+    expect(trail).toHaveTextContent(
+      "It cites the conversation with the agent; MIA keeps no copy of it",
+    );
     // P24.52: Reject / Approve (was 'Keep the note as it is' / 'Apply the agent's edit')
     fireEvent.click(within(detail).getByRole("button", { name: /^Approve/ }));
     const dialog = await screen.findByRole("alertdialog", { name: "Approve the agent's edit?" });

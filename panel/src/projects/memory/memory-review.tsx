@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, type SyntheticEvent, useId, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useId, useRef, useState } from "react";
 
 import type {
   MemoryIndexNote,
@@ -14,12 +14,14 @@ import { errorMessage, useApi } from "@/api/context";
 import { memoryQueryKey, useMemoryProposals } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { ErrorState, QueryFallback } from "@/components/states";
+import { useOverflows } from "@/hooks/use-overflows";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
+import { ContinuesFade, ContinuesNote, UnifiedDiff } from "@/projects/memory/diff-view";
 import { type NoteKind, refusalOf } from "@/projects/memory/editing";
+import { sourceWords } from "@/projects/memory/sources";
 
 // P19.04 (docs/panel/panel.md#memory-tab): the review queue, the Memory tab's Review filter
 // (`?review=true`). Three groups from one place: the agent writes held for the owner (ADR-0052: a change to
@@ -140,6 +142,30 @@ function Group({ title, hint, children }: { title: string; hint: string; childre
   );
 }
 
+/** A note body in a scroll box; a body longer than the box says it continues (P24.69). */
+function BodyBox({ label, body }: { label: string; body: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const noteId = useId();
+  const overflows = useOverflows(ref, body);
+  return (
+    <div className="space-y-1">
+      <div className="relative">
+        <pre
+          ref={ref}
+          tabIndex={0}
+          aria-label={label}
+          aria-describedby={overflows ? noteId : undefined}
+          className="max-h-80 overflow-auto font-mono text-xs leading-5 whitespace-pre-wrap"
+        >
+          {body}
+        </pre>
+        {overflows ? <ContinuesFade /> : null}
+      </div>
+      {overflows ? <ContinuesNote id={noteId} /> : null}
+    </div>
+  );
+}
+
 function Card({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -149,32 +175,6 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
       </h3>
       {children}
     </article>
-  );
-}
-
-/** A unified diff, one line each, added and removed lines marked by colour and their +/- sign. */
-function Diff({ diff, label }: { diff: string; label: string }) {
-  if (diff === "") return <p className="text-sm text-muted-foreground">No changes.</p>;
-  return (
-    <pre
-      aria-label={label}
-      tabIndex={0}
-      className="max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-5"
-    >
-      {diff.split("\n").map((line, i) => (
-        <span
-          // the diff is static text: its line number is its identity
-          key={i}
-          className={cn(
-            "block whitespace-pre-wrap",
-            line.startsWith("+") && !line.startsWith("+++") && "text-success",
-            line.startsWith("-") && !line.startsWith("---") && "text-destructive",
-          )}
-        >
-          {line}
-        </span>
-      ))}
-    </pre>
   );
 }
 
@@ -188,7 +188,7 @@ function FactChanges({ proposal, owned }: { proposal: MemoryProposalView; owned:
   const rows = [
     { label: "Fact date", before: proposal.current_as_of, after: proposal.as_of },
     { label: "Supersedes", before: proposal.current_supersedes, after: proposal.supersedes },
-    { label: "Verified", before: proposal.current_verified_at, after: verified },
+    { label: "Facts checked", before: proposal.current_verified_at, after: verified },
     { label: "Review by", before: proposal.current_review_by, after: due },
   ].filter((row) => row.before !== row.after);
   if (rows.length === 0) return null;
@@ -266,7 +266,9 @@ function HeldWrite({
         </p>
       )}
       {proposal.sources.length === 0 ? null : (
-        <p className="text-sm text-muted-foreground">Sources: {proposal.sources.join(", ")}</p>
+        <p className="text-sm text-muted-foreground">
+          Sources: {proposal.sources.map(sourceWords).join(", ")}
+        </p>
       )}
       {proposal.conflict && proposal.action !== "create" ? (
         <p className="text-sm text-warning">
@@ -277,7 +279,9 @@ function HeldWrite({
       ) : null}
       <FactChanges proposal={proposal} owned={mode === "edit"} />
       {/* the held diff is what plain approval applies; while the owner edits, the form is the new text */}
-      {mode === "edit" ? null : <Diff diff={proposal.diff} label="Changes against the note now" />}
+      {mode === "edit" ? null : (
+        <UnifiedDiff diff={proposal.diff} label="Changes against the note now" />
+      )}
       {mode === "edit" ? (
         <EditForm
           proposal={proposal}
@@ -698,13 +702,7 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
             {`${shown.title} · r${String(shown.revision)}`}
           </p>
           <p className="text-sm">{shown.summary}</p>
-          <pre
-            tabIndex={0}
-            aria-label={`Body at r${String(shown.revision)}`}
-            className="max-h-80 overflow-auto font-mono text-xs leading-5 whitespace-pre-wrap"
-          >
-            {shown.body}
-          </pre>
+          <BodyBox label={`Body at r${String(shown.revision)}`} body={shown.body} />
         </section>
       )}
       <div role="group" aria-label="Note review" className="flex flex-wrap gap-2">
