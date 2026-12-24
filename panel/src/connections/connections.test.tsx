@@ -33,6 +33,7 @@ import {
   scheduleText,
 } from "@/connections/feeds";
 import { fixAction } from "@/connections/fix";
+import { HealthBadge } from "@/connections/parts";
 import { SYNC_EVERY_HINT, SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
 import { SEARCH_LABEL } from "@/components/list-search";
 import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
@@ -2273,6 +2274,24 @@ describe("searching and paging discovered parts (P11.28)", () => {
     server.discovered = manyParts(25);
     await openFound(server);
     await expectAccessible();
+  });
+});
+
+// P24.58 (INDIE-17): "Needs sign-in" has the red of the pill's Failing segment on every badge
+describe("the needs-sign-in badge colour (P24.58)", () => {
+  it("renders the destructive variant, the same tone as a failing sync", () => {
+    const base = {
+      status: "untested",
+      expires_at: null,
+      credential_set: true,
+      needs_sign_in: true,
+      demo: false,
+      sync: IDLE,
+    };
+    const { container } = render(<HealthBadge connection={base} />);
+    const badge = container.querySelector('[data-health="needs_sign_in"]');
+    expect(badge).toHaveTextContent("Needs sign-in");
+    expect(badge).toHaveAttribute("data-variant", "destructive");
   });
 });
 

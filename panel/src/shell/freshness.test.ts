@@ -7,6 +7,7 @@ import {
   FRESHNESS_BUCKETS,
   FRESHNESS_STATES,
   freshnessBucket,
+  failingTitle,
   summarizeFreshness,
 } from "@/shell/freshness";
 
@@ -83,7 +84,10 @@ describe("summarizeFreshness", () => {
     const summary = summarizeFreshness(kinds);
     expect(summary.total).toBe(12);
     expect(summary.state).toBe("failing");
-    expect(summary.label).toBe("12 connections · 8 fresh · 1 quiet · 2 failing · 1 off");
+    // P24.58: a sign-in still counts as failing, and the label says how many of those wait for one
+    expect(summary.label).toBe(
+      "12 connections · 8 fresh · 1 quiet · 2 failing (1 needs sign-in) · 1 off",
+    );
     expect(summary.segments.map((s) => [s.bucket, s.count])).toEqual([
       ["fresh", 8],
       ["quiet", 1],
@@ -108,5 +112,46 @@ describe("summarizeFreshness", () => {
     const demoOnly = summarizeFreshness(["demo"]);
     expect(demoOnly.state).toBe("demo");
     expect(demoOnly.label).toBe("1 demo data connection");
+  });
+});
+
+// P24.58 (INDIE-17, OPS-09): "Needs sign-in" is one state with one name; on the pill it is Failing
+// (ADR-0060) and the label and the segment's title say which connection and why.
+describe("a connection that needs sign-in on the pill (P24.58)", () => {
+  it("counts it inside failing and names it in the label", () => {
+    const summary = summarizeFreshness(["data", "needs_sign_in"]);
+    expect(summary.state).toBe("failing");
+    expect(summary.label).toBe("2 connections · 1 fresh · 1 failing (1 needs sign-in)");
+    expect(summary.segments).toEqual([
+      { bucket: "fresh", count: 1 },
+      { bucket: "failing", count: 1 },
+    ]);
+    expect(summarizeFreshness(["failed", "needs_sign_in", "needs_sign_in"]).label).toBe(
+      "3 connections · 3 failing (2 need sign-in)",
+    );
+    // a failure that is not a sign-in adds no parenthesis
+    expect(summarizeFreshness(["failed"]).label).toBe("1 connection · 1 failing");
+  });
+
+  it("titles the failing segment with each failing connection and its cause", () => {
+    expect(
+      failingTitle([
+        { name: "Google Ads", health: { kind: "needs_sign_in", text: "Needs sign-in" } },
+      ]),
+    ).toBe("1 failing: Google Ads (needs sign-in)");
+    expect(
+      failingTitle([
+        { name: "RevenueCat", health: { kind: "failed", text: "Sync failed" } },
+        { name: "Google Ads", health: { kind: "needs_sign_in", text: "Needs sign-in" } },
+        { name: "Meta", health: { kind: "data", text: "Data available" } },
+        { name: "Яндекс", health: { kind: "attention", text: "Key rejected" } },
+      ]),
+    ).toBe(
+      "3 failing: RevenueCat (sync failed), Google Ads (needs sign-in), Яндекс (key rejected)",
+    );
+    expect(
+      failingTitle([{ name: "Meta", health: { kind: "data", text: "Data available" } }]),
+    ).toBeNull();
+    expect(failingTitle([])).toBeNull();
   });
 });

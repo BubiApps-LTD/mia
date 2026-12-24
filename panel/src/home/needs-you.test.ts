@@ -327,6 +327,34 @@ describe("needsYou", () => {
   });
 });
 
+// P24.58 (INDIE-17): a sign-in is one state with one name; Home never calls it "is failing"
+describe("a connection that needs sign-in in Needs you (P24.58)", () => {
+  it("reads '<name> needs sign-in' with the verb Sign in", () => {
+    const result = needsYou({
+      actions: { pending_approval: 0, proposals: [] },
+      held: [],
+      connections: [
+        connection("c-gads", {
+          source: "google_ads",
+          display_name: "Google Ads",
+          status: "untested",
+          needs_sign_in: true,
+        }),
+      ],
+      openRequests: NO_REQUESTS,
+      unassigned: NO_UNASSIGNED,
+      now: NOW,
+    });
+    expect(result.rows).toHaveLength(1);
+    const [row] = result.rows;
+    expect(row?.title).toBe("Google Ads needs sign-in");
+    expect(row?.title).not.toContain("is failing");
+    expect(row?.detail).toBe("Nothing syncs until you sign in");
+    expect(row?.verb).toBe("Sign in");
+    expect(result.badges).toEqual({ connections: 1 });
+  });
+});
+
 describe("projectFreshness", () => {
   it("counts one source in error on two projects once per project × source and labels the unit", () => {
     const projects = [

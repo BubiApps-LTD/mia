@@ -92,10 +92,33 @@ export function summarizeFreshness(kinds: readonly string[]): FreshnessSummary {
     return { total, state: "demo", segments, label: plural(demo, "demo data connection") };
   }
   const state = WORST_FIRST.find((s) => (counts.get(s) ?? 0) > 0) ?? null;
-  const parts = segments.map(
-    (s) => `${String(s.count)} ${FRESHNESS_WORDS[s.bucket].toLowerCase()}`,
-  );
+  // P24.58 (OPS-09): a missing sign-in stays Failing (ADR-0060) and the label says how many it is
+  const signIns = kinds.filter((kind) => kind === "needs_sign_in").length;
+  const parts = segments.map((s) => {
+    const words = `${String(s.count)} ${FRESHNESS_WORDS[s.bucket].toLowerCase()}`;
+    if (s.bucket !== "failing" || signIns === 0) return words;
+    return `${words} (${String(signIns)} ${signIns === 1 ? "needs" : "need"} sign-in)`;
+  });
   return { total, state, segments, label: [plural(total, "connection"), ...parts].join(" · ") };
+}
+
+/** A connection by name with its status (`Health`, connections/state.ts), for the failing segment's title. */
+export interface NamedHealth {
+  name: string;
+  health: { kind: string; text: string };
+}
+
+/**
+ * The failing segment's title (P24.58): how many fail, then each one by name with its cause in the
+ * status words of connections/state.ts, e.g. "1 failing: Google Ads (needs sign-in)". Null when none fails.
+ */
+export function failingTitle(connections: readonly NamedHealth[]): string | null {
+  const failing = connections.filter((c) => freshnessBucket(c.health.kind).bucket === "failing");
+  if (failing.length === 0) return null;
+  const named = failing.map(
+    (c) => `${c.name} (${c.health.text.charAt(0).toLowerCase()}${c.health.text.slice(1)})`,
+  );
+  return `${String(failing.length)} failing: ${named.join(", ")}`;
 }
 
 /**

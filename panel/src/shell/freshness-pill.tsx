@@ -19,6 +19,7 @@ import {
   FRESHNESS_PILL_CLASS,
   FRESHNESS_TONE_CLASS,
   FRESHNESS_WORDS,
+  failingTitle,
   type FreshnessBucketKey,
   plural,
   summarizeFreshness,
@@ -70,7 +71,12 @@ export function FreshnessPill() {
       </Link>
     );
   }
-  const summary = summarizeFreshness(connections.data.map((c) => connectionHealth(c).kind));
+  const named = connections.data.map((c) => ({
+    name: c.display_name,
+    health: connectionHealth(c),
+  }));
+  const summary = summarizeFreshness(named.map((c) => c.health.kind));
+  const failingWho = failingTitle(named);
   if (summary.state === null) {
     return (
       <Link
@@ -107,6 +113,8 @@ export function FreshnessPill() {
           )}
           <span
             data-state={segment.bucket}
+            // P24.58: the failing segment names who fails and why; its visible word stays Failing
+            {...(segment.bucket === "failing" && failingWho !== null ? { title: failingWho } : {})}
             className={cn("inline-flex items-center gap-1", FRESHNESS_TONE_CLASS[segment.bucket])}
           >
             <FreshnessIcon bucket={segment.bucket} />

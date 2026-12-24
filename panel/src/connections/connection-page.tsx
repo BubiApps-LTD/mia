@@ -81,6 +81,7 @@ import {
   scheduleText,
 } from "@/connections/feeds";
 import { CREDENTIAL_SAVED_LINE, expiryText, useConnectionUpdate } from "@/connections/shared";
+import { useSignIn } from "@/connections/sign-in";
 import {
   historyLine,
   incrementalActivity,
@@ -754,29 +755,6 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
       )}
     </section>
   );
-}
-
-/** Starts the browser sign-in that gives a user-OAuth source its read token. */
-function useSignIn(connectionId: string) {
-  const client = useApi();
-  const [error, setError] = useState<string | null>(null);
-
-  async function start() {
-    setError(null);
-    const { data, error: failure } = await client.POST(
-      "/api/connections/{connection_id}/oauth/start",
-      {
-        params: { path: { connection_id: connectionId } },
-        body: { redirect_uri: `${window.location.origin}/oauth/callback`, purpose: "read" },
-      },
-    );
-    if (data === undefined) {
-      setError(errorMessage(failure, "The sign-in could not start."));
-      return;
-    }
-    window.location.assign(data.authorization_url);
-  }
-  return { error, start };
 }
 
 /** User-OAuth sources (Google Ads, TikTok Ads): the token comes from a browser sign-in, never from a form. */

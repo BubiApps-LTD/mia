@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
 import {
@@ -69,6 +69,9 @@ class FakeProjects {
   /** P24.34: GET paths that answer 500, and GET paths that never answer. */
   broken = new Set<string>();
   stalled = new Set<string>();
+  /** P24.58: connections whose OAuth sign-in is missing, and the oauth/start bodies received. */
+  signIn = new Set<string>();
+  oauthStarts: { path: string; body: unknown }[] = [];
 
   add(name: string, aliases: string[] = []): ProjectInfo {
     const project: ProjectInfo = {
@@ -114,7 +117,7 @@ class FakeProjects {
       owner_project_id: c.owner,
       status: c.status,
       credential_set: true,
-      needs_sign_in: false,
+      needs_sign_in: this.signIn.has(c.connection_id),
       demo: false,
       demo_data: false,
       expires_at: null,
@@ -189,6 +192,10 @@ class FakeProjects {
     }
     if (url.pathname === "/api/setup") return json({ completed: true });
     if (url.pathname === "/api/connections") return json(this.summaries());
+    if (parts[1] === "connections" && parts[3] === "oauth" && request.method === "POST") {
+      this.oauthStarts.push({ path: url.pathname, body });
+      return json({ authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?state=s" });
+    }
     if (url.pathname === "/api/sources") {
       // the project's catalog (U-09): the shared Meta card and the project's own RevenueCat card
       return json([
@@ -940,6 +947,55 @@ describe("apps dialog (P13.09)", () => {
     });
     expect(server.patches).toEqual([{ name: "Snap Notes" }]);
     expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
+  });
+});
+
+describe("a source that needs sign-in on the Sources tab (P24.58, INDIE-03)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    cleanup();
+  });
+
+  it("shows a primary 'Sign in with Google' button in the Sync now slot and starts the read sign-in", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", []);
+    server.connections.push({
+      connection_id: "conn-gads",
+      source: "google_ads",
+      level: "project",
+      display_name: "Google Ads",
+      status: "untested",
+      owner: "p-1",
+    });
+    server.signIn.add("conn-gads");
+    const assign = vi.fn();
+    vi.stubGlobal("location", { origin: "http://127.0.0.1:8484", assign });
+    renderPanel(server, "/projects/p-1/sources");
+
+    const listed = await screen.findByRole("list", { name: "Connected to this project" });
+    const row = (await within(listed).findByText("Google Ads")).closest("[data-connection]");
+    expect(row).not.toBeNull();
+    const gads = row as HTMLElement;
+    expect(gads.querySelector("[data-health]")).toHaveTextContent("Needs sign-in");
+    const signIn = within(gads).getByRole("button", { name: "Sign in with Google" });
+    expect(signIn).toHaveAttribute("data-variant", "default");
+    // the sign-in takes the slot of Sync now: nothing syncs before it
+    expect(within(gads).queryByRole("button", { name: /Sync now/ })).toBeNull();
+    // a connection that does not need a sign-in has no such button
+    const rc = listed.querySelector('[data-connection="conn-rc"]') as HTMLElement;
+    expect(within(rc).queryByRole("button", { name: /Sign in/ })).toBeNull();
+    await expectAccessible(document.body);
+
+    fireEvent.click(signIn);
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=s");
+    });
+    expect(server.oauthStarts).toEqual([
+      {
+        path: "/api/connections/conn-gads/oauth/start",
+        body: { redirect_uri: "http://127.0.0.1:8484/oauth/callback", purpose: "read" },
+      },
+    ]);
   });
 });
 

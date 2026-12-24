@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { EllipsisIcon } from "lucide-react";
+import { EllipsisIcon, LogInIcon } from "lucide-react";
 import { useState } from "react";
 
 import type { BindingCreate, ConnectionSummary, ProjectDetail } from "@/api/client";
@@ -34,6 +34,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HealthBadge, KindBadge, SyncLine, SyncNowButton } from "@/connections/parts";
+import { useSignIn } from "@/connections/sign-in";
+import { signInProvider } from "@/connections/state";
 import { projectConnections } from "@/projects/overview-state";
 import { assignedParts, partsSummary, useProjectUpdate } from "@/projects/shared";
 import { ProviderDialog } from "@/sources/provider-dialog";
@@ -200,8 +202,11 @@ function SourceRow({
           </details>
         )}
       </div>
-      {/* R-06: Sync now on each row, so a first sync never waits on a trip to the connection page */}
-      {c.sync.can_sync_now || c.sync.activity !== "idle" ? (
+      {/* R-06: Sync now on each row, so a first sync never waits on a trip to the connection page;
+          P24.58 (INDIE-03): a source that waits for its sign-in has the sign-in in that slot instead */}
+      {c.needs_sign_in ? (
+        <SignInButton connection={c} />
+      ) : c.sync.can_sync_now || c.sync.activity !== "idle" ? (
         <SyncNowButton connection={c} size="sm" label={c.display_name} />
       ) : null}
       <DropdownMenu>
@@ -227,6 +232,20 @@ function SourceRow({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
+    </div>
+  );
+}
+
+/** The card's primary action while the source waits for its browser sign-in: nothing syncs before it. */
+function SignInButton({ connection: c }: { connection: ConnectionSummary }) {
+  const { error, start } = useSignIn(c.connection_id);
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button size="sm" onClick={() => void start()}>
+        <LogInIcon aria-hidden="true" />
+        Sign in with {signInProvider(c.source)}
+      </Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
 }

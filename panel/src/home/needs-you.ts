@@ -161,11 +161,14 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
     rows.push({
       key: `connection.${connection.connection_id}`,
       kind: "connection",
+      // P24.58 (INDIE-17): a sign-in is its own state with one name, never "is failing"
       title:
         health.kind === "expiring"
           ? `${connection.display_name} key expires soon`
-          : `${connection.display_name} is failing`,
-      detail: health.text,
+          : health.kind === "needs_sign_in"
+            ? `${connection.display_name} needs sign-in`
+            : `${connection.display_name} is failing`,
+      detail: health.kind === "needs_sign_in" ? "Nothing syncs until you sign in" : health.text,
       project: connection.projects.map((p) => p.name).join(", ") || null,
       verb: health.kind === "needs_sign_in" ? "Sign in" : "Replace key",
       link: { to: "/connections/$connectionId", connectionId: connection.connection_id },

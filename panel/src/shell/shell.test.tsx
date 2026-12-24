@@ -470,6 +470,33 @@ describe("freshness pill (P24.01, J-16, J-21)", () => {
     expect(pill.querySelector('[data-state="failing"]')).toHaveClass("text-destructive");
   });
 
+  // P24.58 (OPS-09): the visible word stays Failing (ADR-0060); the title says who fails and why
+  it("names a connection that needs sign-in in the failing segment's title", async () => {
+    const panel = new FakePanel();
+    panel.connections = [
+      connection("a"),
+      connection("gads", {
+        source: "google_ads",
+        display_name: "Google Ads",
+        status: "untested",
+        needs_sign_in: true,
+      }),
+    ];
+    renderAt(panel, "/data");
+    await sidebarNav();
+    const pill = await within(topBar()).findByRole("link", { name: /^Freshness:/ });
+    expect(pill).toHaveAccessibleName("Freshness: 2 connections · 1 Fresh · 1 Failing");
+    expect(pill).toHaveAttribute(
+      "title",
+      "Connections by state: 2 connections · 1 fresh · 1 failing (1 needs sign-in)",
+    );
+    const failingSegment = pill.querySelector('[data-state="failing"]');
+    expect(failingSegment).toHaveTextContent("1 Failing");
+    expect(failingSegment).toHaveAttribute("title", "1 failing: Google Ads (needs sign-in)");
+    expect(failingSegment).toHaveClass("text-destructive");
+    expect(pill.querySelector('[data-state="fresh"]')).not.toHaveAttribute("title");
+  });
+
   it("shows only the demo segment while every connection is demo data", async () => {
     const panel = new FakePanel();
     panel.connections = [connection("g", { demo: true }), connection("h", { demo: true })];

@@ -56,7 +56,7 @@ const STATUS_STYLE: Readonly<
   syncing: { icon: RefreshCwIcon, variant: "info" },
   queued: { icon: HourglassIcon, variant: "info" },
   verified: { icon: KeyRoundIcon, variant: "info" },
-  needs_sign_in: { icon: LogInIcon, variant: "warning" },
+  needs_sign_in: { icon: LogInIcon, variant: "destructive" },
   expiring: { icon: ClockIcon, variant: "warning" },
   attention: { icon: TriangleAlertIcon, variant: "destructive" },
   untested: { icon: CircleHelpIcon, variant: "muted" },
