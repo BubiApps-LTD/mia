@@ -270,6 +270,57 @@ def test_the_backup_job_is_read_back_until_it_ends(data_dir: Path) -> None:
         assert [f["name"] for f in body["backups"]["files"]] == [done.file]
 
 
+def test_back_up_now_reads_back_the_job_it_started(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """P24.47: the page polled the newest job, so an agent's retry replaced the watched job and the panel's
+    own failure was never shown. Every queued job has an ``id``; GET /api/settings/backups?job=<id> reads
+    that job, the newest job without it, and null for an id this service does not know."""
+    import mia.manage.ops as ops
+    from mia.backup import BackupError, create_backup
+
+    real = create_backup
+    calls: list[Path] = []
+
+    def first_fails(folder: Path) -> Any:
+        calls.append(folder)
+        if len(calls) == 1:
+            raise BackupError("no space left on the backup disk")
+        return real(folder)
+
+    monkeypatch.setattr(ops, "create_backup", first_fails)
+    with TestClient(create_app()) as c:
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        jobs = c.app.state.backup_jobs  # type: ignore[attr-defined]
+        mine = c.post("/api/settings/backups/run", headers=_csrf(c)).json()["job"]
+        assert isinstance(mine["id"], str)
+        assert mine["id"]
+        failed = jobs.wait(30)
+        assert failed is not None
+        assert (failed.id, failed.status) == (mine["id"], "failed")
+
+        # an agent's backup_create retry queues the next job, which replaces the newest one
+        retry = jobs.request(_engine(c), data_dir, "mcp:tok-admin")
+        assert retry.queued is True
+        assert retry.job.id not in (None, mine["id"])
+        retried = jobs.wait(30)
+        assert retried is not None
+        assert retried.status == "done"
+
+        newest = c.get("/api/settings/backups").json()["job"]
+        assert (newest["id"], newest["status"]) == (retry.job.id, "done")
+        own = c.get("/api/settings/backups", params={"job": mine["id"]}).json()["job"]
+        assert (own["id"], own["status"], own["requested_by"]) == (mine["id"], "failed", "panel")
+        assert "no space left on the backup disk" in own["error"]
+        unknown = c.get("/api/settings/backups", params={"job": "not-a-job"})
+        assert unknown.status_code == 200
+        assert unknown.json()["job"] is None
+
+        # Back up now again in this generation queues nothing and answers the agent's done job, by its id
+        again = c.post("/api/settings/backups/run", headers=_csrf(c)).json()
+        assert (again["queued"], again["job"]["status"], again["job"]["id"]) == (False, "done", retry.job.id)
+
+
 def test_retention_and_compaction(client: TestClient) -> None:
     saved = _put(client, "retention", {"deep_mode_months": 13, "compaction": False})
     assert saved.status_code == 200

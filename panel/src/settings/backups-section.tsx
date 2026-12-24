@@ -131,31 +131,43 @@ function jobOutcome(job: BackupJob, note?: string): JobOutcome {
 /** How often the page reads a queued or running Back up now job until it ends (P24 review r1). */
 export const BACKUP_POLL_MS = 1500;
 
+/** The page's own job is gone from the server (it keeps only its newest jobs, and none across a restart). */
+export const BACKUP_JOB_GONE =
+  "MIA no longer knows this backup job (the service may have restarted). Check the local backups below.";
+
 /**
  * Back up now (P24.39): the same job as the agent's backup_create, one backup per generation. P24 review r1:
  * while the job is queued or running, the page reads it (`getBackups`, backups_list's read) until it is done
- * or failed, then shows the outcome and re-reads the archive list.
+ * or failed, then shows the outcome and re-reads the archive list. P24.47: it reads the job by the id the
+ * POST answered (`?job=<id>`), so an agent's newer backup job never replaces the one the page follows.
  */
 function BackUpNow() {
   const client = useApi();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [following, setFollowing] = useState(false);
+  const [following, setFollowing] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<JobOutcome>({ saved: null, error: null });
   useQuery({
-    queryKey: [...SETTINGS_QUERY_KEY, "backups", "job"] as const,
-    enabled: following,
-    refetchInterval: following ? BACKUP_POLL_MS : false,
+    queryKey: [...SETTINGS_QUERY_KEY, "backups", "job", following] as const,
+    enabled: following !== null,
+    refetchInterval: following !== null ? BACKUP_POLL_MS : false,
     queryFn: async (): Promise<BackupJob | null> => {
-      const { data, error } = await client.GET("/api/settings/backups");
+      if (following === null) return null;
+      const { data, error } = await client.GET("/api/settings/backups", {
+        params: { query: { job: following } },
+      });
       if (data === undefined) throw new Error(errorMessage(error, "The backup job was not read."));
       const read = data.job ?? null;
-      if (read !== null) {
-        setOutcome(jobOutcome(read));
-        if (read.status === "done" || read.status === "failed") {
-          setFollowing(false);
-          void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
-        }
+      if (read === null || read.id !== following) {
+        setOutcome({ saved: null, error: BACKUP_JOB_GONE });
+        setFollowing(null);
+        void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
+        return null;
+      }
+      setOutcome(jobOutcome(read));
+      if (read.status === "done" || read.status === "failed") {
+        setFollowing(null);
+        void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
       }
       return read;
     },
@@ -163,7 +175,7 @@ function BackUpNow() {
 
   async function run() {
     setBusy(true);
-    setFollowing(false);
+    setFollowing(null);
     setOutcome({ saved: null, error: null });
     const { data, error: failure } = await client.POST("/api/settings/backups/run");
     setBusy(false);
@@ -174,12 +186,13 @@ function BackUpNow() {
     const asked: BackupRequest = data;
     setOutcome(jobOutcome(asked.job, asked.note));
     void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
-    if (asked.job.status === "queued" || asked.job.status === "running") {
+    const id = asked.job.id ?? null;
+    if (id !== null && (asked.job.status === "queued" || asked.job.status === "running")) {
       queryClient.removeQueries({
-        queryKey: [...SETTINGS_QUERY_KEY, "backups", "job"],
+        queryKey: [...SETTINGS_QUERY_KEY, "backups", "job", id],
         exact: true,
       });
-      setFollowing(true);
+      setFollowing(id);
     }
   }
 

@@ -1439,6 +1439,17 @@
             ],
             "title": "Generation"
           },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
           "pruned": {
             "default": 0,
             "title": "Pruned",
@@ -16190,8 +16201,28 @@
     },
     "/api/settings/backups": {
       "get": {
-        "description": "The local backups, the current generation and the newest backup job (``backups_list``'s read): the\npage reads it until a Back up now job is done or failed.",
+        "description": "The local backups, the current generation and the newest backup job (``backups_list``'s read): the\npage reads it until a Back up now job is done or failed. ``job`` (P24.47) reads the job with that ID,\nthe one the page's Back up now answered, so another caller's newer job does not replace it; null when\nthis service does not know the ID.",
         "operationId": "getBackups",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "job",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -16202,6 +16233,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Backups",

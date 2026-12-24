@@ -1898,7 +1898,10 @@ class BackupsListResult(_Out):
         description="backup.keep and the files in the backup folder, newest first."
     )
     job: BackupJob | None = Field(
-        description="This service's newest backup job (null: none since the start)."
+        description=(
+            "This service's newest backup job, or the job job_id names (null: none since the start, "
+            "or an id this service does not know)."
+        )
     )
 
 
@@ -2038,10 +2041,11 @@ class OpsToolService:
             note=asked.note,
         )
 
-    def list(self, caller: Caller) -> BackupsListResult:
-        """The Settings page's backups part, the generation and the newest job."""
+    def list(self, caller: Caller, job_id: str | None = None) -> BackupsListResult:
+        """The Settings page's backups part, the generation and the newest job, or the job ``job_id``
+        (``getBackups?job=``, P24.47)."""
         engine, folder = self._checked(caller, BACKUPS_LIST)
-        state = backup_list(engine, folder, self.jobs, schedule=self._backup_schedule)
+        state = backup_list(engine, folder, self.jobs, schedule=self._backup_schedule, job_id=job_id)
         files = [f.model_copy(update={"name": escape(f.name)}) for f in state.backups.files]
         return BackupsListResult(
             provenance=BACKUPS_PROVENANCE,
@@ -2187,14 +2191,24 @@ def register_ops_tools(server: MCPServer, service: OpsToolService) -> None:
         title="List MIA's backups",
         description=(
             "The backups like the panel's Settings > Backups: backup.keep, the backup folder and its files, "
-            "newest first, the current generation and the newest backup_create job with its status. "
+            "newest first, the current generation and the newest backup_create job with its status; "
+            "with job_id, the job backup_create answered with that id, even after a newer job. "
             "Read-only. Needs the admin scope and an all-projects token."
         ),
         annotations=READ_ONLY,
         structured_output=True,
     )
-    async def backups_list() -> BackupsListResult:
-        result: BackupsListResult = await run(service.list)
+    async def backups_list(
+        job_id: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=64,
+                description="The id of a job backup_create answered; omitted: the newest job.",
+            ),
+        ] = None,
+    ) -> BackupsListResult:
+        result: BackupsListResult = await run(lambda caller: service.list(caller, job_id))
         return result
 
     @server.tool(

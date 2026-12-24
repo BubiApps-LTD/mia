@@ -29,6 +29,8 @@
 import json
 import tarfile
 import threading
+import uuid
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
@@ -137,7 +139,13 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+RECENT_BACKUP_JOBS: Final = 20
+"""How many of this service's newest backup jobs stay readable by ``id`` (P24.47)."""
+
+
 class BackupJob(_Body):
+    id: str | None = None
+    """This service's ID of a job it queued (P24.47); None for a backup found in the folder."""
     status: JobStatus
     generation: int | None
     """The generation the backup was asked for."""
@@ -175,12 +183,28 @@ class BackupJobs:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._lock = threading.Lock()
         self._job: BackupJob | None = None
+        self._recent: OrderedDict[str, BackupJob] = OrderedDict()
         self._thread: threading.Thread | None = None
 
     @property
     def job(self) -> BackupJob | None:
         with self._lock:
             return self._job
+
+    def get(self, job_id: str) -> BackupJob | None:
+        """The job this service queued with ``job_id`` (one of the newest ``RECENT_BACKUP_JOBS``), so a
+        caller follows its own job even after another caller's job replaced the newest one (P24.47)."""
+        with self._lock:
+            return self._recent.get(job_id)
+
+    def _remember(self, job: BackupJob) -> None:
+        # under self._lock
+        self._job = job
+        if job.id is not None:
+            self._recent[job.id] = job
+            self._recent.move_to_end(job.id)
+            while len(self._recent) > RECENT_BACKUP_JOBS:
+                self._recent.popitem(last=False)
 
     def request(self, engine: Engine, folder: Path, requested_by: str) -> BackupRequest:
         """Queue a local backup of the current generation unless one is queued, running or done."""
@@ -221,12 +245,13 @@ class BackupJobs:
                     note="the newest local backup holds this generation already; nothing was queued",
                 )
             queued = BackupJob(
+                id=uuid.uuid4().hex,
                 status="queued",
                 generation=generation,
                 requested_by=requested_by,
                 queued_at=_iso(self._clock()),
             )
-            self._job = queued
+            self._remember(queued)
             self._thread = threading.Thread(
                 target=self._run, args=(engine, folder), name="mia-backup", daemon=True
             )
@@ -241,7 +266,7 @@ class BackupJobs:
     def _update(self, **fields: object) -> None:
         with self._lock:
             if self._job is not None:
-                self._job = self._job.model_copy(update=fields)
+                self._remember(self._job.model_copy(update=fields))
 
     def _run(self, engine: Engine, folder: Path) -> None:
         self._update(status="running", started_at=_iso(self._clock()))
@@ -268,12 +293,20 @@ class BackupJobs:
         return self.job
 
 
-def backup_list(engine: Engine, folder: Path, jobs: BackupJobs, *, schedule: BackupSchedule) -> BackupsState:
-    """The Settings page's backups part, the current generation and the newest backup job."""
+def backup_list(
+    engine: Engine,
+    folder: Path,
+    jobs: BackupJobs,
+    *,
+    schedule: BackupSchedule,
+    job_id: str | None = None,
+) -> BackupsState:
+    """The Settings page's backups part, the current generation and the newest backup job, or with
+    ``job_id`` that job (None when this service does not know it, P24.47)."""
     return BackupsState(
         generation=current_generation(engine),
         backups=backup_settings(engine, folder, schedule=schedule),
-        job=jobs.job,
+        job=jobs.job if job_id is None else jobs.get(job_id),
     )
 
 

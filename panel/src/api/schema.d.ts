@@ -2003,7 +2003,9 @@ export interface paths {
         /**
          * Get Backups
          * @description The local backups, the current generation and the newest backup job (``backups_list``'s read): the
-         *     page reads it until a Back up now job is done or failed.
+         *     page reads it until a Back up now job is done or failed. ``job`` (P24.47) reads the job with that ID,
+         *     the one the page's Back up now answered, so another caller's newer job does not replace it; null when
+         *     this service does not know the ID.
          */
         get: operations["getBackups"];
         /**
@@ -2861,6 +2863,8 @@ export interface components {
             finished_at?: string | null;
             /** Generation */
             generation: number | null;
+            /** Id */
+            id?: string | null;
             /**
              * Pruned
              * @default 0
@@ -9276,7 +9280,9 @@ export interface operations {
     };
     getBackups: {
         parameters: {
-            query?: never;
+            query?: {
+                job?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9290,6 +9296,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackupsState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

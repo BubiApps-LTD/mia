@@ -7,7 +7,8 @@
 - ``PUT /api/settings/public-url``: set (``https://`` only, S-09) or clear the public URL; the MCP
   Host/Origin allowlist follows at once (``apply_public_url``).
 - ``GET /api/settings/backups`` (``getBackups``, P24 review r1): the backups part with the newest backup job,
-  ``backups_list``'s read, so the page follows Back up now to its end.
+  ``backups_list``'s read, so the page follows Back up now to its end; ``?job=<id>`` (P24.47) reads the job
+  Back up now answered, not a newer one another caller queued.
 - ``PUT /api/settings/backups``: how many daily local backups are kept.
 - ``POST /api/settings/backups/run`` (``runBackup``, P24.39): Back up now, the job ``backup_create`` queues
   (``mia.manage.ops.BackupJobs``, shared with MCP): one local backup per generation, in this process.
@@ -166,11 +167,16 @@ def _backup_jobs(request: Request) -> BackupJobs:
 
 
 @router.get("/backups", operation_id="getBackups")
-async def get_backups(request: Request) -> BackupsState:
+async def get_backups(
+    request: Request,
+    job: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+) -> BackupsState:
     """The local backups, the current generation and the newest backup job (``backups_list``'s read): the
-    page reads it until a Back up now job is done or failed."""
+    page reads it until a Back up now job is done or failed. ``job`` (P24.47) reads the job with that ID,
+    the one the page's Back up now answered, so another caller's newer job does not replace it; null when
+    this service does not know the ID."""
     jobs = _backup_jobs(request)
-    return backup_list(_engine(request), _data_dir(request), jobs, schedule=_schedule(request))
+    return backup_list(_engine(request), _data_dir(request), jobs, schedule=_schedule(request), job_id=job)
 
 
 @router.put("/backups", operation_id="setBackupSettings")

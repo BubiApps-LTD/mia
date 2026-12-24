@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 501,455 bytes, about 167,152 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 501,953 bytes, about 167,318 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -4127,6 +4127,18 @@ Context cost: `tools/list`: 501,455 bytes, about 167,152 tokens (measured 2026-1
       "BackupJob": {
         "additionalProperties": false,
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
           "status": {
             "enum": [
               "queued",
@@ -4322,7 +4334,23 @@ Context cost: `tools/list`: 501,455 bytes, about 167,152 tokens (measured 2026-1
 ```json
 {
   "inputSchema": {
-    "properties": {},
+    "properties": {
+      "job_id": {
+        "anyOf": [
+          {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The id of a job backup_create answered; omitted: the newest job.",
+        "title": "Job Id"
+      }
+    },
     "title": "backups_listArguments",
     "type": "object"
   },
@@ -4355,6 +4383,18 @@ Context cost: `tools/list`: 501,455 bytes, about 167,152 tokens (measured 2026-1
       "BackupJob": {
         "additionalProperties": false,
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
           "status": {
             "enum": [
               "queued",
@@ -4582,7 +4622,7 @@ Context cost: `tools/list`: 501,455 bytes, about 167,152 tokens (measured 2026-1
             "type": "null"
           }
         ],
-        "description": "This service's newest backup job (null: none since the start)."
+        "description": "This service's newest backup job, or the job job_id names (null: none since the start, or an id this service does not know)."
       }
     },
     "required": [

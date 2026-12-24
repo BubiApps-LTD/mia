@@ -30,6 +30,7 @@ class FakeSettings {
     queued: true,
     generation: 4,
     job: {
+      id: "job-panel",
       status: "queued",
       generation: 4,
       requested_by: "panel",
@@ -39,6 +40,8 @@ class FakeSettings {
   };
   /** P24 review r1: the job each GET /api/settings/backups answers, in order (the last one repeats). */
   jobReads: (Record<string, unknown> & { status: string; file?: string })[] = [];
+  /** P24.47: the states GET /api/settings/backups?job=<id> answers per job id, in order (the last repeats). */
+  jobsById: Record<string, (Record<string, unknown> & { status: string })[]> = {};
   state: SettingsState = {
     public_url: {
       public_url: null,
@@ -131,6 +134,12 @@ class FakeSettings {
     return { records: level === "ERROR" ? all.slice(0, 1) : all, capacity: 1000 };
   }
 
+  addArchive(name: string): void {
+    const file = { name, size_bytes: 4096, modified_at: "2026-10-31T09:01:00Z" };
+    if (!this.state.backups.files.some((f) => f.name === file.name))
+      this.state.backups = { ...this.state.backups, files: [file, ...this.state.backups.files] };
+  }
+
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
@@ -174,16 +183,17 @@ class FakeSettings {
       return json(this.state.public_url);
     }
     if (path === "/api/settings/backups" && request.method === "GET") {
+      // P24.47: the page asks for its own job by id; the fake answers it from jobsById, null when unknown
+      const asked = new URL(request.url).searchParams.get("job");
+      if (asked !== null) {
+        const reads = this.jobsById[asked] ?? [];
+        const own = reads.length > 1 ? reads.shift() : reads[0];
+        if (own?.status === "done" && typeof own.file === "string") this.addArchive(own.file);
+        return json({ generation: 4, backups: this.state.backups, job: own ?? null });
+      }
       // P24 review r1: backups_list's read; each read takes the next job state the test planned
       const job = this.jobReads.length > 1 ? this.jobReads.shift() : this.jobReads[0];
-      if (job?.status === "done" && job.file) {
-        const file = { name: job.file, size_bytes: 4096, modified_at: "2026-10-31T09:01:00Z" };
-        if (!this.state.backups.files.some((f) => f.name === file.name))
-          this.state.backups = {
-            ...this.state.backups,
-            files: [file, ...this.state.backups.files],
-          };
-      }
+      if (job?.status === "done" && job.file) this.addArchive(job.file);
       return json({ generation: 4, backups: this.state.backups, job: job ?? null });
     }
     if (path === "/api/settings/backups") {
@@ -590,6 +600,7 @@ describe("settings page", () => {
 
   it("starts a backup with Back up now and shows the outcome (P24.39)", async () => {
     const server = new FakeSettings();
+    server.jobsById = { "job-panel": [{ ...(server.backupRun.job as object), status: "queued" }] };
     renderPanel(server, "/settings/backups");
     const backups = await section("Backups");
     fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
@@ -626,11 +637,18 @@ describe("settings page", () => {
 
   it("follows a Back up now job to its end and lists the new archive (P24 review r1)", async () => {
     const server = new FakeSettings();
-    const job = { generation: 4, requested_by: "panel", queued_at: "2026-10-31T09:00:00Z" };
-    server.jobReads = [
-      { ...job, status: "running" },
-      { ...job, status: "done", file: "mia-backup-20261031T090100Z.tar" },
-    ];
+    const job = {
+      id: "job-panel",
+      generation: 4,
+      requested_by: "panel",
+      queued_at: "2026-10-31T09:00:00Z",
+    };
+    server.jobsById = {
+      "job-panel": [
+        { ...job, status: "running" },
+        { ...job, status: "done", file: "mia-backup-20261031T090100Z.tar" },
+      ],
+    };
     renderPanel(server, "/settings/backups");
     const backups = await section("Backups");
     fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
@@ -643,8 +661,15 @@ describe("settings page", () => {
 
   it("shows the error of a Back up now job that failed later (P24 review r1)", async () => {
     const server = new FakeSettings();
-    const job = { generation: 4, requested_by: "panel", queued_at: "2026-10-31T09:00:00Z" };
-    server.jobReads = [{ ...job, status: "failed", error: "no space left on the backup disk" }];
+    const job = {
+      id: "job-panel",
+      generation: 4,
+      requested_by: "panel",
+      queued_at: "2026-10-31T09:00:00Z",
+    };
+    server.jobsById = {
+      "job-panel": [{ ...job, status: "failed", error: "no space left on the backup disk" }],
+    };
     renderPanel(server, "/settings/backups");
     const backups = await section("Backups");
     fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
@@ -652,6 +677,56 @@ describe("settings page", () => {
       await within(backups).findByText(/no space left on the backup disk/),
     ).toBeInTheDocument();
     expect(within(backups).queryByText("Backup queued")).toBeNull();
+  });
+
+  it("follows the job Back up now started, not a newer job an agent queued (P24.47)", async () => {
+    const server = new FakeSettings();
+    const job = { generation: 4, requested_by: "panel", queued_at: "2026-10-31T09:00:00Z" };
+    server.backupRun = { ...server.backupRun, job: { ...job, id: "job-panel", status: "queued" } };
+    // the newest job is an agent's retry that succeeded; the panel's own job failed before it
+    server.jobReads = [
+      {
+        ...job,
+        id: "job-agent",
+        requested_by: "mcp:tok-admin",
+        status: "done",
+        file: "mia-backup-20261031T090200Z.tar",
+      },
+    ];
+    server.jobsById = {
+      "job-panel": [
+        { ...job, id: "job-panel", status: "running" },
+        { ...job, id: "job-panel", status: "failed", error: "no space left on the backup disk" },
+      ],
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText(/no space left on the backup disk/),
+    ).toBeInTheDocument();
+    expect(within(backups).queryByText(/Done: mia-backup-20261031T090200Z\.tar/)).toBeNull();
+    expect(server.jobsById["job-panel"]).toHaveLength(1); // both planned reads of the own job were taken
+  });
+
+  it("says so when the server no longer knows the job Back up now started (P24.47)", async () => {
+    const server = new FakeSettings();
+    server.backupRun = {
+      ...server.backupRun,
+      job: {
+        generation: 4,
+        requested_by: "panel",
+        queued_at: null,
+        id: "job-gone",
+        status: "queued",
+      },
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText(/MIA no longer knows this backup job/),
+    ).toBeInTheDocument();
   });
 
   it("shows the built-in repo read deny list and saves the owner's patterns", async () => {
