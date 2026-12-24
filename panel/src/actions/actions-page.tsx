@@ -3,7 +3,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ShieldCheck, TriangleAlertIcon } from "lucide-react";
 
-import { useActions, useHeldWrites, useWriteSettings } from "@/api/queries";
+import { useActionPages, useHeldWrites, useWriteSettings } from "@/api/queries";
 import { MasterSwitchBadge } from "@/actions/write-settings";
 import { actionLabel, entityLabel, platformLabel, useCampaignNames } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
@@ -137,7 +137,7 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
   const view = search.view === "history" ? "history" : "open";
   const kind: Kind = search.kind ?? "all";
   const navigate = useNavigate();
-  const list = useActions(view);
+  const list = useActionPages(view);
   const memory = useHeldWrites();
   const heldCount = memory.held.reduce((n, p) => n + p.proposals.length, 0);
   const all = list.data === undefined ? [] : inboxItems(list.data.proposals, memory.held, view);
@@ -247,62 +247,77 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
           <QueryFallback query={list} label="approvals" />
           {list.data === undefined ? null : (
             <div className="grid gap-4 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
-              {shown.length === 0 && heldUnsettled ? (
-                memory.loading ? (
-                  <LoadingState label="held memory edits" />
-                ) : (
-                  <p
-                    className="flex items-center gap-1.5 text-sm text-muted-foreground"
-                    data-inbox="unknown"
-                  >
-                    <TriangleAlertIcon
-                      className="size-4 shrink-0 text-warning"
-                      aria-hidden="true"
-                    />
-                    {kind === "memory"
-                      ? "Not checked: held memory edits did not load."
-                      : "No ad change waits. Not checked: held memory edits did not load."}
-                  </p>
-                )
-              ) : shown.length === 0 ? (
-                <EmptyState
-                  compact
-                  title={
-                    view === "open"
-                      ? kind === "all"
-                        ? "Nothing waits for you"
-                        : "Nothing of this kind waits for you"
-                      : kind === "memory"
-                        ? "Decided memory edits are in each note's History"
-                        : "No decided ad changes yet"
-                  }
-                  ask="Ask your agent to look for ad changes worth making and suggest them here."
-                  steps={[
-                    <Link
-                      key="activity"
-                      to="/activity"
-                      className="font-medium text-primary underline"
+              <div className="min-w-0 space-y-3">
+                {shown.length === 0 && heldUnsettled ? (
+                  memory.loading ? (
+                    <LoadingState label="held memory edits" />
+                  ) : (
+                    <p
+                      className="flex items-center gap-1.5 text-sm text-muted-foreground"
+                      data-inbox="unknown"
                     >
-                      See what your agent did
-                    </Link>,
-                  ]}
-                >
-                  {view === "open"
-                    ? "When your agent suggests an ad change or holds a memory edit for you, it shows up here."
-                    : "Every decision is also in Activity."}
-                </EmptyState>
-              ) : (
-                <ul className="min-w-0 space-y-2" aria-label="Inbox">
-                  {shown.map((item) => (
-                    <InboxRow
-                      key={item.key}
-                      item={item}
-                      selected={item === selected}
-                      search={base}
-                    />
-                  ))}
-                </ul>
-              )}
+                      <TriangleAlertIcon
+                        className="size-4 shrink-0 text-warning"
+                        aria-hidden="true"
+                      />
+                      {kind === "memory"
+                        ? "Not checked: held memory edits did not load."
+                        : "No ad change waits. Not checked: held memory edits did not load."}
+                    </p>
+                  )
+                ) : shown.length === 0 ? (
+                  <EmptyState
+                    compact
+                    title={
+                      view === "open"
+                        ? kind === "all"
+                          ? "Nothing waits for you"
+                          : "Nothing of this kind waits for you"
+                        : kind === "memory"
+                          ? "Decided memory edits are in each note's History"
+                          : "No decided ad changes yet"
+                    }
+                    ask="Ask your agent to look for ad changes worth making and suggest them here."
+                    steps={[
+                      <Link
+                        key="activity"
+                        to="/activity"
+                        className="font-medium text-primary underline"
+                      >
+                        See what your agent did
+                      </Link>,
+                    ]}
+                  >
+                    {view === "open"
+                      ? "When your agent suggests an ad change or holds a memory edit for you, it shows up here."
+                      : "Every decision is also in Activity."}
+                  </EmptyState>
+                ) : (
+                  <ul className="min-w-0 space-y-2" aria-label="Inbox">
+                    {shown.map((item) => (
+                      <InboxRow
+                        key={item.key}
+                        item={item}
+                        selected={item === selected}
+                        search={base}
+                      />
+                    ))}
+                  </ul>
+                )}
+                {/* P24.21: the list reads 50 proposals a page; older ones load here, so none is out of reach */}
+                {list.hasNextPage && kind !== "memory" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={list.isFetchingNextPage}
+                    onClick={() => void list.fetchNextPage()}
+                  >
+                    {list.isFetchingNextPage
+                      ? "Loading older ad changes…"
+                      : "Show older ad changes"}
+                  </Button>
+                ) : null}
+              </div>
               {shown.length === 0 ? null : <InboxDetail item={selected} />}
             </div>
           )}

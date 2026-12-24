@@ -194,6 +194,10 @@ class FakeActions {
   memory: MemoryProposalView[] = [heldWrite("mp_1")];
   /** P24.34: GET paths that answer 500. */
   broken = new Set<string>();
+  /** P24.21: the page past the first one (`before=prop_cursor`), when the list has one. */
+  older: ActionsList | null = null;
+  /** The query string of every GET /api/actions. */
+  listQueries: string[] = [];
 
   list(): ActionsList {
     return {
@@ -250,6 +254,12 @@ class FakeActions {
       });
     }
     if (path === "/api/actions") {
+      this.listQueries.push(url.search);
+      if (this.older !== null) {
+        // P24.21: the first page names the cursor of the next; `before` answers the older page
+        if (url.searchParams.get("before") === "prop_cursor") return json(this.older);
+        return json({ ...this.list(), next_before: "prop_cursor" });
+      }
       const list = this.list();
       const first = list.proposals[0];
       if (url.searchParams.get("view") === "history" && first !== undefined && this.oldHistory) {
@@ -429,6 +439,45 @@ function renderPanel(server: FakeActions, path = "/actions") {
 
 beforeEach(() => {
   setCsrfToken(null);
+});
+
+describe("Approvals pages past the first 50 proposals (P24.21)", () => {
+  it("loads the older page from next_before, so the 51st waiting change is listed", async () => {
+    const server = new FakeActions();
+    const first = server.list().proposals[0];
+    const firstAction = first?.actions[0];
+    if (first === undefined || firstAction === undefined) throw new Error("no proposal");
+    server.older = {
+      proposals: [
+        {
+          ...first,
+          proposal_id: "prop_older",
+          created_at: "2026-10-30T09:00:00Z",
+          actions: [{ ...firstAction, action_id: "act_older" }],
+        },
+      ],
+      pending_approval: server.pending,
+      next_before: null,
+    };
+    renderPanel(server, "/actions?kind=ad");
+    const list = await screen.findByRole("list", { name: "Inbox" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Show older ad changes" }));
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("list", { name: "Inbox" })).getAllByRole("listitem"),
+      ).toHaveLength(4);
+    });
+    expect(server.listQueries.some((q) => q.includes("before=prop_cursor"))).toBe(true);
+    // the last page has no cursor: nothing older to show
+    expect(screen.queryByRole("button", { name: "Show older ad changes" })).not.toBeInTheDocument();
+  });
+
+  it("offers no older page when the list fits on one page", async () => {
+    renderPanel(new FakeActions(), "/actions?kind=ad");
+    await screen.findByRole("list", { name: "Inbox" });
+    expect(screen.queryByRole("button", { name: "Show older ad changes" })).not.toBeInTheDocument();
+  });
 });
 
 describe("Approvals page", () => {

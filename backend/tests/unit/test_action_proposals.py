@@ -424,6 +424,28 @@ async def test_list_filters_by_project_status_and_token(site: Site) -> None:
         site.service.get(P2_ONLY, "p2", a["proposal_id"])
 
 
+async def test_list_pages_past_the_limit_with_the_next_before_cursor(site: Site) -> None:
+    """P24.21: a proposal past the first page is reached through ``next_before``, ties included."""
+    made = [await propose(site, PAUSE_C1) for _ in range(3)]  # one clock second: created_at ties
+    site.clock.now = T0 - timedelta(minutes=5)
+    older = await propose(site, BUDGET_S1)
+    site.clock.now = T0
+    newest_first = [*sorted((p["proposal_id"] for p in made), reverse=True), older["proposal_id"]]
+    first = site.service.list_proposals(ALL, "p1", None, 2)
+    assert [p["proposal_id"] for p in first["proposals"]] == newest_first[:2]
+    assert first["next_before"] == newest_first[1]
+    second = site.service.list_proposals(ALL, "p1", None, 2, first["next_before"])
+    assert [p["proposal_id"] for p in second["proposals"]] == newest_first[2:]
+    assert second["next_before"] is None
+    assert second["pending_approval"] == first["pending_approval"] == 4
+    assert site.service.list_proposals(ALL, "p1", None, 4)["next_before"] is None
+    # a cursor of another project, or none at all, is unknown in the scope (U-09)
+    with pytest.raises(ProposalError, match="unknown proposal in before"):
+        site.service.list_proposals(ALL, "p2", None, 2, older["proposal_id"])
+    with pytest.raises(ProposalError, match="unknown proposal in before"):
+        site.service.list_proposals(ALL, "p1", None, 2, "prop_gone")
+
+
 # --- state machine and immutable records ----------------------------------------------------------------
 
 

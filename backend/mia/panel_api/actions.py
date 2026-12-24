@@ -214,6 +214,8 @@ class ProposalListItem(_Body):
 class ActionsList(_Body):
     proposals: list[ProposalListItem]
     pending_approval: int
+    next_before: str | None = None
+    """The next page's cursor (pass it as ``before``); ``None`` on the last page (P24.21)."""
 
 
 class ActionOutcome(_Body):
@@ -465,6 +467,7 @@ async def list_actions(
     view: Annotated[Literal["open", "history"], Query()] = "open",
     project: Annotated[str | None, Query(max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=LIST_MAX)] = 50,
+    before: Annotated[str | None, Query(max_length=200)] = None,
 ) -> ActionsList:
     """Open proposals (an action waiting for approval, execution, reconciliation or manual work) or all."""
     service, engine = _proposals(request), _engine(request)
@@ -474,9 +477,9 @@ async def list_actions(
     statuses = sorted(state_machine.OPEN) if view == "open" else None
     try:
         listed = await anyio.to_thread.run_sync(
-            service.list_proposals, Proposer(PANEL_TOKEN, None), project, statuses, limit
+            service.list_proposals, Proposer(PANEL_TOKEN, None), project, statuses, limit, before
         )
-    except ProposalError as exc:  # pragma: no cover - the query parameters are validated above
+    except ProposalError as exc:  # an unknown ``before`` cursor
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     by = await anyio.to_thread.run_sync(
         proposer_names, engine, [p["proposal_id"] for p in listed["proposals"]]
@@ -496,6 +499,7 @@ async def list_actions(
             for p in listed["proposals"]
         ],
         pending_approval=listed["pending_approval"],
+        next_before=listed["next_before"],
     )
 
 

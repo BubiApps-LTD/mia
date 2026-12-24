@@ -784,8 +784,13 @@ class ProposalService:
         project: str | None,
         statuses: Sequence[str] | None = None,
         limit: int = LIST_DEFAULT,
+        before: str | None = None,
     ) -> dict[str, Any]:
-        """Proposals of one project, or of every project the proposer may use (``project=None``)."""
+        """Proposals of one project, or of every project the proposer may use (``project=None``).
+
+        One page of ``limit``: ``next_before`` is the cursor of the next page (pass it as ``before``), or
+        ``None`` on the last page (P24.21).
+        """
         if project is not None:
             self._project(proposer, project)
         if statuses is not None:
@@ -796,10 +801,16 @@ class ProposalService:
             raise ProposalError(f"limit must be between 1 and {LIST_MAX}")
         self.expire_due()
         projects = [project] if project is not None else proposer.projects
-        records = self._store().recent(projects, statuses, limit)
+        if before is not None and (not isinstance(before, str) or len(before) > MAX_KEY):
+            raise ProposalError("before must be a proposal ID from next_before")
+        records = self._store().recent(projects, statuses, limit + 1, before)
+        if records is None:
+            raise ProposalError("unknown proposal in before")
+        page = records[:limit]
         return {
-            "proposals": [self._summary(r) for r in records],
+            "proposals": [self._summary(r) for r in page],
             "pending_approval": sum(pending_counts(self._engine(), projects, self._clock()).values()),
+            "next_before": page[-1].proposal_id if len(records) > limit else None,
         }
 
     def _summary(self, record: ProposalRecord) -> dict[str, Any]:

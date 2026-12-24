@@ -702,6 +702,39 @@ export function useActions(view: "open" | "history") {
   });
 }
 
+/**
+ * The Approvals list in pages (P24.21): the first page of 50 proposals, and each next page from the last
+ * one's `next_before`, so a proposal past the first 50 is reachable. `pending_approval` is the server's
+ * total; the proposals of every loaded page are joined in order.
+ */
+export function useActionPages(view: "open" | "history") {
+  const client = useApi();
+  const query = useInfiniteQuery({
+    queryKey: [...ACTIONS_QUERY_KEY, "pages", view] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: ActionsList) => last.next_before ?? null,
+    queryFn: async ({ pageParam }): Promise<ActionsList> => {
+      const { data, error } = await client.GET("/api/actions", {
+        params: { query: { view, ...(pageParam === null ? {} : { before: pageParam }) } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The suggested changes are not available."));
+      return data;
+    },
+  });
+  const pages = query.data?.pages;
+  const last = pages?.at(-1);
+  const data: ActionsList | undefined =
+    pages === undefined || last === undefined
+      ? undefined
+      : {
+          proposals: pages.flatMap((p) => p.proposals),
+          pending_approval: last.pending_approval,
+          next_before: last.next_before ?? null,
+        };
+  return { ...query, data };
+}
+
 /** One proposal for review: the platform diff, guardrails, rationale, evidence and audit trail. */
 export function useProposalReview(proposalId: string) {
   const client = useApi();

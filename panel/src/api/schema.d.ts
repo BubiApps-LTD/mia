@@ -2551,6 +2551,8 @@ export interface components {
         };
         /** ActionsList */
         ActionsList: {
+            /** Next Before */
+            next_before?: string | null;
             /** Pending Approval */
             pending_approval: number;
             /** Proposals */
@@ -5600,6 +5602,7 @@ export interface operations {
                 view?: "open" | "history";
                 project?: string | null;
                 limit?: number;
+                before?: string | null;
             };
             header?: never;
             path?: never;

@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Any, Final
 
 from sqlalchemy import Connection as SAConnection
-from sqlalchemy import Engine, and_, func, insert, select, update
+from sqlalchemy import Engine, and_, func, insert, or_, select, update
 
 from mia.actions import state_machine
 from mia.state.schema import action_events, action_proposals, proposal_actions
@@ -473,10 +473,33 @@ class ProposalStore:
         )
 
     def recent(
-        self, projects: Collection[str] | None, statuses: Collection[str] | None, limit: int
-    ) -> list[ProposalRecord]:
-        """Newest proposals first, of ``projects`` (``None`` = all) having an action in ``statuses``."""
+        self,
+        projects: Collection[str] | None,
+        statuses: Collection[str] | None,
+        limit: int,
+        before: str | None = None,
+    ) -> list[ProposalRecord] | None:
+        """Newest proposals first, of ``projects`` (``None`` = all) having an action in ``statuses``.
+
+        ``before`` is a proposal ID: only the proposals listed after it in this order (P24.21, the next
+        page). ``None`` when that proposal does not exist in ``projects``.
+        """
         query = select(action_proposals)
+        if before is not None:
+            where = action_proposals.c.proposal_id == before
+            if projects is not None:  # a cursor of another project is unknown here (U-09)
+                where = and_(where, action_proposals.c.project_id.in_(sorted(projects)))
+            with self._engine.connect() as conn:
+                anchor = conn.execute(select(action_proposals.c.created_at).where(where)).first()
+            if anchor is None:
+                return None
+            at = anchor._mapping["created_at"]
+            query = query.where(
+                or_(
+                    action_proposals.c.created_at < at,
+                    and_(action_proposals.c.created_at == at, action_proposals.c.proposal_id < before),
+                )
+            )
         if projects is not None:
             query = query.where(action_proposals.c.project_id.in_(sorted(projects)))
         if statuses is not None:

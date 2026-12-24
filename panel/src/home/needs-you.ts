@@ -121,6 +121,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
   }
   // /api/actions returns one page of proposals (50) and the total of pending actions apart: the actions
   // past the page are one row that opens Approvals, so the badge and the headline say the server's total.
+  // Approvals pages through `next_before` (P24.21), so the row's "Show older ad changes" reaches them.
   const listedAds = rows.length;
   const moreAds = input.actions === undefined ? 0 : input.actions.pending_approval - listedAds;
   if (moreAds > 0) {
@@ -128,7 +129,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
       key: "ad.more",
       kind: "ad",
       title: `${String(moreAds)} more ad ${moreAds === 1 ? "change waits" : "changes wait"} for your approval`,
-      detail: "Past the first page of Approvals",
+      detail: "In Approvals, past the first 50: choose Show older ad changes",
       project: null,
       verb: "Review",
       link: { to: "/actions" },

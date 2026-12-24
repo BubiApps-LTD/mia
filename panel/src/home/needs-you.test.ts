@@ -70,6 +70,7 @@ describe("needsYou", () => {
     const rest = result.rows.find((r) => r.key === "ad.more");
     expect(rest?.title).toBe("1 more ad change waits for your approval");
     expect(rest?.link).toEqual({ to: "/actions" });
+    expect(rest?.detail).toBe("In Approvals, past the first 50: choose Show older ad changes");
   });
 
   it("adds no extra row when the list holds every pending action", () => {

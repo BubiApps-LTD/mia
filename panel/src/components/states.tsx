@@ -180,10 +180,10 @@ export function EmptyState({
   );
 }
 
-type QueryLike<T> = Pick<
-  UseQueryResult<T>,
-  "data" | "error" | "isError" | "fetchStatus" | "refetch"
->;
+/** A query's state; `refetch` only needs to start a reload, so a paged query fits too (P24.21). */
+type QueryLike<T> = Pick<UseQueryResult<T>, "data" | "error" | "isError" | "fetchStatus"> & {
+  refetch: () => Promise<unknown>;
+};
 
 /**
  * What a region shows while its query has no data: the delayed skeleton while it loads, the error

@@ -1334,6 +1334,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `project` | string | yes | Project ID (see project_resolve / projects_list), or 'portfolio' for a token for all projects. |
 | `statuses` | array of string | no | Only proposals with an action in one of these statuses. |
 | `limit` | integer | no | Proposals (default 20). |
+| `before` | string | no | The `next_before` of the previous page: the proposals after it. |
 
 **Result**
 
@@ -1344,6 +1345,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `scope` | string |  |
 | `pending_approval` | integer | Actions waiting for approval in the scope. |
 | `proposals` | array of ProposalSummary |  |
+| `next_before` | string | Pass as `before` for the next page; null on the last page. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -1387,6 +1389,20 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "default": null,
         "description": "Proposals (default 20).",
         "title": "Limit"
+      },
+      "before": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The `next_before` of the previous page: the proposals after it.",
+        "title": "Before"
       }
     },
     "required": [
@@ -1540,6 +1556,19 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         },
         "title": "Proposals",
         "type": "array"
+      },
+      "next_before": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Pass as `before` for the next page; null on the last page.",
+        "title": "Next Before"
       }
     },
     "required": [

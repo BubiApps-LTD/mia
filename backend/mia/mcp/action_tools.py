@@ -386,6 +386,9 @@ class ListResult(_Out):
     scope: str
     pending_approval: int = Field(description="Actions waiting for approval in the scope.")
     proposals: list[ProposalSummary]
+    next_before: str | None = Field(
+        default=None, description="Pass as `before` for the next page; null on the last page."
+    )
 
 
 class Capabilities(_Out):
@@ -832,7 +835,12 @@ class ActionToolService:
         return _fit(await anyio.to_thread.run_sync(self._head, caller, data))
 
     def list_actions(
-        self, caller: Caller, project: str, statuses: list[str] | None, limit: int | None
+        self,
+        caller: Caller,
+        project: str,
+        statuses: list[str] | None,
+        limit: int | None,
+        before: str | None = None,
     ) -> dict[str, Any]:
         proposer = self._proposer(caller, READ_SCOPE)
         if project == PORTFOLIO:
@@ -842,7 +850,7 @@ class ActionToolService:
         else:
             scope = project
         data = self._proposals.list_proposals(
-            proposer, scope, statuses, LIST_DEFAULT if limit is None else limit
+            proposer, scope, statuses, LIST_DEFAULT if limit is None else limit, before
         )
         return {"provenance": PROVENANCE, "untrusted": field_mark([]), "scope": project, **data}
 
@@ -1204,8 +1212,16 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         limit: Annotated[
             int | None, Field(default=None, ge=1, le=LIST_MAX, description="Proposals (default 20).")
         ] = None,
+        before: Annotated[
+            str | None,
+            Field(
+                default=None,
+                max_length=200,
+                description="The `next_before` of the previous page: the proposals after it.",
+            ),
+        ] = None,
     ) -> Annotated[CallToolResult, ListResult]:
-        return await sync(service.list_actions, project, statuses, limit)
+        return await sync(service.list_actions, project, statuses, limit, before)
 
     @server.tool(
         name="actions_get",

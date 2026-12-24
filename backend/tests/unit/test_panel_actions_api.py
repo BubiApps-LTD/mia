@@ -154,6 +154,23 @@ def test_routes_need_a_session_and_csrf() -> None:
         assert all(not a["enabled"] for p in settings["platforms"] for a in p["actions"])
 
 
+async def test_the_list_pages_so_the_51st_waiting_proposal_is_reachable(panel: Panel) -> None:
+    """P24.21: with 51 proposals waiting, the first page holds 50 and ``before`` reaches the 51st."""
+    panel.proposals.guardrails().set_limit("actions_applied_per_day", 60, actor="test")
+    made = [(await panel.propose(PAUSE_C1))["proposal_id"] for _ in range(51)]
+    first = panel.client.get("/api/actions").json()
+    assert len(first["proposals"]) == 50
+    assert first["pending_approval"] == 51
+    assert first["next_before"] == first["proposals"][-1]["proposal_id"]
+    rest = panel.client.get("/api/actions", params={"before": first["next_before"]}).json()
+    seen = [p["proposal_id"] for p in first["proposals"] + rest["proposals"]]
+    assert sorted(seen) == sorted(made)
+    assert len(rest["proposals"]) == 1
+    assert rest["next_before"] is None
+    unknown = panel.client.get("/api/actions", params={"before": "prop_gone"})
+    assert unknown.status_code == 422
+
+
 async def test_the_review_shows_the_platform_diff_guardrails_and_the_rationale_as_data(panel: Panel) -> None:
     rules = panel.proposals.guardrails()
     rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")

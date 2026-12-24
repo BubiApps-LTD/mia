@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 495,627 bytes, about 165,209 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 495,982 bytes, about 165,328 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -1136,6 +1136,20 @@ Context cost: `tools/list`: 495,627 bytes, about 165,209 tokens (measured 2026-1
         "default": null,
         "description": "Proposals (default 20).",
         "title": "Limit"
+      },
+      "before": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The `next_before` of the previous page: the proposals after it.",
+        "title": "Before"
       }
     },
     "required": [
@@ -1289,6 +1303,19 @@ Context cost: `tools/list`: 495,627 bytes, about 165,209 tokens (measured 2026-1
         },
         "title": "Proposals",
         "type": "array"
+      },
+      "next_before": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Pass as `before` for the next page; null on the last page.",
+        "title": "Next Before"
       }
     },
     "required": [
