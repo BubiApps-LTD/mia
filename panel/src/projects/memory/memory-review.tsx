@@ -77,10 +77,30 @@ export function MemoryReview({
       <Group title="Held agent writes" hint="Agents do not see these until you approve them.">
         {proposals.data === undefined ? (
           <QueryFallback query={proposals} label="the held agent writes" />
-        ) : held.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No agent write waits for you.</p>
         ) : (
-          held.map((p) => <HeldWrite key={p.proposal_id} projectId={projectId} proposal={p} />)
+          <>
+            {/* P19.31: a failed refetch keeps the older queue on screen, but its dates may be
+                yesterday's: the error shows and every approval stays off until a read succeeds */}
+            {proposals.isError ? (
+              <ErrorState
+                title="The held agent writes could not be read again"
+                message={proposals.error.message}
+                onRetry={() => void proposals.refetch()}
+              />
+            ) : null}
+            {held.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No agent write waits for you.</p>
+            ) : (
+              held.map((p) => (
+                <HeldWrite
+                  key={p.proposal_id}
+                  projectId={projectId}
+                  proposal={p}
+                  unread={proposals.isError}
+                />
+              ))
+            )}
+          </>
         )}
       </Group>
       <Group
@@ -185,7 +205,16 @@ function FactChanges({ proposal, owned }: { proposal: MemoryProposalView; owned:
 
 type Mode = "idle" | "edit" | "reject";
 
-function HeldWrite({ projectId, proposal }: { projectId: string; proposal: MemoryProposalView }) {
+function HeldWrite({
+  projectId,
+  proposal,
+  unread,
+}: {
+  projectId: string;
+  proposal: MemoryProposalView;
+  /** the last read of the queue failed: what is shown may be out of date, so nothing is approved */
+  unread: boolean;
+}) {
   const client = useApi();
   const refresh = useRefresh(projectId);
   const [mode, setMode] = useState<Mode>("idle");
@@ -251,7 +280,7 @@ function HeldWrite({ projectId, proposal }: { projectId: string; proposal: Memor
       {mode === "edit" ? (
         <EditForm
           proposal={proposal}
-          busy={busy}
+          busy={busy || unread}
           onApprove={(note) => void approve(note)}
           onCancel={() => {
             setMode("idle");
@@ -269,7 +298,7 @@ function HeldWrite({ projectId, proposal }: { projectId: string; proposal: Memor
         <div role="group" aria-label="Decide" className="flex flex-wrap gap-2">
           <Button
             size="sm"
-            disabled={busy}
+            disabled={busy || unread}
             onClick={() => {
               void approve();
             }}

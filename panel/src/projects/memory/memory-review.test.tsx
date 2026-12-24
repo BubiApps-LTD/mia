@@ -186,6 +186,8 @@ class FakeReview {
   hold: Promise<void> | null = null;
   // a note read answers this error instead of the note
   readFailure: { status: number; body: unknown } | null = null;
+  // the held-writes read answers this error instead of the queue
+  proposalsFailure: { status: number; body: unknown } | null = null;
 
   client() {
     return createApiClient({
@@ -217,6 +219,8 @@ class FakeReview {
     if (path === "/api/actions") return json({ pending_approval: 0, proposals: [] });
     if (path === "/api/connections") return json([]);
     if (path === "/api/projects/p-1/memory") return json(this.overview);
+    if (path === "/api/projects/p-1/memory/proposals" && this.proposalsFailure !== null)
+      return json(this.proposalsFailure.body, this.proposalsFailure.status);
     if (path === "/api/projects/p-1/memory/proposals")
       return json({ provenance: "provenance: test", project_id: "p-1", proposals: this.proposals });
     if (request.method !== "GET") {
@@ -1081,6 +1085,69 @@ describe("Memory review queue", () => {
     expect(facts).not.toHaveTextContent("2027-03-22");
     // the owner's edit is kept across the new read
     expect(within(form).getByRole("textbox", { name: "Title" })).toHaveValue("Ads, edited");
+  });
+
+  it("a failed read after midnight turns approval off, shows the error and reads again soon (P19.31)", async () => {
+    // the queue is read at 23:59 UTC on 2026-12-22; after midnight the read and its retry fail, so the
+    // shown owner dates are yesterday's while the server would stamp 2026-12-23
+    vi.useFakeTimers({ now: new Date("2026-12-22T23:59:00Z"), shouldAdvanceTime: true });
+    const fake = new FakeReview();
+    const held = (verified: string, due: string) =>
+      proposal("mem-7", {
+        verified_at: "2026-12-20",
+        current_verified_at: "2026-06-01",
+        review_by: "2027-03-20",
+        current_review_by: "2026-08-30",
+        owner_verified_at: verified,
+        owner_review_by: due,
+      });
+    fake.proposals = [held("2026-12-22", "2027-03-22")];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const form = await card(/Change to Ads/);
+    fireEvent.click(within(form).getByRole("button", { name: "Edit and approve" }));
+    expect(within(form).getByRole("button", { name: "Approve my version" })).toBeEnabled();
+    fake.proposalsFailure = { status: 503, body: { detail: "The memory store is not available." } };
+    fake.proposals = [held("2026-12-23", "2027-03-23")];
+    act(() => {
+      vi.advanceTimersByTime(2 * 60 * 1000);
+    });
+    expect(await screen.findByText("The memory store is not available.")).toBeInTheDocument();
+    const save = within(form).getByRole("button", { name: "Approve my version" });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(fake.sent.some((s) => s.path.endsWith("/proposals/mem-7/approve"))).toBe(false);
+    // the store comes back: the next read is minutes away, not a night, and brings today's dates
+    fake.proposalsFailure = null;
+    act(() => {
+      vi.advanceTimersByTime(60 * 1000);
+    });
+    await waitFor(() => {
+      expect(within(form).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
+        "Verified: 2026-06-01 → 2026-12-23",
+      );
+    });
+    expect(within(form).getByRole("button", { name: "Approve my version" })).toBeEnabled();
+    expect(screen.queryByText("The memory store is not available.")).toBeNull();
+    await expectAccessible(document.body);
+  });
+
+  it("a failed refetch turns plain approval off until Retry reads the queue (P19.31)", async () => {
+    const fake = new FakeReview();
+    fake.proposals = [proposal("mem-1")];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Change to Ads/);
+    expect(within(held).getByRole("button", { name: "Approve" })).toBeEnabled();
+    fake.proposalsFailure = { status: 503, body: { detail: "The memory store is not available." } };
+    // confirming a note refreshes the whole memory, the held-writes read included
+    const other = await card(/^ASO keywords/);
+    fireEvent.click(within(other).getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("The memory store is not available.")).toBeInTheDocument();
+    expect(within(held).getByRole("button", { name: "Approve" })).toBeDisabled();
+    fake.proposalsFailure = null;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(within(held).getByRole("button", { name: "Approve" })).toBeEnabled();
+    });
   });
 
   it("confirms an unconfirmed note from the reader", async () => {

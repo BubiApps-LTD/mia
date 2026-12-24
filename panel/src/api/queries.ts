@@ -263,12 +263,14 @@ export function useMemoryHistory(projectId: string, slug: string, enabled: boole
 }
 
 /** The agent writes held for the owner's review (P19.04), oldest first, each with its diff. Read again a
- * second after every UTC midnight: the dates "Edit and approve" shows are the server's today (P19.29). */
+ * second after every UTC midnight: the dates "Edit and approve" shows are the server's today (P19.29).
+ * After a failed read it asks again every 30 seconds, not a night later (P19.31). */
 export function useMemoryProposals(projectId: string) {
   const client = useApi();
   return useQuery({
     queryKey: [...memoryQueryKey(projectId), "proposals"] as const,
-    refetchInterval: () => 864e5 + 1000 - (Date.now() % 864e5),
+    refetchInterval: (query) =>
+      query.state.status === "error" ? 30_000 : 864e5 + 1000 - (Date.now() % 864e5),
     queryFn: async (): Promise<MemoryProposals> => {
       const { data, error } = await client.GET("/api/projects/{project_id}/memory/proposals", {
         params: { path: { project_id: projectId } },
