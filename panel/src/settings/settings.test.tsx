@@ -617,17 +617,11 @@ describe("settings page", () => {
     const backups = await section("Backups");
     fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
     expect(
-      await within(backups).findByText("Done: mia-backup-20261031T090100Z.tar", undefined, {
-        timeout: 8000,
-      }),
+      await within(backups).findByText("Done: mia-backup-20261031T090100Z.tar"),
     ).toBeInTheDocument();
     const list = within(backups).getByRole("list", { name: "Local backups" });
-    expect(
-      await within(list).findByText("mia-backup-20261031T090100Z.tar", undefined, {
-        timeout: 4000,
-      }),
-    ).toBeInTheDocument();
-  }, 15000);
+    expect(await within(list).findByText("mia-backup-20261031T090100Z.tar")).toBeInTheDocument();
+  });
 
   it("shows the error of a Back up now job that failed later (P24 review r1)", async () => {
     const server = new FakeSettings();
@@ -637,12 +631,10 @@ describe("settings page", () => {
     const backups = await section("Backups");
     fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
     expect(
-      await within(backups).findByText(/no space left on the backup disk/, undefined, {
-        timeout: 8000,
-      }),
+      await within(backups).findByText(/no space left on the backup disk/),
     ).toBeInTheDocument();
     expect(within(backups).queryByText("Backup queued")).toBeNull();
-  }, 15000);
+  });
 
   it("shows the built-in repo read deny list and saves the owner's patterns", async () => {
     const server = new FakeSettings();

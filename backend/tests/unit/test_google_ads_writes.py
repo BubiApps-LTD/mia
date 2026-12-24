@@ -292,7 +292,10 @@ async def test_a_target_cpa_carries_the_account_currency_and_refuses_another(sit
     assert [d["field"] for d in planned["diff"]] == ["target_cpa"]  # the currency is read, never changed
     accepted = await site.propose(
         ActionInput(
-            SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.4", "currency": "usd"}
+            SOURCE,
+            "campaign/111",
+            "set_bid_target",
+            {"field": "target_cpa", "value": "2.4", "currency": "usd"},
         )
     )
     assert accepted["before"]["currency"] == "USD"
@@ -300,7 +303,10 @@ async def test_a_target_cpa_carries_the_account_currency_and_refuses_another(sit
     with pytest.raises(ProposalError, match="account currency USD"):
         await site.propose(
             ActionInput(
-                SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.6", "currency": "EUR"}
+                SOURCE,
+                "campaign/111",
+                "set_bid_target",
+                {"field": "target_cpa", "value": "2.6", "currency": "EUR"},
             )
         )
     assert len(site.api.mutations) == sent

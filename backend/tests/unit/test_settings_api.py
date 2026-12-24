@@ -245,7 +245,8 @@ def test_back_up_now_queues_one_backup_per_generation(data_dir: Path) -> None:
 
 def test_the_backup_job_is_read_back_until_it_ends(data_dir: Path) -> None:
     """P24 review r1: Back up now answered once ('Backup queued') and the page never learnt the job's end;
-    GET /api/settings/backups is backups_list's read (the newest job and the archives) for the page to poll."""
+    GET /api/settings/backups is backups_list's read (the newest job and the archives) for the page to
+    poll."""
     with TestClient(create_app()) as c:
         assert c.get("/api/settings/backups").status_code == 401
         assert (
@@ -256,7 +257,8 @@ def test_the_backup_job_is_read_back_until_it_ends(data_dir: Path) -> None:
         assert (before.json()["job"], before.json()["backups"]["files"]) == (None, [])
         assert c.post("/api/settings/backups/run", headers=_csrf(c)).status_code == 200
         done = c.app.state.backup_jobs.wait(30)  # type: ignore[attr-defined]
-        assert done is not None and done.status == "done"
+        assert done is not None
+        assert done.status == "done"
         body = c.get("/api/settings/backups").json()
         assert (body["job"]["status"], body["job"]["file"], body["job"]["requested_by"]) == (
             "done",

@@ -169,7 +169,8 @@ def _backup_jobs(request: Request) -> BackupJobs:
 async def get_backups(request: Request) -> BackupsState:
     """The local backups, the current generation and the newest backup job (``backups_list``'s read): the
     page reads it until a Back up now job is done or failed."""
-    return backup_list(_engine(request), _data_dir(request), _backup_jobs(request), schedule=_schedule(request))
+    jobs = _backup_jobs(request)
+    return backup_list(_engine(request), _data_dir(request), jobs, schedule=_schedule(request))
 
 
 @router.put("/backups", operation_id="setBackupSettings")
