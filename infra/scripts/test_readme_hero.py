@@ -100,7 +100,8 @@ def test_a_label_without_fifteen_percent_headroom_fails():
     assert not rh.fits(box * 1.15, box), 'a label 15 % wider than its box fails'
     assert rh.fits(box / 1.15, box), 'exactly 15 % headroom passes'
     cfg = rh.load(REPO)
-    cfg['copy']['close'] = 'Data: RevenueCat, pulled Oct 1 ' + 'and many more words ' * 6
+    # a one-line label (the close wraps since P25.19, so the agent line carries the planted overflow)
+    cfg['copy']['agent'] = 'Claude Code, recorded on demo data ' + 'and many more words ' * 6
     msg = _raises(lambda: rh.desktop(cfg, 'dark'))
     assert msg and '15 % headroom' in msg, msg
 
@@ -275,6 +276,33 @@ def test_frames_are_compared_beyond_anti_aliasing():
         assert rh.frame_diff(a, c) == 0
         Image.new('RGB', (100, 90)).save(c)
         assert rh.frame_diff(a, c) == 1.0
+
+
+RATE_LIMIT = 'revenue counts only events with an exchange rate'
+RATE_LINE = "Events in currencies the ECB doesn't publish are left out"
+
+
+def test_the_close_says_revenue_counts_only_events_with_an_exchange_rate():
+    """P25.19: REC-1's revenue query leaves out events without a rate and the answer says so; every hero file
+    says it next to the pull date, backed by that transcript line, never by a line REC-1 does not hold."""
+    cfg = rh.load(REPO)
+    for rel, svg in BUILT.items():
+        visible = ' '.join(' '.join(media.visible_text(svg)).split())
+        assert 'the data stops at the Oct 1 pull' in visible, rel
+        assert RATE_LIMIT in visible, (rel, 'the hero hides the exchange-rate limit')
+    assert cfg['copy']['close_from'].get(RATE_LIMIT) == RATE_LINE
+    assert rh.copy_source_problems(cfg['copy'], cfg['said']) == []
+    # a limit backed by a line REC-1 does not hold fails, and so does a close clause with no backing at all
+    bad = copy.deepcopy(cfg['copy'])
+    bad['close_from'][RATE_LIMIT] = 'Events without a rate are counted at par'
+    assert any('not in the transcript' in p for p in rh.copy_source_problems(bad, cfg['said']))
+    bad = copy.deepcopy(cfg['copy'])
+    del bad['close_from'][RATE_LIMIT]
+    assert any('close line' in p for p in rh.copy_source_problems(bad, cfg['said']))
+    # the pull date alone (the hero before P25.19) no longer passes
+    bad = copy.deepcopy(cfg['copy'])
+    bad['close'] = 'Caveat: the data stops at the Oct 1 pull'
+    assert any('exchange rate' in p for p in rh.copy_source_problems(bad, cfg['said']))
 
 
 def test_the_repository_hero_passes_and_is_fresh():

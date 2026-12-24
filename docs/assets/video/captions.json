@@ -69,6 +69,12 @@
    "start": 0,
    "source": "REC-1",
    "text": "The cause is PR #212, \"paywall: preselect the annual trial plan\""
+  },
+  {
+   "scene": "loop",
+   "start": 0,
+   "source": "REC-1",
+   "text": "Events in currencies the ECB doesn't publish are left out."
   }
  ],
  "lines": [

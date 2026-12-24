@@ -248,7 +248,9 @@ def story(root):
                      cls='answer'),
                 dict(q('REC-1', 'The cause is PR #212, "paywall: preselect the annual trial plan"'), cls='answer'),
             ],
-            'captions': [dict(q('REC-1', 'The cause is PR #212, "paywall: preselect the annual trial plan"'), at=0)]}
+            # P25.19: the revenue line counts only events with an ECB rate; the answer's caveat says so
+            'captions': [dict(q('REC-1', 'The cause is PR #212, "paywall: preselect the annual trial plan"'), at=0),
+                         dict(q('REC-1', "Events in currencies the ECB doesn't publish are left out."), at=0)]}
     end = film[-1]['start'] + film[-1]['dur']
     if end != FILM_SECONDS:
         raise SystemExit(f'video.py: the scenes run {end} s, not {FILM_SECONDS} s')
@@ -331,6 +333,7 @@ html,body{{margin:0;width:{w}px;height:{h}px;overflow:hidden;background:{pal['bg
 .ln.card{{font-size:{px(30)};margin:0 0 {px(12)}}}
 .cap{{position:absolute;left:{px(192)};width:{px(1536)};top:{px(868)};text-align:center;font-size:{px(44)};font-weight:700;line-height:1.25;color:{pal['text']}}}
 .note{{position:absolute;left:{px(192)};width:{px(1536)};text-align:center;font-size:{px(30)};color:{pal['muted']}}}
+.caveat{{display:block;margin-top:{px(6)};font-weight:400;color:{pal['muted']}}}
 .plate{{position:absolute;left:50%;top:{px(300)};width:{px(480)};margin-left:{px(-240)}}}
 .still{{position:absolute;left:{px(320)};top:{px(40)};width:{px(1280)};height:{px(800)};overflow:hidden;border-radius:{px(14)};border:{px(2)} solid {pal['card_edge']}}}
 .still img{{position:absolute;left:0;top:0;width:{px(1280)};height:{px(800)}}}
@@ -459,17 +462,23 @@ def loop_html(root, loop, mode):
         tl.fade(f'{sid}-l{k}', 9.0 + 0.9 * j, 0.4, again=True)
     tl.out(f'{sid}-cap', hold, 0.4)
     tl.fade(f'{sid}-cap', 10.2, 0.4, again=True)
-    cap = loop['captions'][0]
+    cap, limits = loop['captions'][0], loop['captions'][1:]
     rows = _wrap(cap['text'], 30, True, 1024)
     if len(rows) > 2:
         raise SystemExit(f'video.py: loop caption "{cap["text"]}" needs {len(rows)} lines; at most 2')
+    # the caveat under the finding: its own line in the same caption block, so it leaves and returns with it
+    notes = []
+    for lim in limits:
+        if len(_wrap(lim['text'], 29, False, 1024)) > 1:
+            raise SystemExit(f'video.py: loop caveat "{lim["text"]}" needs more than one line')
+        notes.append(f'<span class="caveat">{esc(lim["text"])}</span>')
     win = (f'<div class="win"><div class="bar"><span><b>{esc(loop["client"])}</b> · MIA over MCP</span>'
            f'<span>Recorded on demo data</span></div><div class="view"><div id="{sid}-body" class="body">'
            f'{"".join(lines)}</div></div></div>')
     parts = [f'<div id="{sid}" class="clip scene" data-start="0" data-duration="{LOOP_SECONDS}" '
              f'data-track-index="1" data-track-kind="graphics">{win}</div>',
              f'<div id="{sid}-c" class="clip" data-start="0" data-duration="{LOOP_SECONDS}" data-track-index="9" '
-             f'data-caption="{cap["source"]}"><p id="{sid}-cap" class="cap">{esc(cap["text"])}</p></div>']
+             f'data-caption="{cap["source"]}"><p id="{sid}-cap" class="cap">{esc(cap["text"])}{"".join(notes)}</p></div>']
     del pal
     return _doc(root, 'loop15', LOOP_W, LOOP_H, LOOP_SECONDS, s, mode, parts, tl, 'MIA: the 15 s loop (P25.07)')
 

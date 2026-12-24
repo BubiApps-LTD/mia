@@ -1,5 +1,5 @@
 {
- "_doc": "P25.03: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there. read_sources are the README sources the agent's sql_query calls read (a pulse leaves from the source whose table a query names). Source groups and names come from site/src/data/source-grid.json (the README's groups), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
+ "_doc": "P25.03: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there; a close clause in short form names its transcript line in close_from (P25.19: the ECB name stays off the hero, J-08). read_sources are the README sources the agent's sql_query calls read (a pulse leaves from the source whose table a query names). Source groups and names come from site/src/data/source-grid.json (the README's groups), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
  "transcript": "docs/assets/recordings/REC-1.json",
  "agent_label": "YOUR AGENT",
  "agent": "Claude Code, recorded on MIA's demo data",
@@ -54,7 +54,10 @@
   }
  ],
  "finding": "The cause is PR #212, \"paywall: preselect the annual trial plan\"",
- "close": "Caveat: the data stops at the Oct 1 pull",
+ "close": "Caveats: the data stops at the Oct 1 pull; revenue counts only events with an exchange rate",
+ "close_from": {
+  "revenue counts only events with an exchange rate": "Events in currencies the ECB doesn't publish are left out"
+ },
  "server": "your server",
  "builtins": [
   "project memory",

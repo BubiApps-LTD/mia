@@ -188,6 +188,25 @@ def test_loop_frame_zero_is_the_complete_finding():
     assert 'immediateRender:false' in script
 
 
+def test_the_loop_caption_says_revenue_leaves_out_events_without_a_rate():
+    """P25.19: the loop shows Google Play revenue from REC-1's query, which leaves out events without an ECB
+    rate; its caption carries the answer's own sentence on that, at rest on frame 0 and back before the seam."""
+    import re
+    limit = "Events in currencies the ECB doesn't publish are left out."
+    texts = [c['text'] for c in CAPTIONS['loop']]
+    assert limit in texts, texts
+    assert all(c['source'] == 'REC-1' for c in CAPTIONS['loop'])
+    cap = re.search(r'<div id="loop-c" class="clip"[^>]*data-caption="REC-1"><p id="([\w-]+)" class="cap">(.*?)</p>',
+                    LOOP, re.S)
+    assert cap and f'>{video.esc(limit)}</span>' in cap.group(2), 'the limit is not in the loop caption block'
+    script = LOOP.split('const tl = gsap.timeline({ paused: true });')[1]
+    tweens = re.findall(rf'tl\.fromTo\("#{cap.group(1)}",\{{opacity:(\d)', script)
+    assert tweens == ['1', '0'], tweens  # on screen at frame 0, out, and back again before the seam
+    assert video.caption_problems(REPO, video.FILES['loop'], LOOP) == []
+    planted = LOOP.replace(video.esc(limit), 'Events without a rate are counted at par.', 1)
+    assert planted != LOOP and video.caption_problems(REPO, video.FILES['loop'], planted)
+
+
 def test_the_renders_keep_their_rules():
     have = [k for k in ('film', 'loop') if os.path.isfile(os.path.join(REPO, video.RENDERS[k]))]
     if not have:

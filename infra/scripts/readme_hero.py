@@ -207,6 +207,7 @@ def delivered(text):
     return re.sub(r'^\s*<\?xml[^>]*\?>\s*', '', text).strip()
 
 
+RATE_LIMIT = 'only events with an exchange rate'
 NUM = re.compile(r'\d[\d,.]*\d|\d')
 MARKUP = re.compile(r'\*\*|`')
 
@@ -223,9 +224,17 @@ def copy_source_problems(copy, said):
     for s in copy.get('agent_from', []):
         if s not in norm:
             out.append(f'agent source {s!r} is not in the transcript')
-    close = copy['close'].split(': ', 1)[-1]
-    if close not in norm:
-        out.append(f'close line {copy["close"]!r} is not in the transcript')
+    # the close is the answer's caveats: each clause verbatim, or a short form backed by its own transcript line
+    backing = copy.get('close_from', {})
+    for clause in copy['close'].split(': ', 1)[-1].split('; '):
+        line = backing.get(clause)
+        if line is None and clause not in norm:
+            out.append(f'close line {clause!r} is not in the transcript')
+        elif line is not None and line not in norm:
+            out.append(f'close line {clause!r} cites {line!r}, which is not in the transcript')
+    # P25.19: REC-1's revenue query leaves out events without a rate; the hero says so beside the pull date
+    if not any(RATE_LIMIT in clause for clause in copy['close'].split('; ')):
+        out.append(f'the close does not say that revenue counts only events with an exchange rate ({RATE_LIMIT!r})')
     for s in copy.get('read_from', []):
         if s not in norm:
             out.append(f'read line source {s!r} is not in the transcript')
@@ -556,7 +565,7 @@ def desktop(cfg, theme):
         b.append(doc.text(IX, y + i * 24, [(ln, '', False)], IW, 'rd'))
     y += (len(rl) - 1) * 24 + 16
     parts = []
-    EH, EP = 38, 50
+    EH, EP = 38, 47  # P25.19: three px less between rows makes room for the two-clause close
     for k, e in enumerate(c['evidence']):
         yy = y + k * EP
         vbox = measure(e['value'], size['evv'], True) * (1 + HEADROOM)
@@ -574,7 +583,10 @@ def desktop(cfg, theme):
         fd.append(doc.text(IX + 20, y + 28 + i * 34, [(ln, '', True)], IW - 20, 'fd'))
     parts.append(('fd', ''.join(fd), FIND_T))
     y += len(fl) * 34 + 26
-    parts.append(('cl', doc.text(IX, y, [(c['close'], '', False)], IW, 'cl'), CLOSE_T))
+    cls = wrap(c['close'], size['cl'], False, IW)
+    parts.append(('cl', ''.join(doc.text(IX, y + i * 22, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls)),
+                  CLOSE_T))
+    y += (len(cls) - 1) * 22
     if y + 18 > CY1:
         raise SystemExit(f'readme_hero: the card overflows at {y}')
 
