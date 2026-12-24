@@ -299,6 +299,9 @@ def test_scn_time_to_first_answer(
     connection = created["connection_id"]
     found = _ok(agent.call("connection_discover", {"project": DEMO_PROJECT, "connection": connection}))
     [part] = [p for p in found["parts"] if p["selector_value"] == RC_PROJECT]
+    # P24.30: the key's passed test already bound the RevenueCat project it reaches to its owner project, so
+    # the agent's add finds it there and changes nothing (P24 review r2)
+    assert part["project_id"] == DEMO_PROJECT, part
     bound = _ok(
         agent.call(
             "bindings_set",
@@ -311,7 +314,10 @@ def test_scn_time_to_first_answer(
             },
         )
     )
-    assert bound["changed"] is True, bound
+    assert bound["changed"] is False, bound
+    assert {(b["selector_type"], b["selector_value"], b["method"]) for b in bound["bindings"]} == {
+        (part["selector_type"], RC_PROJECT, "auto")
+    }, bound
     assert _ok(agent.call("setup_step", {"step": "complete"}))["state"]["completed"] is True
 
     # the setup-principal token dies with setup; the client's helper runs again on the 401 (no human action)
