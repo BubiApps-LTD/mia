@@ -7,7 +7,7 @@ import type {
   UnassignedList,
   WarehousePublish,
 } from "@/api/client";
-import { aheadText, ageText, localTitle } from "@/lib/time";
+import { aheadText, ageText, localTitle, utcDay } from "@/lib/time";
 import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
 
 /**
@@ -353,13 +353,6 @@ export function startsSoon(at: string, now: Date = new Date()): boolean {
   return new Date(at).getTime() - now.getTime() <= MINUTE;
 }
 
-/** "Oct 30, 2026" for a source date ("2026-10-30"): the newest day the warehouse covers. */
-export function dayText(day: string): string {
-  const [year, month, date] = day.slice(0, 10).split("-");
-  const name = MONTHS[Number(month) - 1] ?? month ?? "";
-  return `${name} ${String(Number(date))}, ${year ?? ""}`;
-}
-
 /**
  * The one sync line shown wherever a connection appears (P13.18, V-01), or `null` when the credential
  * itself is the problem (no credential, not tested, rejected, expired): the status badge says that.
@@ -368,7 +361,7 @@ export function dayText(day: string): string {
  * - first sync planned: "Starts 2026-12-23 15:20 UTC (in about 20 min)"; queued: "Starts in a moment" (the badge
  *   says "First sync queued", R-25); none planned: "Waiting for first sync" or "Paused…";
  * - running: "Syncing… 1 of 2 data feeds";
- * - data: "Data through Oct 30, 2026 · last sync 12 min ago · next sync 2026-12-23 15:20 UTC (in about 3 h)", or
+ * - data: "Data through 2026-10-30 · last sync 12 min ago · next sync 2026-12-23 15:20 UTC (in about 3 h)", or
  *   "· syncing now" while a sync runs.
  */
 export function syncLine(
@@ -429,7 +422,7 @@ export function syncLine(
   const upcoming = scheduled === null ? null : nextRunText(scheduled, now);
   const last = sync.incremental?.last_success_at ?? c.last_sync_at;
   const parts: string[] = [];
-  if (sync.covered_through !== null) parts.push(`Data through ${dayText(sync.covered_through)}`);
+  if (sync.covered_through !== null) parts.push(`Data through ${utcDay(sync.covered_through)}`);
   if (last !== null) parts.push(`last sync ${ageText(last, now)}`);
   if (syncFailed(sync)) {
     parts.push(
@@ -503,20 +496,6 @@ export function kindText(level: ConnectionSummary["level"]): string {
 }
 
 const MINUTE = 60_000;
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
 
 /**
  * The projects a connection serves (P13.25, R-03): a project-only connection belongs to its owner

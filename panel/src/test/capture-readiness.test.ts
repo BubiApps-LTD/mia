@@ -297,6 +297,34 @@ describe("capture readiness rewrite (R-05)", () => {
     expect(runs[10]).toMatchObject({ status: "failed", finished_at: "2026-11-05T13:30:00Z" });
   });
 
+  // P24.57 (INDIE-15, XF-10): MIA never schedules a not-scheduled feed, so the capture invents no sync
+  // or run for it, and a done run reports how many rows it read
+  it("available: a not-scheduled feed has no sync and no run; every done run has rows", () => {
+    const input = detail() as Record<string, unknown>;
+    input["streams"] = [
+      stream("customers"),
+      { ...stream("subscriptions"), not_scheduled: "comes with the nightly customers scan" },
+      stream("products"),
+    ];
+    const fake: Fake = { tested: new Set(["conn-rc"]), sources: new Map(), readiness: "available" };
+    const out = mirror(input, fake, CLOCK) as {
+      streams: { name: string; last_success_at: string | null }[];
+      recent_runs: { stream: string; status: string; rows: number | null }[];
+    };
+    expect(out.streams.map((s) => [s.name, s.last_success_at])).toEqual([
+      ["customers", "2026-11-05T13:48:00.000Z"],
+      ["subscriptions", null],
+      ["products", "2026-11-05T13:48:00.000Z"],
+    ]);
+    expect(out.recent_runs.map((r) => r.stream)).toEqual(["customers", "products"]);
+    for (const run of out.recent_runs.filter((r) => r.status === "done")) {
+      expect(run.rows).not.toBeNull();
+      expect(run.rows).toBeGreaterThan(0);
+    }
+    const running = mirror(input, { ...fake, readiness: "running" }, CLOCK) as typeof out;
+    expect(running.streams[1]?.last_success_at).toBeNull();
+  });
+
   it("running clears the waiting part too; queued keeps the backend's runs", () => {
     const input = detail() as Record<string, unknown>;
     (input["connection"] as { sync: Record<string, unknown> }).sync["waiting_for"] = "binding";

@@ -115,23 +115,17 @@ export function syncEveryHours(every: string): number | null {
   return seconds === null || seconds % 3600 !== 0 ? null : seconds / 3600;
 }
 
-/** "3h" → "3 hours", "1h" → "1 hour", "1d" → "24 hours": "Sync every" in a sentence. */
-export function hoursText(every: string): string {
-  const hours = syncEveryHours(every);
-  if (hours === null) return scheduleText(every).toLowerCase();
-  return hours === 1 ? "1 hour" : `${String(hours)} hours`;
-}
-
 /**
  * A feed's effective schedule and why (P11.57, ADR-0038): "Every 3 hours" following "Sync every", longer
  * because of the feed's freshness floor, its own setting, or once a day after the source publishes it.
+ * P24.57: the reason names the feed's own cap once ("At most daily for this feed"); the Sync every help
+ * line states the rule, so no row repeats the connection's interval.
  */
 export function intervalText(
   stream: Pick<
     StreamInfo,
     "effective_every" | "interval_reason" | "min_every" | "publication_time" | "publication_tz"
   >,
-  syncEvery: string,
   now: Date = new Date(),
 ): { schedule: string; reason: string } {
   const time = stream.publication_time ?? null;
@@ -144,12 +138,12 @@ export function intervalText(
     case "publication":
       return {
         schedule,
-        reason: `Sync every is ${hoursText(syncEvery)}, but the source publishes this feed once a day`,
+        reason: "The source publishes it once a day",
       };
     case "freshness_floor":
       return {
         schedule,
-        reason: `Sync every is ${hoursText(syncEvery)}, but MIA pulls this feed at most ${scheduleText(stream.min_every).toLowerCase()}`,
+        reason: `At most ${scheduleText(stream.min_every).toLowerCase()} for this feed`,
       };
     case "sync_every":
       return { schedule, reason: "Follows Sync every" };

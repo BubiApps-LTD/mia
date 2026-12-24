@@ -81,13 +81,15 @@ const NO_BACKFILL = { total: 0, done: 0, failed: 0, pending: 0 };
 /**
  * The data feed rows of a connection's detail for a readiness: queued, every feed on waits in the queue;
  * running, the first feed is done (the header's "1 of N"), the second runs, the rest wait; available,
- * every feed on synced 12 minutes ago. Feeds that are off stay off.
+ * every feed on synced 12 minutes ago. Feeds that are off stay off. P24.57: a feed MIA never schedules
+ * (`not_scheduled`) has no sync of its own, so it keeps `last_success_at` null in every readiness.
  */
 export function streamsOf(readiness: Readiness, streams: readonly Json[], clock: Date): Json[] {
   const synced = new Date(clock.getTime() - 12 * MINUTE).toISOString();
   let on = 0;
   return streams.map((stream) => {
     if (stream["enabled"] !== true) return stream;
+    if (stream["not_scheduled"] != null) return { ...stream, last_success_at: null };
     const index = on++;
     const base = { ...stream, backfill: NO_BACKFILL };
     if (readiness === "available") return { ...base, activity: "idle", last_success_at: synced };
@@ -106,6 +108,8 @@ const RUNS_LIMIT = 10;
  * ago, and one failed run per open sync error at its failure time; newest first, at most 10.
  * P24.56: as the backend's `recent_runs`, the newest 10 runs plus every open error's failed run that is
  * not among them, so a failure older than 10 done runs stays listed.
+ * P24.57: a feed MIA never schedules gets no run, and a done run reports a row count as the backend's
+ * runs do since P24.18 (a fixed, made-up count per feed).
  */
 export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): Json[] {
   const synced = new Date(clock.getTime() - 12 * MINUTE).toISOString();
@@ -124,8 +128,8 @@ export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): 
       rows: null,
     }));
   const done = streams
-    .filter((s) => s["enabled"] === true)
-    .map((s) => ({
+    .filter((s) => s["enabled"] === true && s["not_scheduled"] == null)
+    .map((s, index) => ({
       stream: s["name"],
       kind: "pull",
       status: "done",
@@ -135,7 +139,7 @@ export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): 
       window_end: null,
       error: null,
       error_kind: null,
-      rows: null,
+      rows: 120 + 37 * index,
     }));
   const at = (run: Json) => Date.parse(String(run["finished_at"]));
   const newest = [...failed, ...done].sort((a, b) => at(b) - at(a)).slice(0, RUNS_LIMIT);

@@ -1154,7 +1154,7 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                       </TableCell>
                     )}
                     <TableCell className="px-3" data-feed-interval="">
-                      <FeedInterval stream={s} syncEvery={c.sync_every} />
+                      {s.not_scheduled == null ? <FeedInterval stream={s} /> : "—"}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -1199,9 +1199,12 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   );
 }
 
-/** A feed's effective schedule and, under it, why (P11.57): Sync every, its floor, its own, publication. */
-function FeedInterval({ stream, syncEvery }: { stream: StreamInfo; syncEvery: string }) {
-  const { schedule, reason } = intervalText(stream, syncEvery);
+/**
+ * A feed's effective schedule and, under it, why (P11.57): Sync every, its floor, its own, publication.
+ * A feed MIA never schedules (`not_scheduled`) shows "—" instead (P24.57).
+ */
+function FeedInterval({ stream }: { stream: StreamInfo }) {
+  const { schedule, reason } = intervalText(stream);
   return (
     <>
       <span className="block">{schedule}</span>

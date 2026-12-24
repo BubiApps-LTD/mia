@@ -42,7 +42,6 @@ import {
   connectionHealth,
   connectionProjects,
   dataState,
-  dayText,
   firstSyncLine,
   firstSyncText,
   historyLine,
@@ -533,7 +532,7 @@ describe("connections", () => {
       // P13.18: the data state, never a bare "Connected"; the newest day and the next run in one line
       expect(ex.querySelector("[data-health]")).toHaveTextContent("Data available");
       expect(ex.querySelector("[data-sync-line]")).toHaveTextContent(
-        /^Data through Oct 30, 2026 · last sync 1 h ago · next sync 2026-10-31 18:00 UTC \(in about 6 h\)$/,
+        /^Data through 2026-10-30 · last sync 1 h ago · next sync 2026-10-31 18:00 UTC \(in about 6 h\)$/,
       );
       expect(ex.querySelector("[data-sync-line]")).toHaveAttribute(
         "title",
@@ -970,15 +969,38 @@ describe("connections", () => {
     const cell = (feed: RegExp) =>
       within(table).getByRole("row", { name: feed }).querySelector("[data-feed-interval]")
         ?.textContent;
-    expect(cell(/Sales \(daily\)/)).toBe(
-      "Daily after 12:00 UTCSync every is 3 hours, but the source publishes this feed once a day",
-    );
-    expect(cell(/Audiences/)).toBe(
-      "Every 12 hoursSync every is 3 hours, but MIA pulls this feed at most every 12 hours",
-    );
+    expect(cell(/Sales \(daily\)/)).toBe("Daily after 12:00 UTCThe source publishes it once a day");
+    expect(cell(/Audiences/)).toBe("Every 12 hoursAt most every 12 hours for this feed");
     expect(cell(/Events/)).toBe("Every 3 hoursFollows Sync every");
     expect(cell(/Campaigns/)).toBe("Every 2 daysSet for this feed");
+    // P24.57: the connection's interval is stated once, in the Sync every help line, never per row
+    for (const c of table.querySelectorAll("[data-feed-interval]")) {
+      expect(c.textContent).not.toContain("Sync every is");
+    }
     await expectAccessible();
+  });
+
+  // P24.57 (INDIE-15, OPS-10): a feed MIA never schedules has no schedule beside "Not scheduled"
+  it("shows no schedule for a feed that is not scheduled", async () => {
+    const server = new FakeConnections();
+    server.streams = [
+      {
+        ...stream("subscriptions", "1d", NO_BACKFILL),
+        interval_reason: "freshness_floor",
+        not_scheduled: "comes with the nightly customers scan",
+      },
+      { ...stream("customers", "1d", NO_BACKFILL), interval_reason: "freshness_floor" },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const row = (feed: RegExp) => within(table).getByRole("row", { name: feed });
+    expect(row(/Subscriptions/).querySelector("[data-feed-interval]")?.textContent).toBe("—");
+    expect(row(/Subscriptions/).querySelector("[data-feed-status]")).toHaveTextContent(
+      "Not scheduled: comes with the nightly customers scan",
+    );
+    expect(row(/Customers/).querySelector("[data-feed-interval]")?.textContent).toBe(
+      "DailyAt most daily for this feed",
+    );
   });
 
   it("names the publication time zone the way the browser shows it", () => {
@@ -995,12 +1017,11 @@ describe("connections", () => {
           publication_time: "12:00",
           publication_tz: "America/Los_Angeles",
         },
-        "1d",
         winter,
       ),
     ).toEqual({
       schedule: "Daily after 12:00 PST",
-      reason: "Sync every is 24 hours, but the source publishes this feed once a day",
+      reason: "The source publishes it once a day",
     });
   });
 
@@ -2419,11 +2440,11 @@ describe("data readiness (P13.18)", () => {
     };
     const line = syncLine(ready, now);
     expect(line?.text).toMatch(
-      /^Data through Oct 30, 2026 · last sync 12 min ago · next sync 2026-10-31 15:00 UTC \(in about 3 h\)$/,
+      /^Data through 2026-10-30 · last sync 12 min ago · next sync 2026-10-31 15:00 UTC \(in about 3 h\)$/,
     );
     expect(line?.title).toBe("Your time: 2026-10-31 15:00 GMT");
     expect(syncLine({ ...ready, sync: { ...ready.sync, activity: "running" } }, now)?.text).toBe(
-      "Data through Oct 30, 2026 · last sync 12 min ago · syncing now",
+      "Data through 2026-10-30 · last sync 12 min ago · syncing now",
     );
     // the credential is the problem: the badge says so, no sync line
     expect(syncLine({ ...verified, credential_set: false }, now)).toBeNull();
@@ -2434,7 +2455,6 @@ describe("data readiness (P13.18)", () => {
   it("says when a run is due and which day the data reaches", () => {
     expect(nextRunText("2026-10-31T11:59:00Z", now).text).toBe("any moment now");
     expect(nextRunText("2026-11-02T12:00:00Z", now).text).toMatch(/\(in about 2 days\)$/);
-    expect(dayText("2026-10-30")).toBe("Oct 30, 2026");
     expect(firstSyncText(undefined)).toBe("Checking when the first sync starts…");
     expect(firstSyncText(IDLE)).toBe("No first sync is planned yet: use Sync now to start it.");
     expect(firstSyncText({ ...IDLE, activity: "queued" })).toBe(

@@ -176,7 +176,7 @@ def test_revenuecat_reasons_read_field_names_only() -> None:
         "subscription_transactions",
         "customer_events",
     ):
-        assert not_plannable(rc, stream, key_only) == "written by the nightly customers scan"
+        assert not_plannable(rc, stream, key_only) == "comes with the nightly customers scan"
     for stream in ("customers", "charts", "offerings"):
         assert not_plannable(rc, stream, key_only) is None
     assert not_plannable(object(), "anything", key_only) is None  # no hook: every stream is plannable
