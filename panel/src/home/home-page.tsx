@@ -104,28 +104,10 @@ function RowLink({ row }: { row: NeedsYouRow }) {
 
 function NeedsYouSection({ needs }: { needs: ReturnType<typeof useNeedsYou> }) {
   const queryClient = useQueryClient();
-  let body;
-  if (needs.failed.length > 0) {
-    body = (
-      <ErrorState
-        title="Part of Needs you did not load"
-        message={`Not loaded: ${needs.failed.join(", ")}. The rest of Home still works.`}
-        failedAt={needs.failedAt}
-        onRetry={() => {
-          void queryClient.refetchQueries({ type: "active" });
-        }}
-      />
-    );
-  } else if (!needs.complete) {
-    body = <LoadingState label="what needs you" />;
-  } else if (needs.rows.length === 0) {
-    body = (
-      <p className="text-sm text-muted-foreground">
-        Nothing needs you. New approvals, failing keys and held memory edits appear here first.
-      </p>
-    );
-  } else {
-    body = (
+  // P24 review r1: a failed read names what did not load above the rows that did, so one failed read
+  // (the token list, say) does not hide a pending ad change and its review link
+  const list =
+    needs.rows.length === 0 ? null : (
       <ol aria-label="Needs you" className="divide-y divide-border">
         {needs.rows.map((row) => (
           <li key={row.key} className="flex items-start justify-between gap-3 py-2">
@@ -145,6 +127,31 @@ function NeedsYouSection({ needs }: { needs: ReturnType<typeof useNeedsYou> }) {
         ))}
       </ol>
     );
+  let body;
+  if (needs.failed.length > 0) {
+    body = (
+      <>
+        <ErrorState
+          title="Part of Needs you did not load"
+          message={`Not loaded: ${needs.failed.join(", ")}. The rest of Home still works.`}
+          failedAt={needs.failedAt}
+          onRetry={() => {
+            void queryClient.refetchQueries({ type: "active" });
+          }}
+        />
+        {list}
+      </>
+    );
+  } else if (!needs.complete) {
+    body = <LoadingState label="what needs you" />;
+  } else if (needs.rows.length === 0) {
+    body = (
+      <p className="text-sm text-muted-foreground">
+        Nothing needs you. New approvals, failing keys and held memory edits appear here first.
+      </p>
+    );
+  } else {
+    body = list;
   }
   return (
     <section aria-labelledby="home-needs-you" className={SECTION}>

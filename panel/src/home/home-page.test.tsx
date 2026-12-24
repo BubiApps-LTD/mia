@@ -487,6 +487,32 @@ function backupAgo(hours: number): { modified_at: string } {
   return { modified_at: new Date(Date.now() - hours * 3_600_000).toISOString() };
 }
 
+describe("Needs you keeps what loaded when one read fails (P24 review r1)", () => {
+  it("still lists a pending ad change and its review link when only the token list fails", async () => {
+    const server = busyInstall();
+    server.broken.add("/api/mcp");
+    renderHome(server);
+    expect(
+      await screen.findByText(
+        "Not loaded: access tokens. The rest of Home still works.",
+        {},
+        { timeout: 15_000 },
+      ),
+    ).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Needs you" });
+    const ads = within(list)
+      .getAllByRole("listitem")
+      .filter((r) => r.textContent.includes("Ad change waits for your approval"));
+    expect(ads).toHaveLength(3);
+    expect(within(ads[0] as HTMLElement).getByRole("link", { name: /^Review/ })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/^\/actions\/p-\d$/),
+    );
+    expect(screen.getByTestId("home-headline")).toHaveTextContent("Part of Home did not load.");
+    expect(screen.queryByText(/^Nothing needs you\./)).toBeNull();
+  });
+});
+
 describe("Home's System line (P24.38)", () => {
   it("names what to check: two-factor sign-in off and no local backup yet", async () => {
     const server = busyInstall();
