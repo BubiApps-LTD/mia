@@ -26,7 +26,9 @@ committed transcript; this script adds the header: the client, model, MCP config
 hash and truths version are those of the demo inside the image of the container that served the session (its
 id, kept when the session starts, not the name `mia`, which a later recording may have given to a fresh
 container); a capture is refused when that container is gone or when they differ from the work tree's (an
-image built before the demo changed: rebuild `mia:dev`).
+image built before the demo changed: rebuild `mia:dev`), and when the binding changed while the capture ran
+(another recorder recorded the session again). A second `record NAME` while one runs is refused (a lock per
+recording in the raw folder).
 
 Order: REC-0 starts a fresh container and sets MIA up with the demo pinned to end on DEMO_END; REC-1, REC-2,
 REC-5, REC-6 and REC-3 (its conversation one first) use that instance with the agent REC-0 allowed; REC-4
@@ -40,6 +42,8 @@ Usage: record_sessions.py record NAME [NAME ...]    record and capture (REC-0 fi
        record_sessions.py stop                      remove the recorder's own container and its volumes
 """
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import subprocess
@@ -439,7 +443,27 @@ def approve_notes(name, project):
     log_event(name, {'kind': 'human', 'text': 'approved the decision note on MIA\'s Memory page'})
 
 
+@contextlib.contextmanager
+def recording_lock(name):
+    """One recorder per recording at a time: a second `record NAME` while one runs would rewrite NAME's raw
+    stream and its container binding under the first one's capture. Refused, never waited for."""
+    os.makedirs(RAW, exist_ok=True)
+    with open(raw(name, 'lock'), 'w', encoding='utf-8') as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise SystemExit(f'record_sessions: {name} is already being recorded by another record_sessions; '
+                             'nothing was written: wait for it to end') from None
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def capture(name, prompts, server_shown, token, events_first=()):
+    # the binding is read with the stream and must be unchanged after the demo check: another recorder that
+    # recorded the session again in between bound it to its own container, whose demo is not this stream's
+    bound = served_by(name)
     with open(raw(name, 'jsonl'), encoding='utf-8') as f:
         lines = f.readlines()
     events = list(events_first)
@@ -455,7 +479,10 @@ def capture(name, prompts, server_shown, token, events_first=()):
         start_at = min(e['t'] for e in first)
     t = sr.transcript_from_stream(lines, prompts, start=start_at, events=events)
     demo_hash, truths = sr.media().demo_hash(REPO), sr.media().truths_version(REPO)
-    ran_on = image_demo(served_by(name))
+    ran_on = image_demo(bound)
+    if served_by(name) != bound:
+        raise SystemExit(f'record_sessions: {name} was recorded again while this capture ran (its container '
+                         'binding changed); nothing was written: record it again')
     if ran_on != (demo_hash, truths):
         raise SystemExit(f'record_sessions: {name} ran on the demo in the {IMAGE} image (hash {ran_on[0]}, '
                          f'truths {ran_on[1]}), not on the work tree\'s (hash {demo_hash}, truths {truths}); '
@@ -598,7 +625,8 @@ def main(argv=None):
     for name in a.names:
         if name not in sr.RECS:
             ap.error(f'unknown recording {name}')
-        record(name)
+        with recording_lock(name):
+            record(name)
     return 0
 
 

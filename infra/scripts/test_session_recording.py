@@ -527,6 +527,55 @@ def test_the_demo_check_is_bound_to_the_container_that_served_the_session():
     assert 'bind_container(name)' in run_turns, 'run_turns binds the session to its container'
 
 
+def test_a_capture_refuses_a_binding_that_changed_after_its_stream_was_read():
+    """P25 review r1: two recorders at once. A reads REC-1's stream, then B records REC-1 again on a fresh
+    container and writes its id to the same raw binding; A must not check its old stream against B's container
+    (that would pass old answers under the current demo). The binding is read with the stream and must be the
+    same after the demo check; a second recorder of the same name is refused while one runs."""
+    import record_sessions as rs
+    media = sr.media()
+    current = (media.demo_hash(sr.REPO), media.truths_version(sr.REPO))
+    old, new = '0123456789ab', 'fedcba987654'
+    keep = sr.transcript_from_stream
+
+    def b_records_again(*args, **kw):  # A has read its stream; B now binds REC-1 to its fresh container
+        with open(rs.raw('REC-1', rs.SERVED_BY), 'w', encoding='utf-8') as f:
+            f.write(new)
+        return keep(*args, **kw)
+    asked = []
+    with tempfile.TemporaryDirectory() as d:
+        sr.transcript_from_stream = b_records_again
+        try:
+            _capture_rec1(rs, d, lambda cid: asked.append(cid) or (current if cid == new else ('stale', 0)),
+                          served_by=old)
+            raise AssertionError(f'captured an old stream on the container {asked} bound after it was read')
+        except SystemExit as e:
+            assert 'record' in str(e) and 'again' in str(e), e
+        finally:
+            sr.transcript_from_stream = keep
+        assert not os.path.exists(os.path.join(d, sr.RECORDINGS, 'REC-1.json')), 'nothing is written'
+        assert new not in asked, asked
+
+    with tempfile.TemporaryDirectory() as d:
+        raw_dir, rs.RAW = rs.RAW, d
+        try:
+            with rs.recording_lock('REC-1'):
+                try:
+                    with rs.recording_lock('REC-1'):
+                        raise AssertionError('two recorders hold REC-1 at once')
+                except SystemExit as e:
+                    assert 'already' in str(e), e
+                with rs.recording_lock('REC-2'):
+                    pass  # another recording is not blocked
+            with rs.recording_lock('REC-1'):
+                pass  # released when the first recorder ends
+        finally:
+            rs.RAW = raw_dir
+    source = open(rs.__file__, encoding='utf-8').read()
+    main = source.split('def main(')[1]
+    assert 'recording_lock(name)' in main, 'record runs under the per-recording lock'
+
+
 def test_rec4_takes_its_token_from_the_single_use_reveal_page():
     t = _rec('REC-4')
     assert 'never a helper token' not in _found(t, 'REC-4'), _found(t, 'REC-4')
