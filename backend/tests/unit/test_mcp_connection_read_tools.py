@@ -284,6 +284,96 @@ async def test_connection_get_returns_recent_runs(site: TestClient) -> None:
     assert [r["stream"] for r in other["recent_runs"]] == ["s02", "s01", "s00"]  # B's own runs only
 
 
+# --- P24.56: an open sync error keeps its failed run in recent_runs ----------------------------------------
+
+
+def _job(engine: Engine, connection: str, key: str, **values: Any) -> None:
+    from sqlalchemy import insert
+
+    from mia.state.schema import jobs
+
+    row = {"source_id": connection, "priority": 10, "attempts": 1, "dedupe_key": f"{connection}:{key}"}
+    row.update(values)
+    row.setdefault("not_before", row["started_at"])
+    row.setdefault("created_at", row["started_at"])
+    with engine.begin() as conn:
+        conn.execute(insert(jobs), [row])
+
+
+async def test_an_open_sync_error_keeps_its_failed_run_in_recent_runs(site: TestClient) -> None:
+    from datetime import timedelta
+
+    from mia.scheduler.model import to_text
+
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    args = {"project": PROJECT_A, "connection": RC_A}
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    failed_at = to_text(today.replace(hour=13, minute=30))
+    cycle_at = to_text(today.replace(hour=13, minute=48))
+    window = {"window_start": "2026-11-01", "window_end": "2026-11-07"}
+    gap_fill = {"kind": "gap_fill", "stream": "transactions", **window}
+    _job(
+        engine,
+        RC_A,
+        "gap",
+        **gap_fill,
+        status="failed",
+        started_at=failed_at,
+        finished_at=failed_at,
+        error="503 from the API",
+        error_kind="transient",
+    )
+    # a later scheduled cycle: 11 good pulls of other feeds, all newer than the failure
+    for n in range(11):
+        _job(
+            engine,
+            RC_A,
+            f"cycle{n}",
+            kind="pull",
+            stream=f"feed{n:02d}",
+            status="done",
+            started_at=cycle_at,
+            finished_at=cycle_at,
+        )
+    # another connection's open failure, never served for RC_A (U-09)
+    _job(
+        engine,
+        RC_B,
+        "gap",
+        **gap_fill,
+        status="failed",
+        started_at=failed_at,
+        finished_at=failed_at,
+        error="503 from the API",
+        error_kind="transient",
+    )
+
+    got = await _data(site, ONLY_A, "connection_get", args)
+    assert [e["resolved_at"] for e in got["errors"]] == [None]  # the error is open
+    runs = got["recent_runs"]
+    # the newest 10 started jobs (RECENT_RUNS) plus the open error's failed run, oldest, last
+    assert len(runs) == 11
+    assert [r["status"] for r in runs] == ["done"] * 10 + ["failed"]
+    assert (runs[-1]["kind"], runs[-1]["stream"]) == ("gap_fill", "transactions")
+    assert runs[-1]["finished_at"].endswith("T13:30:00Z")
+    panel = site.get(f"/api/connections/{RC_A}").json()["recent_runs"]
+    assert [(r["kind"], r["status"]) for r in panel] == [(r["kind"], r["status"]) for r in runs]
+
+    # a covering good gap fill resolves it: the newest 10 runs only, the failure gone from the history
+    fixed_at = to_text(today.replace(hour=14))
+    _job(engine, RC_A, "gap-ok", **gap_fill, status="done", started_at=fixed_at, finished_at=fixed_at)
+    got = await _data(site, ONLY_A, "connection_get", args)
+    assert [e["resolved_at"] is not None for e in got["errors"]] == [True]
+    runs = got["recent_runs"]
+    assert len(runs) == 10
+    assert all(r["status"] == "done" for r in runs)
+    assert runs[0]["kind"] == "gap_fill"
+
+    # B's own failure is B's: listed only on B
+    other = await _data(site, ALL, "connection_get", {"project": PROJECT_B, "connection": RC_B})
+    assert [(r["kind"], r["status"]) for r in other["recent_runs"]] == [("gap_fill", "failed")]
+
+
 # --- P24.55: available_in_this_version, the same over MCP as in the panel --------------------------------
 
 

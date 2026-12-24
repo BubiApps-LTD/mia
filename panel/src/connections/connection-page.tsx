@@ -3,6 +3,7 @@
 import { Link } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
+  CircleXIcon,
   FolderInputIcon,
   LogInIcon,
   PlugZapIcon,
@@ -150,6 +151,7 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
               <div className="flex flex-wrap items-center gap-2">
                 <KindBadge level={c.level} />
                 <HealthBadge connection={c} />
+                <OpenErrorsChip errors={detail.errors} />
                 <SyncLine connection={c} />
               </div>
             </div>
@@ -257,7 +259,7 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
   // before the lane reports one, the newest the data feed rows show (P13.31)
   const lastSync =
     c.sync.incremental?.last_success_at ?? newestFeedSync(detail.streams) ?? c.last_sync_at;
-  const items: { term: string; value: string; title?: string }[] = [
+  const items: { term: string; value: string; title?: string; tone?: string }[] = [
     // P13.31: before an OAuth sign-in the key itself is not the point; "Never expires" misled
     c.needs_sign_in
       ? { term: "Sign-in", value: "Needed" }
@@ -302,6 +304,7 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
           : detail.errors.length === 0
             ? "No sync errors"
             : "No open sync errors",
+      ...(failures > 0 ? { tone: "text-destructive" } : {}),
     });
   }
   return (
@@ -312,10 +315,32 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
       {items.map((item) => (
         <div key={item.term} className="space-y-0.5">
           <dt className="text-muted-foreground">{item.term}</dt>
-          <dd {...(item.title === undefined ? {} : { title: item.title })}>{item.value}</dd>
+          <dd
+            {...(item.title === undefined ? {} : { title: item.title })}
+            {...(item.tone === undefined ? {} : { className: item.tone })}
+          >
+            {item.value}
+          </dd>
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * P24.56 (INDIE-04, OPS-10): beside "Data available" in the header, a red chip that says how many sync
+ * errors are open and links to the Sync errors section; nothing when none is open. Counts only (U-01).
+ */
+function OpenErrorsChip({ errors }: { errors: ConnectionDetail["errors"] }) {
+  const open = errors.filter((e) => e.resolved_at === null).length;
+  if (open === 0) return null;
+  return (
+    <Badge asChild variant="destructive">
+      <a href="#sync-errors">
+        <CircleXIcon aria-hidden="true" />
+        {`${String(open)} open sync ${open === 1 ? "error" : "errors"}`}
+      </a>
+    </Badge>
   );
 }
 
@@ -1300,6 +1325,7 @@ function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
     <>
       {open.length === 0 ? null : (
         <section
+          id="sync-errors"
           className="space-y-3 rounded-md border border-destructive p-4"
           aria-labelledby="connection-errors"
         >

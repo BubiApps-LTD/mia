@@ -1291,6 +1291,81 @@ describe("connections", () => {
     expect(rowsCells[1]).toHaveTextContent(/^3$/);
   });
 
+  it("says '1 open sync error' in the header, links to the section and keeps the failed run (P24.56)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "active";
+    server.errors = [
+      {
+        stream: "insights_daily",
+        kind: "gap_fill",
+        window_start: "2026-06-09",
+        window_end: "2026-06-09",
+        failed_at: "2026-12-09T13:30:00Z",
+        error: "500 report not ready",
+        error_kind: "pull",
+        resolved_at: null,
+      },
+    ];
+    server.runs = [
+      {
+        stream: "campaigns",
+        kind: "pull",
+        status: "done",
+        window_start: null,
+        window_end: null,
+        started_at: "2026-12-09T13:48:00Z",
+        finished_at: "2026-12-09T13:48:10Z",
+        error_kind: null,
+        error: null,
+        rows: 2,
+      },
+      {
+        stream: "insights_daily",
+        kind: "gap_fill",
+        status: "failed",
+        window_start: "2026-06-09",
+        window_end: "2026-06-09",
+        started_at: "2026-12-09T13:29:00Z",
+        finished_at: "2026-12-09T13:30:00Z",
+        error_kind: "pull",
+        error: "500 report not ready",
+        rows: null,
+      },
+    ];
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const chip = screen.getByRole("link", { name: "1 open sync error" });
+    expect(chip).toHaveAttribute("href", "#sync-errors");
+    expect(document.getElementById("sync-errors")).toHaveTextContent("500 report not ready");
+    const summary = within(screen.getByLabelText("Status summary"));
+    expect(summary.getByText("1 open error")).toHaveClass("text-destructive");
+    const table = within(screen.getByRole("region", { name: "Recent runs" })).getByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.some((row) => row.textContent.includes("Failed"))).toBe(true);
+    await expectAccessible();
+    view.unmount();
+
+    // two open errors: the plural; none open: no chip
+    server.errors = [
+      ...server.errors,
+      ...server.errors.map((e) => ({
+        ...e,
+        stream: "campaigns",
+        failed_at: "2026-12-09T13:00:00Z",
+      })),
+    ];
+    const two = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getByRole("link", { name: "2 open sync errors" })).toBeInTheDocument();
+    two.unmount();
+    server.errors = server.errors.map((e) => ({ ...e, resolved_at: "2026-12-09T14:00:00Z" }));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.queryByRole("link", { name: /open sync error/ })).toBeNull();
+    expect(screen.getByText("No open sync errors")).not.toHaveClass("text-destructive");
+  });
+
   it("lists open sync errors first and folds resolved ones with a badge and time (P15)", async () => {
     const server = new FakeConnections();
     server.credential = { token: "x" };

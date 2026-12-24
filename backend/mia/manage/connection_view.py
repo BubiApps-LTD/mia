@@ -360,7 +360,8 @@ class ConnectionDetail(_Body):
     streams: list[StreamInfo]
     errors: list[ErrorInfo]
     recent_runs: list[RunInfo] = Field(default_factory=list)
-    """The connection's last ``RECENT_RUNS`` started jobs, newest first (P24.05)."""
+    """The connection's last ``RECENT_RUNS`` started jobs plus the failed run of every open sync error not
+    among them, newest first (P24.05, P24.56)."""
 
 
 # --- builders ---------------------------------------------------------------------------------------------
@@ -712,7 +713,10 @@ def connection_detail(view: ConnectionView, connection_id: str) -> ConnectionDet
                 error=_run_error(r.error),
                 rows=r.rows,
             )
-            for r in streams_store.recent_runs(connection_id)
+            for r in streams_store.recent_runs(
+                connection_id,
+                include=frozenset(e.job_id for e in activity.errors if e.resolved_at is None and e.job_id),
+            )
         ],
     )
 

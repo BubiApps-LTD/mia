@@ -522,30 +522,41 @@ class ConnectionStreamStore:
                 out.setdefault(r.connection_id, set()).add((r.source, r.account_id))
         return {k: frozenset(v) for k, v in out.items()}
 
-    def recent_runs(self, connection_id: str, limit: int = RECENT_RUNS) -> tuple[JobRun, ...]:
-        """The newest ``limit`` started jobs of the connection (running, done or failed), newest first by
-        finish (a running job by start); one indexed read, bounded by ``limit`` (P24.05)."""
+    def recent_runs(
+        self, connection_id: str, limit: int = RECENT_RUNS, include: frozenset[int] = frozenset()
+    ) -> tuple[JobRun, ...]:
+        """The newest ``limit`` started jobs of the connection (running, done or failed) plus every started
+        job of ``include`` not already among them, newest first by finish (a running job by start).
+
+        ``include`` carries the job ids of the connection's open sync errors (P24.56): a failed run stays in
+        the run history after a later cycle of ``limit`` or more good runs. Bounded by ``limit`` plus the
+        include set (itself capped by ``OPEN_ERRORS``); a job of another connection is never read (U-09)."""
         j = jobs.c
         moment = func.coalesce(j.finished_at, j.started_at)
+        columns = (
+            j.job_id,
+            j.stream,
+            j.kind,
+            j.status,
+            j.window_start,
+            j.window_end,
+            j.started_at,
+            j.finished_at,
+            j.error_kind,
+            j.error,
+            j.row_count,
+        )
+        mine = (j.source_id == connection_id, j.started_at.is_not(None))
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                select(
-                    j.job_id,
-                    j.stream,
-                    j.kind,
-                    j.status,
-                    j.window_start,
-                    j.window_end,
-                    j.started_at,
-                    j.finished_at,
-                    j.error_kind,
-                    j.error,
-                    j.row_count,
-                )
-                .where(j.source_id == connection_id, j.started_at.is_not(None))
-                .order_by(moment.desc(), j.job_id.desc())
-                .limit(limit)
-            ).all()
+            rows = list(
+                conn.execute(
+                    select(*columns).where(*mine).order_by(moment.desc(), j.job_id.desc()).limit(limit)
+                ).all()
+            )
+            missing = set(include) - {int(r.job_id) for r in rows}
+            if missing:
+                rows += conn.execute(select(*columns).where(*mine, j.job_id.in_(sorted(missing)))).all()
+        rows.sort(key=lambda r: (r.finished_at or r.started_at, int(r.job_id)), reverse=True)
         return tuple(
             JobRun(
                 job_id=int(r.job_id),

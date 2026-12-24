@@ -104,6 +104,8 @@ const RUNS_LIMIT = 10;
  * P24.31 (INDIE-07, OPS-01): the recent runs of an "available" connection, so a capture never shows
  * "No runs yet" beside a recent sync and an open error: one done pull per feed that is on, 12 minutes
  * ago, and one failed run per open sync error at its failure time; newest first, at most 10.
+ * P24.56: as the backend's `recent_runs`, the newest 10 runs plus every open error's failed run that is
+ * not among them, so a failure older than 10 done runs stays listed.
  */
 export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): Json[] {
   const synced = new Date(clock.getTime() - 12 * MINUTE).toISOString();
@@ -136,7 +138,9 @@ export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): 
       rows: null,
     }));
   const at = (run: Json) => Date.parse(String(run["finished_at"]));
-  return [...failed, ...done].sort((a, b) => at(b) - at(a)).slice(0, RUNS_LIMIT);
+  const newest = [...failed, ...done].sort((a, b) => at(b) - at(a)).slice(0, RUNS_LIMIT);
+  const older = failed.filter((run) => !newest.includes(run));
+  return [...newest, ...older];
 }
 
 /** A JSON value with every tested connection's status and data readiness shown as the fake left them. */

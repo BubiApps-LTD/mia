@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 500,972 bytes, about 166,991 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 501,248 bytes, about 167,083 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -7539,7 +7539,7 @@ Context cost: `tools/list`: 500,972 bytes, about 166,991 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
+        "description": "The connection's last 10 started runs plus the failed run of every open sync error not among them (P24.56), newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -9021,7 +9021,7 @@ Context cost: `tools/list`: 500,972 bytes, about 166,991 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
+        "description": "The connection's last 10 started runs plus the failed run of every open sync error not among them (P24.56), newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -10307,7 +10307,7 @@ Context cost: `tools/list`: 500,972 bytes, about 166,991 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
+        "description": "The connection's last 10 started runs plus the failed run of every open sync error not among them (P24.56), newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
@@ -27693,7 +27693,7 @@ Context cost: `tools/list`: 500,972 bytes, about 166,991 tokens (measured 2026-1
         "description": "The auth recovery state (P16.05)."
       },
       "recent_runs": {
-        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
+        "description": "The connection's last 10 started runs plus the failed run of every open sync error not among them (P24.56), newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted) and rows: the source-reported row count of the pulls the run recorded (P24.18; null when unknown). No raw error bodies.",
         "items": {
           "$ref": "#/$defs/RunInfo"
         },
