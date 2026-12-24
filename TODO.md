@@ -37,7 +37,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P21 | DONE | Agent-first setup | — (phase review r0: no findings, K2 PASS; P21.06 done with the smoke measurement; P21.09–P21.14 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | review follow-up open: P23.09 (one-letter uppercase extensions .C, .H, .R, .S in the name scan); done so far (P23.01–P23.08 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page, the hashed forbidden-name scan and filling marks under the MIA mark, ECB and GitHub tiles in the site grid, the name scan matching file-name stems) |
-| P24 | IN_PROGRESS | Panel console | P24.78–P24.91 (product fixes from the clean-install walkthrough) and the review follow-ups P24.71–P24.77; P24.08 waits for ⏸M43 (the owner decides the judge gate); P24.22–P24.70 done ([notes](docs/todo/status-notes.md#p24)) |
+| P24 | IN_PROGRESS | Panel console | P24.79–P24.91 (product fixes from the clean-install walkthrough; P24.78 done) and the review follow-ups P24.71–P24.77; P24.08 waits for ⏸M43 (the owner decides the judge gate); P24.22–P24.70 done ([notes](docs/todo/status-notes.md#p24)) |
 | P25 | IN_PROGRESS | README, media, docs and discoverability | P25.22, P25.23, then P25.24–P25.37 (README, hero, recordings and logo fixes from the walkthrough and the judges; P25.20 and P25.21 merged into P25.34); P25.10 waits for ⏸M43 ([notes](docs/todo/status-notes.md#p25)) |
 
 ## Next task
