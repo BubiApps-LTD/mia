@@ -188,6 +188,9 @@ class FakeReview {
   readFailure: { status: number; body: unknown } | null = null;
   // the held-writes read answers this error instead of the queue
   proposalsFailure: { status: number; body: unknown } | null = null;
+  // the next held-writes read answers this error once; the reads after it wait for `proposalsHold`
+  proposalsFailOnce: { status: number; body: unknown } | null = null;
+  proposalsHold: Promise<void> | null = null;
 
   client() {
     return createApiClient({
@@ -219,6 +222,13 @@ class FakeReview {
     if (path === "/api/actions") return json({ pending_approval: 0, proposals: [] });
     if (path === "/api/connections") return json([]);
     if (path === "/api/projects/p-1/memory") return json(this.overview);
+    if (path === "/api/projects/p-1/memory/proposals" && this.proposalsFailOnce !== null) {
+      const once = this.proposalsFailOnce;
+      this.proposalsFailOnce = null;
+      return json(once.body, once.status);
+    }
+    if (path === "/api/projects/p-1/memory/proposals" && this.proposalsHold !== null)
+      await this.proposalsHold;
     if (path === "/api/projects/p-1/memory/proposals" && this.proposalsFailure !== null)
       return json(this.proposalsFailure.body, this.proposalsFailure.status);
     if (path === "/api/projects/p-1/memory/proposals")
@@ -1167,6 +1177,57 @@ describe("Memory review queue", () => {
     expect(within(form).getByRole("button", { name: "Approve my version" })).toBeEnabled();
     expect(screen.queryByText("The memory store is not available.")).toBeNull();
     await expectAccessible(document.body);
+  });
+
+  it("approval stays off while the failed post-midnight read retries (P19.32)", async () => {
+    // the queue is read at 23:59 UTC on 2026-12-22; the read after midnight answers 503 and its retry
+    // is still on the way: the query keeps yesterday's queue and a success state meanwhile
+    vi.useFakeTimers({ now: new Date("2026-12-22T23:59:00Z"), shouldAdvanceTime: true });
+    const fake = new FakeReview();
+    const held = (verified: string, due: string) =>
+      proposal("mem-7", {
+        verified_at: "2026-12-20",
+        current_verified_at: "2026-06-01",
+        review_by: "2027-03-20",
+        current_review_by: "2026-08-30",
+        owner_verified_at: verified,
+        owner_review_by: due,
+      });
+    fake.proposals = [held("2026-12-22", "2027-03-22")];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const form = await card(/Change to Ads/);
+    fireEvent.click(within(form).getByRole("button", { name: "Edit and approve" }));
+    expect(within(form).getByRole("button", { name: "Approve my version" })).toBeEnabled();
+    let release = () => {};
+    fake.proposalsHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.proposalsFailOnce = {
+      status: 503,
+      body: { detail: "The memory store is not available." },
+    };
+    fake.proposals = [held("2026-12-23", "2027-03-23")];
+    act(() => {
+      vi.advanceTimersByTime(2 * 60 * 1000);
+    });
+    expect(await screen.findByText("The memory store is not available.")).toBeInTheDocument();
+    const save = within(form).getByRole("button", { name: "Approve my version" });
+    expect(save).toBeDisabled();
+    expect(within(form).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
+      "Facts checked: 2026-06-01 → 2026-12-22",
+    );
+    fireEvent.click(save);
+    expect(fake.sent.some((s) => s.path.endsWith("/proposals/mem-7/approve"))).toBe(false);
+    // the retry answers with today's queue: approval comes back with today's dates
+    fake.proposalsHold = null;
+    release();
+    await waitFor(() => {
+      expect(within(form).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
+        "Facts checked: 2026-06-01 → 2026-12-23",
+      );
+    });
+    expect(within(form).getByRole("button", { name: "Approve my version" })).toBeEnabled();
+    expect(screen.queryByText("The memory store is not available.")).toBeNull();
   });
 
   it("a failed refetch turns plain approval off until Retry reads the queue (P19.31)", async () => {

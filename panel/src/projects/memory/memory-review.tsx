@@ -64,6 +64,9 @@ export function MemoryReview({
   const unconfirmed = overview.notes.filter((n) => n.flags.some((f) => CONFIRM_FLAGS.has(f)));
   const stale = overview.notes.filter((n) => n.flags.includes("stale"));
   const held = proposals.data?.proposals ?? [];
+  // P19.32: while a failed read retries, TanStack Query keeps the older queue in a success state; a
+  // failure count above zero counts as unread too, so the error shows and approval stays off meanwhile
+  const unread = proposals.isError || proposals.failureCount > 0;
   const empty =
     proposals.data !== undefined &&
     held.length === 0 &&
@@ -83,10 +86,10 @@ export function MemoryReview({
           <>
             {/* P19.31: a failed refetch keeps the older queue on screen, but its dates may be
                 yesterday's: the error shows and every approval stays off until a read succeeds */}
-            {proposals.isError ? (
+            {unread ? (
               <ErrorState
                 title="The held agent writes could not be read again"
-                error={proposals.error}
+                error={proposals.error ?? proposals.failureReason}
                 failedAt={proposals.errorUpdatedAt}
                 onRetry={() => void proposals.refetch()}
               />
@@ -95,12 +98,7 @@ export function MemoryReview({
               <p className="text-sm text-muted-foreground">No agent write waits for you.</p>
             ) : (
               held.map((p) => (
-                <HeldWrite
-                  key={p.proposal_id}
-                  projectId={projectId}
-                  proposal={p}
-                  unread={proposals.isError}
-                />
+                <HeldWrite key={p.proposal_id} projectId={projectId} proposal={p} unread={unread} />
               ))
             )}
           </>
