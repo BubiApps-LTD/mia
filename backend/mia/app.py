@@ -118,7 +118,14 @@ from mia.state.settings import dispatch_limits, public_url, read_deny
 from mia.state.setup import mark_master_key_generated, setup_completed
 from mia.supervisor import QueryWorkerSupervisor
 from mia.upgrade import check_for_update, models_changed, prepare_startup
-from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
+from mia.vault import (
+    MASTER_KEY_PATH_ENV,
+    REDACTOR,
+    Vault,
+    install_log_redaction,
+    load_master_key,
+    preflight_master_key,
+)
 from mia.vault import master_key_path as configured_master_key_path
 from mia.warehouse.publish_state import PUBLISH_BACKOFF, PublishDeferredError
 from mia.warehouse.publisher import Publisher
@@ -239,6 +246,10 @@ def create_app(
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     configure_logging()  # P11.48: quiet httpx/httpcore and format stderr with UTC time, level and logger
+    key_path = master_key_path if master_key_path is not None else configured_master_key_path()
+    # P24.78: a key file uid 10001 cannot read stops here, before any other startup line, with one log
+    # line and exit 78 (EX_CONFIG): no traceback, and the restart after the chown starts MIA.
+    preflight_master_key(key_path)
     raise_nofile()  # P11.29: before the query worker is spawned, so it inherits the raised limit
     proxies = (
         parse_trusted_proxies(trusted_proxies)
@@ -247,7 +258,6 @@ def create_app(
     )
     local_origin()  # P20.03 (S-09): a MIA_LOCAL_URL that is not a plain-http loopback origin stops startup
     try_demo()  # P21.02: a MIA_TRY other than demo or empty stops startup
-    key_path = master_key_path if master_key_path is not None else configured_master_key_path()
     app_state: dict[str, Engine] = {}
     # P10.01: OAuth access tokens (bound to the public URL's /mcp resource) next to the panel bearer tokens.
     verifier = OAuthTokenVerifier(

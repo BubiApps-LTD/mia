@@ -52,6 +52,19 @@ class MasterKeyError(RuntimeError):
     """The master key is missing, unreadable or malformed (the message never contains key material)."""
 
 
+class MasterKeyUnreadable(MasterKeyError):  # noqa: N818 - names the state (P24.78)
+    """The key file exists but this process may not read it (EACCES/EPERM, P24.78).
+
+    Carries the path, the file's owner uid and permission bits from its stat; never key material.
+    """
+
+    def __init__(self, path: Path, owner_uid: int, mode: int, reason: str) -> None:
+        super().__init__(f"cannot read the master key file {path}: {reason}")
+        self.path = path
+        self.owner_uid = owner_uid
+        self.mode = stat.S_IMODE(mode)
+
+
 class MasterKeySource(enum.StrEnum):
     FILE = "file"
     GENERATED = "generated"
@@ -160,22 +173,77 @@ def master_key_path(
     return locations.volume_path
 
 
-def read_key_file(path: Path) -> MasterKey:
+def _read_regular(path: Path) -> tuple[bytes, int]:
+    """Stat and read a key file; a permission refusal raises :class:`MasterKeyUnreadable`."""
     try:
-        mode = path.stat().st_mode
+        st = path.stat()
     except OSError as exc:
         raise MasterKeyError(f"cannot read the master key file {path}: {exc.strerror}") from None
+    mode = st.st_mode
     if not stat.S_ISREG(mode):
         raise MasterKeyError(f"the master key path {path} is not a regular file")
     try:
         data = path.read_bytes()
+    except PermissionError as exc:
+        raise MasterKeyUnreadable(path, st.st_uid, mode, exc.strerror or "Permission denied") from None
     except OSError as exc:
         raise MasterKeyError(f"cannot read the master key file {path}: {exc.strerror}") from None
+    return data, mode
+
+
+def read_key_file(path: Path) -> MasterKey:
+    data, mode = _read_regular(path)
     if stat.S_IMODE(mode) & 0o077:
         log.warning("master key file %s is accessible to group or others; use mode 0400", path)
     if len(data) != KEY_BYTES:
         raise MasterKeyError(f"the master key file {path} must hold exactly {KEY_BYTES} raw bytes")
     return MasterKey(data)
+
+
+def unreadable_key_line(exc: MasterKeyUnreadable, location: KeyLocation, version: str) -> str:
+    """The one startup line for a key file uid 10001 cannot read: file, owner, mode and the chown to run.
+
+    The image tag is the pinned compose default ``ghcr.io/bubiapps-ltd/mia:<version>`` (P24.78).
+    """
+    head = (
+        f"MIA cannot start: it runs as uid {RUNTIME_UID} and cannot read the master key file {exc.path} "
+        f"(owner uid {exc.owner_uid}, mode {exc.mode:04o})."
+    )
+    image = f"ghcr.io/bubiapps-ltd/mia:{version}"
+    ids = f"{RUNTIME_UID}:{RUNTIME_UID}"
+    if location is KeyLocation.SECRET_FILE:
+        return (
+            f"{head} In the folder of compose.yaml run: docker run --rm --user 0:0 --network none "
+            f'--entrypoint chown -v "$PWD/{KEY_FILE_NAME}:/k" {image} {ids} /k '
+            f"(or: sudo chown {ids} {KEY_FILE_NAME}). MIA starts on its next restart."
+        )
+    if location is KeyLocation.VOLUME:
+        keys_dir = exc.path.parent
+        return (
+            f"{head} Run: docker run --rm --user 0:0 --network none --entrypoint chown "
+            f"-v mia-keys:{keys_dir} {image} {ids} {exc.path}. MIA starts on its next restart."
+        )
+    return f"{head} Run: chown {ids} {exc.path}"
+
+
+def preflight_master_key(path: Path, *, locations: KeyLocations = DEFAULT_LOCATIONS) -> None:
+    """Stop the process with one line when the key file exists but cannot be read (P24.78).
+
+    Logs the line once at CRITICAL with no traceback and raises ``SystemExit(78)`` (EX_CONFIG), so uvicorn's
+    ``--factory`` exits before the lifespan. A missing file and every other key error are left to the
+    lifespan's :func:`load_master_key`.
+    """
+    from mia import __version__
+
+    if not (path.exists() or path.is_symlink()):
+        return
+    try:
+        _read_regular(path)
+    except MasterKeyUnreadable as exc:
+        log.critical("%s", unreadable_key_line(exc, locations.location_of(path), __version__))
+        raise SystemExit(78) from None
+    except MasterKeyError:
+        return
 
 
 def write_key_file(path: Path, key: MasterKey) -> None:

@@ -2,13 +2,19 @@
 
 """Acceptance test for P1.01: the app loads the master key on startup, generating it on first start."""
 
+import base64
+import logging
+import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from mia import __version__
 from mia.app import MASTER_KEY_PATH_ENV, create_app
-from mia.vault import MasterKeyError, MasterKeySource
+from mia.vault import KeyLocations, MasterKeyError, MasterKeySource, preflight_master_key
 
 
 async def test_first_start_generates_the_key_file_and_second_start_reads_it(tmp_path: Path) -> None:
@@ -47,3 +53,128 @@ async def test_malformed_key_file_stops_startup(tmp_path: Path) -> None:
     with pytest.raises(MasterKeyError):
         async with app.router.lifespan_context(app):
             pass
+
+
+# P24.78: a key file uid 10001 cannot read stops MIA with one line naming file, owner, uid 10001 and the
+# chown command; no traceback, and the next restart picks up the fix.
+
+KEY = bytes(range(32))
+
+
+def _deny_reads(monkeypatch: pytest.MonkeyPatch, denied: Path) -> None:
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self == denied:
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+
+def _key_file(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(KEY)
+    path.chmod(0o400)
+    return path
+
+
+def _owner_and_mode(path: Path) -> tuple[int, str]:
+    st = path.stat()
+    return st.st_uid, f"{stat.S_IMODE(st.st_mode):04o}"
+
+
+def _no_key_material(text: str) -> None:
+    assert KEY.hex() not in text
+    assert base64.b64encode(KEY).decode() not in text
+    assert base64.urlsafe_b64encode(KEY).decode() not in text
+
+
+def test_unreadable_key_file_stops_with_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _key_file(tmp_path / "mia_master_key")
+    uid, mode = _owner_and_mode(path)
+    _deny_reads(monkeypatch, path)
+    with caplog.at_level(logging.DEBUG), pytest.raises(SystemExit) as stopped:
+        create_app(master_key_path=path, data_dir=tmp_path / "data")
+    assert stopped.value.code == 78
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.levelno == logging.CRITICAL
+    assert record.exc_info is None
+    assert record.getMessage() == (
+        f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {path} "
+        f"(owner uid {uid}, mode {mode}). Run: chown 10001:10001 {path}"
+    )
+    _no_key_material(record.getMessage())
+
+
+def test_unreadable_secret_file_and_key_volume_name_the_docker_chown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = _key_file(tmp_path / "run" / "secrets" / "mia_master_key")
+    volume = _key_file(tmp_path / "keys" / "mia_master_key")
+    locations = KeyLocations(secret_path=secret, keys_dir=volume.parent, is_mount=lambda _p: True)
+    image = f"ghcr.io/bubiapps-ltd/mia:{__version__}"
+    expected = {}
+    s_uid, s_mode = _owner_and_mode(secret)
+    expected[secret] = (
+        f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {secret} "
+        f"(owner uid {s_uid}, mode {s_mode}). In the folder of compose.yaml run: docker run --rm --user 0:0 "
+        f'--network none --entrypoint chown -v "$PWD/mia_master_key:/k" {image} 10001:10001 /k '
+        "(or: sudo chown 10001:10001 mia_master_key). MIA starts on its next restart."
+    )
+    v_uid, v_mode = _owner_and_mode(volume)
+    expected[volume] = (
+        f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {volume} "
+        f"(owner uid {v_uid}, mode {v_mode}). Run: docker run --rm --user 0:0 --network none "
+        f"--entrypoint chown -v mia-keys:{volume.parent} {image} 10001:10001 {volume}. "
+        "MIA starts on its next restart."
+    )
+    for path, line in expected.items():
+        caplog.clear()
+        with monkeypatch.context() as patch:
+            _deny_reads(patch, path)
+            with caplog.at_level(logging.DEBUG), pytest.raises(SystemExit) as stopped:
+                preflight_master_key(path, locations=locations)
+        assert stopped.value.code == 78
+        assert [r.getMessage() for r in caplog.records] == [line]
+        assert caplog.records[0].exc_info is None
+        _no_key_material(line)
+
+
+def test_a_readable_key_passes_the_preflight_and_starts(tmp_path: Path) -> None:
+    path = _key_file(tmp_path / "mia_master_key")
+    preflight_master_key(path)  # the restart after the chown: no stop
+    app = create_app(master_key_path=path, data_dir=tmp_path / "data")
+    assert app is not None
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode 000 file")
+def test_unreadable_key_uvicorn_prints_no_traceback(tmp_path: Path) -> None:
+    path = _key_file(tmp_path / "mia_master_key")
+    path.chmod(0o000)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MIA_")}
+    env.update(
+        MIA_MASTER_KEY_PATH=str(path),
+        MIA_DATA_DIR=str(tmp_path / "data"),
+    )
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "uvicorn", "mia.app:create_app", "--factory", "--port", "0"],
+            env=env,
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    finally:
+        path.chmod(0o400)
+    assert done.returncode == 78, done.stderr
+    assert "Traceback" not in done.stderr
+    assert "Traceback" not in done.stdout
+    lines = [ln for ln in (done.stderr + done.stdout).splitlines() if "uid 10001" in ln and "chown" in ln]
+    assert len(lines) == 1, done.stderr
+    _no_key_material(done.stderr + done.stdout)

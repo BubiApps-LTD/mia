@@ -25,9 +25,12 @@ from mia.vault.master import (
     MasterKey,
     MasterKeyError,
     MasterKeySource,
+    MasterKeyUnreadable,
     load_master_key,
     master_key_path,
+    preflight_master_key,
     read_key_file,
+    unreadable_key_line,
     write_key_file,
 )
 from mia.vault.redact import REDACTED, REDACTOR, Redactor, install_log_redaction, uninstall_log_redaction
@@ -47,6 +50,7 @@ __all__ = [
     "MasterKey",
     "MasterKeyError",
     "MasterKeySource",
+    "MasterKeyUnreadable",
     "MemoryRecordStore",
     "RecordStore",
     "Redactor",
@@ -59,9 +63,11 @@ __all__ = [
     "load_master_key",
     "master_key_path",
     "open_record",
+    "preflight_master_key",
     "read_key_file",
     "seal",
     "uninstall_log_redaction",
+    "unreadable_key_line",
     "unwrap_data_key",
     "write_key_file",
 ]

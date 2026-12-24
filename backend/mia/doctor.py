@@ -47,10 +47,12 @@ from mia.vault import (
     REDACTOR,
     KeyLocations,
     MasterKeyError,
+    MasterKeyUnreadable,
     Redactor,
     VaultError,
     load_master_key,
     open_record,
+    unreadable_key_line,
 )
 from mia.vault.master import DEFAULT_LOCATIONS
 from mia.warehouse import WarehouseState, inspect_warehouse
@@ -229,6 +231,9 @@ def check_master_key(
 ) -> Check:
     try:
         loaded = load_master_key(key_path, environ=environ, create=False, locations=locations)
+    except MasterKeyUnreadable as exc:  # P24.78: the same line the start logs
+        line = unreadable_key_line(exc, locations.location_of(key_path), __version__)
+        return Check("master key", Status.FAIL, line)
     except MasterKeyError as exc:
         return Check("master key", Status.FAIL, str(exc))
     # P21.01: the source (secret file, key volume, environment, key file), never key material.

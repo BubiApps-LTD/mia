@@ -9,6 +9,7 @@ held stream and a stream whose newest pull failed warn, naming the stream.
 """
 
 import json
+import stat
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -151,3 +152,28 @@ def test_the_ports_row_names_mia_local_url_first(tmp_path: Path) -> None:
     )
     ports = next(c for c in report.checks if c.name == "ports")
     assert ports.detail.startswith("panel address 127.0.0.1:9000")
+
+
+def test_the_key_check_shows_the_startup_line_for_an_unreadable_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P24.78: `mia doctor` and `system_doctor` name the same file, owner, uid 10001 and chown as the start
+    key = tmp_path / "mia_master_key"
+    key.write_bytes(bytes(32))
+    key.chmod(0o400)
+    st = key.stat()
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self == key:
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    report = run_doctor(tmp_path / "data", key, environ={}, clock_probe=lambda: True, proc=tmp_path)
+    check = next(c for c in report.checks if c.name == "master key")
+    assert check.status is Status.FAIL
+    assert check.detail == (
+        f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {key} "
+        f"(owner uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o}). Run: chown 10001:10001 {key}"
+    )
