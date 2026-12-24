@@ -432,6 +432,13 @@ class GuardrailPlatform(BaseModel):
     constraints: list[str] = Field(description="Fixed platform rules (code, not settings).")
     actions: list[ActionToggle] = Field(description="Action types with entity kinds, support and enablement.")
     accounts: list[GuardrailAccount] = Field(description="This project's connections of the platform.")
+    connectable: bool = Field(
+        description="MIA can connect this platform in this version; false: no real account to write to."
+    )
+    demo: bool = Field(
+        description="Every account of the platform is a demo connection: approved changes go to MIA's demo "
+        "sandbox, never to a real account."
+    )
 
 
 class GuardrailsGetResult(_Out):
@@ -922,6 +929,8 @@ class ActionToolService:
                     for a in p.accounts
                     if a.connection_id in mine
                 ],
+                connectable=p.connectable,
+                demo=p.demo,
             )
             for p in full.platforms
         ]

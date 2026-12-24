@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 494,179 bytes, about 164,727 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 494,883 bytes, about 164,961 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -12091,13 +12091,25 @@ Context cost: `tools/list`: 494,179 bytes, about 164,727 tokens (measured 2026-1
             },
             "title": "Accounts",
             "type": "array"
+          },
+          "connectable": {
+            "description": "MIA can connect this platform in this version; false: no real account to write to.",
+            "title": "Connectable",
+            "type": "boolean"
+          },
+          "demo": {
+            "description": "Every account of the platform is a demo connection: approved changes go to MIA's demo sandbox, never to a real account.",
+            "title": "Demo",
+            "type": "boolean"
           }
         },
         "required": [
           "platform",
           "constraints",
           "actions",
-          "accounts"
+          "accounts",
+          "connectable",
+          "demo"
         ],
         "title": "GuardrailPlatform",
         "type": "object"
@@ -12683,13 +12695,25 @@ Context cost: `tools/list`: 494,179 bytes, about 164,727 tokens (measured 2026-1
             },
             "title": "Accounts",
             "type": "array"
+          },
+          "connectable": {
+            "description": "MIA can connect this platform in this version; false: no real account to write to.",
+            "title": "Connectable",
+            "type": "boolean"
+          },
+          "demo": {
+            "description": "Every account of the platform is a demo connection: approved changes go to MIA's demo sandbox, never to a real account.",
+            "title": "Demo",
+            "type": "boolean"
           }
         },
         "required": [
           "platform",
           "constraints",
           "actions",
-          "accounts"
+          "accounts",
+          "connectable",
+          "demo"
         ],
         "title": "GuardrailPlatform",
         "type": "object"

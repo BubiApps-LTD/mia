@@ -34,6 +34,9 @@ from mia.actions.guardrails import (
     Tightening,
 )
 from mia.actions.proposals import ProposalService
+from mia.connectors.base.card import syncs_on_schedule
+from mia.connectors.registry import connector_by_id
+from mia.state.demo import demo_connections
 from mia.state.part_names import PartName, PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.supervisor import NoGeneration, QueryError
@@ -104,6 +107,12 @@ class PlatformSettings(_Body):
     constraints: list[str]
     actions: list[ActionToggle]
     accounts: list[AccountInfo]
+    connectable: bool
+    """MIA can connect this platform in this version (its connector syncs on a schedule, P14.08); when
+    false the platform has no real account to write to (P24.43)."""
+    demo: bool
+    """Every account of the platform is a ``mia demo`` connection: approved changes go to MIA's in-process
+    demo sandbox, never to a real account (P24.43); false with no accounts."""
 
 
 class LimitInfo(_Body):
@@ -283,6 +292,15 @@ def _account_of(
     return synced[0] if alone and len(synced) == 1 else None
 
 
+def connectable(source: str) -> bool:
+    """Whether MIA can connect the ad platform ``source`` in this version: its shipped connector syncs on a
+    schedule (``syncs_on_schedule``, P14.08), the same rule the source catalog's card follows (P24.43)."""
+    try:
+        return syncs_on_schedule(connector_by_id(source))
+    except KeyError:
+        return False
+
+
 def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
     """The body of ``GET /api/actions/settings`` (``getWriteSettings``) and every ``PUT`` answer."""
     engine = service.guardrails().engine
@@ -290,6 +308,7 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
     snapshot = ProjectStore(engine).snapshot()
     names = PartNameStore(engine).all()
     campaigns = synced_campaigns(worker)
+    demo = demo_connections(engine)
     platforms = []
     for source in catalog.PLATFORMS:
         actions = [
@@ -333,6 +352,8 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
                 constraints=list(catalog.PLATFORM_CONSTRAINTS[source]),
                 actions=actions,
                 accounts=accounts,
+                connectable=connectable(source),
+                demo=bool(accounts) and all(a.connection_id in demo for a in accounts),
             )
         )
     every = GuardrailStore(engine).events()

@@ -48,6 +48,7 @@ from mia.actions.store import ProposalStore
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.manage.guardrails import SwitchChange, switch_history, write_settings
 from mia.state import open_state, state_path
+from mia.state.demo import mark_demo_connections
 from mia.state.projects import ProjectStore
 from mia.state.schema import proposal_actions
 from tests.unit.test_action_proposals import enable_writes
@@ -335,6 +336,37 @@ def test_the_master_switch_history_lists_every_switch_change_newest_first(site: 
     ]
     assert switch_history(site.rules.events()) == expected
     assert write_settings(site.service, None).switch_history == expected
+
+
+def test_the_settings_say_which_platforms_this_version_connects_and_which_run_on_the_demo(
+    site: Site, tmp_path: Path
+) -> None:
+    """P24.43 (GROWTH-07): Google Ads and Apple Ads can be connected and written to; Meta Ads and TikTok Ads
+    cannot in this version. ``demo`` is true only when every account of the platform is a ``mia demo``
+    connection, whose approved changes go to the in-process demo sandbox."""
+    empty = open_state(state_path(tmp_path / "empty"))
+    try:
+        fresh = ProposalService(lambda: empty, site.platform.live_read, lambda s, c: None, specs=SPECS)
+        platforms = {p.platform: p for p in write_settings(fresh, None).platforms}
+        assert {name: (p.connectable, p.demo, p.accounts) for name, p in platforms.items()} == {
+            "google_ads": (True, False, []),
+            "meta_ads": (False, False, []),
+            "apple_ads": (True, False, []),
+            "tiktok_ads": (False, False, []),
+        }
+    finally:
+        empty.dispose()
+
+    def meta() -> tuple[bool, bool, list[str]]:
+        found = next(p for p in write_settings(site.service, None).platforms if p.platform == "meta_ads")
+        return found.connectable, found.demo, [a.connection_id for a in found.accounts]
+
+    assert meta() == (False, False, [CONN])  # a real connection is never called a demo
+    mark_demo_connections(site.engine, [CONN])
+    assert meta() == (False, True, [CONN])
+    projects = ProjectStore(site.engine)
+    projects.add_connection("conn-meta-2", source="meta_ads", level="account", display_name="Z")
+    assert meta() == (False, False, [CONN, "conn-meta-2"])  # one real account: not every change is a demo
 
 
 # --- per-action limits --------------------------------------------------------------------------------------

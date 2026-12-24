@@ -7014,12 +7014,20 @@
             "title": "Actions",
             "type": "array"
           },
+          "connectable": {
+            "title": "Connectable",
+            "type": "boolean"
+          },
           "constraints": {
             "items": {
               "type": "string"
             },
             "title": "Constraints",
             "type": "array"
+          },
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
           },
           "platform": {
             "title": "Platform",
@@ -7030,7 +7038,9 @@
           "platform",
           "constraints",
           "actions",
-          "accounts"
+          "accounts",
+          "connectable",
+          "demo"
         ],
         "title": "PlatformSettings",
         "type": "object"

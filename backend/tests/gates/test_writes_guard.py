@@ -852,6 +852,19 @@ async def test_guardrails_over_mcp_only_tighten() -> None:
             "percent": False,
         }
         assert str(got["guardrails_page"]).endswith(page)
+        # P24.43: guardrails_get says what the panel body says about connecting and the demo sandbox
+        from mia.manage.guardrails import write_settings
+
+        body = write_settings(site.proposals, None)
+        assert [(p["platform"], p["connectable"], p["demo"]) for p in got["platforms"]] == [
+            (p.platform, p.connectable, p.demo) for p in body.platforms
+        ]
+        assert {p["platform"]: p["connectable"] for p in got["platforms"]} == {
+            "google_ads": True,
+            "meta_ads": False,
+            "apple_ads": True,
+            "tiktok_ads": False,
+        }
         assert "no admin scope" in await refused(
             reader, "guardrails_set", {"project": "p1", "change": {"setting": "master_switch", "on": False}}
         )

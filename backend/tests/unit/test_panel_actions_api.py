@@ -570,6 +570,22 @@ def test_an_assigned_account_is_used_when_discovery_never_ran(panel: Panel) -> N
     )
 
 
+def test_the_settings_body_says_which_platforms_can_be_connected_and_which_are_demo(panel: Panel) -> None:
+    """P24.43 (GROWTH-07): getWriteSettings names the platforms this version connects, and a platform whose
+    every account is a ``mia demo`` connection is marked demo (its changes go to the demo sandbox)."""
+    from mia.state.demo import mark_demo_connections
+
+    settings = panel.client.get("/api/actions/settings").json()
+    assert {p["platform"]: (p["connectable"], p["demo"]) for p in settings["platforms"]} == {
+        "google_ads": (True, False),
+        "meta_ads": (False, False),  # the fixture's Shared Meta is a real connection
+        "apple_ads": (True, False),
+        "tiktok_ads": (False, False),
+    }
+    mark_demo_connections(panel.engine, [CONN])
+    assert (_platform(panel, "meta_ads")["demo"], _platform(panel, "google_ads")["demo"]) == (True, False)
+
+
 def _platform(panel: Panel, platform: str) -> dict[str, Any]:
     settings = panel.client.get("/api/actions/settings").json()
     return next(p for p in settings["platforms"] if p["platform"] == platform)

@@ -83,6 +83,8 @@ function settings(): WriteSettings {
             campaigns: [{ campaign_id: "c1", name: "Run Club iOS" }],
           },
         ],
+        connectable: false,
+        demo: false,
       },
       {
         platform: "google_ads",
@@ -97,6 +99,8 @@ function settings(): WriteSettings {
           },
         ],
         accounts: [],
+        connectable: true,
+        demo: false,
       },
     ],
     limits: [
@@ -780,6 +784,44 @@ describe("Approvals page", () => {
       within(platforms).getByRole("link", { name: "Connect Google Ads to set its rules" }),
     ).toHaveAttribute("href", "/connections");
     expect(within(platforms).getByText("Built-in limits (always on)")).toBeInTheDocument();
+  });
+
+  it("says a platform MIA can't connect is not available and marks a demo platform's sandbox (P24.43)", async () => {
+    const server = new FakeActions();
+    server.settings.platforms.push({
+      platform: "tiktok_ads",
+      constraints: [],
+      actions: [],
+      accounts: [],
+      connectable: false,
+      demo: false,
+    });
+    const meta = server.settings.platforms.find((p) => p.platform === "meta_ads");
+    if (meta === undefined) throw new Error("fixture has Meta Ads");
+    meta.demo = true;
+    renderPanel(server, "/actions/guardrails");
+    const platforms = await screen.findByRole("list", { name: "Platforms" });
+    const tiktok = within(platforms)
+      .getAllByRole("listitem")
+      .find((item) => item.textContent.startsWith("TikTok Ads"));
+    expect(tiktok).toHaveTextContent(
+      /^TikTok Ads: not available in this version\. MIA can't connect it yet, so its rules can't be set\.$/,
+    );
+    expect(
+      within(platforms).queryByRole("link", { name: "Connect TikTok Ads to set its rules" }),
+    ).toBeNull();
+    expect(
+      within(platforms).getByRole("link", { name: "Connect Google Ads to set its rules" }),
+    ).toHaveAttribute("href", "/connections");
+    const group = within(platforms).getByRole("group", {
+      name: "Changes your agent may suggest for Meta Ads",
+    });
+    expect(
+      within(group).getByText(
+        "Demo connection: approved changes go to MIA's demo sandbox, never to a real Meta Ads account.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(platforms).queryByText(/never to a real Google Ads account/)).toBeNull();
   });
 
   it("labels the guardrails with units and saves every limit with one button (V-15, V-30, P13.23)", async () => {

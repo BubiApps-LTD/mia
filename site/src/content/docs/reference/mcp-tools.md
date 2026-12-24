@@ -13164,13 +13164,25 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             },
             "title": "Accounts",
             "type": "array"
+          },
+          "connectable": {
+            "description": "MIA can connect this platform in this version; false: no real account to write to.",
+            "title": "Connectable",
+            "type": "boolean"
+          },
+          "demo": {
+            "description": "Every account of the platform is a demo connection: approved changes go to MIA's demo sandbox, never to a real account.",
+            "title": "Demo",
+            "type": "boolean"
           }
         },
         "required": [
           "platform",
           "constraints",
           "actions",
-          "accounts"
+          "accounts",
+          "connectable",
+          "demo"
         ],
         "title": "GuardrailPlatform",
         "type": "object"
@@ -13790,13 +13802,25 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             },
             "title": "Accounts",
             "type": "array"
+          },
+          "connectable": {
+            "description": "MIA can connect this platform in this version; false: no real account to write to.",
+            "title": "Connectable",
+            "type": "boolean"
+          },
+          "demo": {
+            "description": "Every account of the platform is a demo connection: approved changes go to MIA's demo sandbox, never to a real account.",
+            "title": "Demo",
+            "type": "boolean"
           }
         },
         "required": [
           "platform",
           "constraints",
           "actions",
-          "accounts"
+          "accounts",
+          "connectable",
+          "demo"
         ],
         "title": "GuardrailPlatform",
         "type": "object"

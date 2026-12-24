@@ -423,6 +423,7 @@ The judges agreed on what holds: the panel asks only for decisions, keys and fix
   - backend/tests/unit/test_panel_actions_api.py (or test_guardrails.py): non-demo with no connections gives meta_ads and tiktok_ads connectable false and google_ads and apple_ads true; a demo install gives meta_ads accounts non-empty and demo true.
   - MCP guardrails test (the existing guardrails_get suite): platforms carry the same connectable and demo values as the panel body.
   - panel/src/actions/actions.test.tsx (next to line 665): meta_ads connectable false and no accounts shows 'Meta Ads: not available in this version' and no 'Connect Meta Ads to set its rules' link; google_ads keeps its link; demo true shows the sandbox line.
+- **As built (2026-12-24):** `connectable` reads `syncs_on_schedule` of the shipped registry connector (`mia.manage.guardrails.connectable`), so Guardrails and the source catalog's "Not syncing in this version" card follow one rule; `demo` is true only when the platform has accounts and every one is in `demo_connections`. The panel case lives in `panel/src/actions/actions.test.tsx` beside the Connections-link case.
 - **Accept:** infra/scripts/gate verify:task backend/tests/unit/test_panel_actions_api.py backend/tests/unit/test_guardrails.py backend/tests/gates/test_writes_guard.py (plus the mcp:parity, mcp:conformance, isolation:test, panel:security and panel steps)
 
 ### Round acceptance

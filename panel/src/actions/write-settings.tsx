@@ -275,6 +275,15 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   // A platform with no connection has nothing to change; one with a type still on keeps its switches,
   // so it can be turned off.
   if (platform.accounts.length === 0 && !platform.actions.some((a) => a.enabled)) {
+    // P24.43: a platform this version can't connect has no link to Connections, which would refuse it
+    if (!platform.connectable) {
+      return (
+        <li className="rounded-lg border border-border bg-card px-4 py-3 text-sm">
+          <span className="font-medium">{name}</span>: not available in this version. MIA can&apos;t
+          connect it yet, so its rules can&apos;t be set.
+        </li>
+      );
+    }
     return (
       <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3 text-sm">
         <span>
@@ -293,6 +302,12 @@ function Platform({ platform }: { platform: PlatformSettings }) {
         <h3 aria-hidden="true" className="font-semibold">
           Changes your agent may suggest for {name}
         </h3>
+        {platform.demo ? (
+          <p className="text-sm">
+            Demo connection: approved changes go to MIA&apos;s demo sandbox, never to a real {name}{" "}
+            account.
+          </p>
+        ) : null}
         <p className="text-sm text-muted-foreground">Each switch saves as soon as you flip it.</p>
         <ul className="space-y-2" aria-label={`${name} action types`}>
           {platform.actions.map((action) => (

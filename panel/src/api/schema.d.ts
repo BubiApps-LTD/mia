@@ -4636,8 +4636,12 @@ export interface components {
             accounts: components["schemas"]["AccountInfo"][];
             /** Actions */
             actions: components["schemas"]["ActionToggle"][];
+            /** Connectable */
+            connectable: boolean;
             /** Constraints */
             constraints: string[];
+            /** Demo */
+            demo: boolean;
             /** Platform */
             platform: string;
         };
