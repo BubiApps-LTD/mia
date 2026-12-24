@@ -49,38 +49,6 @@ const PERMISSION_ORDER: Permission[] = [
 ];
 const NAME_MAX = 80;
 
-/** A configuration block with a copy button; the region scrolls sideways and is reachable by keyboard. */
-export function CopyBlock({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <h4 className="font-medium">{label}</h4>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={`Copy the ${label} configuration`}
-          onClick={() => {
-            void navigator.clipboard.writeText(text).then(() => {
-              setCopied(true);
-            });
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <pre
-        tabIndex={0}
-        role="region"
-        aria-label={`${label} configuration`}
-        className="overflow-x-auto rounded-md bg-muted p-3 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        {text}
-      </pre>
-    </div>
-  );
-}
-
 /**
  * Create an MCP token: name, a preset or custom scopes, and all or selected projects. The panel MCP tab and
  * the setup wizard's step 8 use this same form and route (`POST /api/mcp/tokens`). It starts on the server's

@@ -763,10 +763,13 @@ describe("redirects and the frame outside the shell (P13.04)", () => {
     expect(password).toHaveAttribute("type", "password");
     expect(screen.getByRole("button", { name: "Sign in" })).toHaveClass("w-full");
     // P13.28 (R-22), P12.16: recovery guidance under the button names the real CLI command
-    expect(card).toHaveTextContent(
-      "Forgot your password? Reset it on the server: docker exec -it mia mia reset-password",
-    );
-    expect(within(card).getByText("docker exec -it mia mia reset-password").tagName).toBe("CODE");
+    expect(card).toHaveTextContent("Forgot your password? Reset it on the server:");
+    // P24.63: the command sits in the shared copy box below the sentence, never broken inside a word
+    const reset = within(card).getByRole("region", { name: "Reset command" });
+    expect(reset.tagName).toBe("PRE");
+    expect(reset.textContent).toBe("docker exec -it mia mia reset-password");
+    expect(reset).not.toHaveClass("break-all");
+    expect(within(card).getByRole("button", { name: "Copy Reset command" })).toBeInTheDocument();
     // the command must exist in the CLI; renaming or dropping it fails here
     const cli = readFileSync(resolve(process.cwd(), "../backend/mia/cli.py"), "utf8");
     expect(cli).toMatch(/add_parser\(\s*"reset-password"/);

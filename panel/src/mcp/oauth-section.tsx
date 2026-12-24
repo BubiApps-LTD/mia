@@ -12,11 +12,11 @@ import type {
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { OAUTH_QUERY_KEY, useOAuthSection } from "@/api/queries";
+import { CopySnippet } from "@/components/copy-snippet";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CopyBlock } from "@/mcp/token-flow";
 import { UtcTime } from "@/components/utc-time";
 
 const NAME_MAX = 100;
@@ -125,9 +125,9 @@ function IssuedClient({ issued }: { issued: OAuthIssuedClient }) {
           Copy this client secret now. You cannot view it again after leaving this screen.
         </p>
       )}
-      <CopyBlock label="Client ID" text={issued.client.client_id} />
+      <CopySnippet kind="secret" label="Client ID" text={issued.client.client_id} />
       {issued.client_secret === null ? null : (
-        <CopyBlock label="Client secret" text={issued.client_secret} />
+        <CopySnippet kind="secret" label="Client secret" text={issued.client_secret} />
       )}
     </div>
   );

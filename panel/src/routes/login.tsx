@@ -6,6 +6,7 @@ import { Navigate, useNavigate } from "@tanstack/react-router";
 import { QueryFallback } from "@/components/states";
 import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
+import { CopySnippet } from "@/components/copy-snippet";
 import { LoginForm } from "@/components/login-form";
 import { useResolvedTheme } from "@/theme/theme";
 
@@ -46,10 +47,10 @@ export function LoginPage() {
         }}
       />
       {/* P13.28 (R-22), P12.16: recovery guidance names the real CLI command. */}
-      <p className="text-center text-sm text-muted-foreground" data-password-help="">
-        {PASSWORD_HELP}{" "}
-        <code className="font-mono text-xs break-all">{RESET_PASSWORD_COMMAND}</code>
-      </p>
+      <div className="space-y-2 text-left" data-password-help="">
+        <p className="text-sm text-muted-foreground">{PASSWORD_HELP}</p>
+        <CopySnippet kind="command" label="Reset command" text={RESET_PASSWORD_COMMAND} />
+      </div>
     </section>
   );
 }

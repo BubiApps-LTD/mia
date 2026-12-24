@@ -338,6 +338,10 @@ describe("Home at / (P24.02)", () => {
     const line = await screen.findByRole("region", { name: "Claude Code command" });
     expect(line).toHaveTextContent(ENDPOINT);
     expect(line).toHaveTextContent("agent-header");
+    // P24.63: the shared copy box, with Copy in the header row above it
+    expect(line).toHaveAttribute("data-copy-snippet", "command");
+    const copy = screen.getByRole("button", { name: "Copy Claude Code command" });
+    expect(copy.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("region", { name: "What to ask your agent" })).toHaveTextContent(
       "Set up MIA for my apps.",
     );

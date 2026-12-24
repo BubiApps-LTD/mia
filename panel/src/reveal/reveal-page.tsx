@@ -7,6 +7,7 @@ import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
 import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
+import { CopySnippet } from "@/components/copy-snippet";
 import { ErrorText, Field } from "@/components/form";
 import {
   type GoneKind,
@@ -32,7 +33,6 @@ import {
   PERMISSION_NAMES,
   tableAccessText,
 } from "@/mcp/clients";
-import { CopyBlock } from "@/mcp/token-flow";
 import { useResolvedTheme } from "@/theme/theme";
 
 type RevealForm = components["schemas"]["RevealForm"];
@@ -348,9 +348,14 @@ function ShownOnce({ issued }: { issued: Issued }) {
         It is shown only this once; MIA keeps only a fingerprint of it. Put it into your
         agent&apos;s configuration, never into the chat. Then go back to your agent.
       </p>
-      <CopyBlock label="Your new token" text={issued.token} />
+      <CopySnippet kind="secret" label="Your new token" text={issued.token} />
       {Object.entries(issued.snippets).map(([client, text]) => (
-        <CopyBlock key={client} label={SNIPPET_LABELS[client] ?? client} text={text} />
+        <CopySnippet
+          key={client}
+          kind={client === "codex" || client === "cursor" ? "config" : "command"}
+          label={SNIPPET_LABELS[client] ?? client}
+          text={text}
+        />
       ))}
     </section>
   );

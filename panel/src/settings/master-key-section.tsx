@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { SettingsState } from "@/api/client";
-import { CopyCommand } from "@/components/copy-command";
+import { CopySnippet } from "@/components/copy-snippet";
 import {
   CONTAINER_NAME,
   copyKeyCommand,
@@ -72,7 +72,7 @@ export function MasterKeySection({ state }: { state: SettingsState }) {
           ) : (
             <p data-copy-key-line="">Run this on your computer to copy the key file:</p>
           )}
-          <CopyCommand label="the copy command" command={copyKeyCommand(key.path)} />
+          <CopySnippet kind="command" label="the copy command" text={copyKeyCommand(key.path)} />
           <p className="text-muted-foreground">
             Store it in a password manager or on a drive you keep safe.
           </p>
@@ -91,7 +91,7 @@ export function MasterKeySection({ state }: { state: SettingsState }) {
             It protects all saved credentials with a new key. Run this command on your server, back
             up the new key, then restart MIA:
           </p>
-          <CopyCommand label="the rotate command" command={key.rotate_command} />
+          <CopySnippet kind="command" label="the rotate command" text={key.rotate_command} />
         </>
       )}
     </Section>

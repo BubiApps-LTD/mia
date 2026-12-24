@@ -28,7 +28,8 @@ function signedIn(
     totp = false,
     outcome = { outcome: "done", reason: null },
     postStatus = 200,
-  }: { totp?: boolean; outcome?: unknown; postStatus?: number } = {},
+    form = FORM,
+  }: { totp?: boolean; outcome?: unknown; postStatus?: number; form?: unknown } = {},
 ) {
   return createApiClient({
     baseUrl: "http://panel.test",
@@ -43,7 +44,7 @@ function signedIn(
         status = 401;
         body = { detail: "login required" };
       } else if (path === `/api/confirm/${LINK}` && request.method === "GET") {
-        body = FORM;
+        body = form;
       } else if (path === `/api/confirm/${LINK}` && request.method === "POST") {
         posted.push(await request.json());
         status = postStatus;
@@ -94,6 +95,22 @@ describe("single-use confirm page (P16.22)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Yes, run it" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     expect(posted).toEqual([{ digest: DIGEST, password: "the password" }]);
+  });
+
+  it("wraps a payload value at separators, never inside a table name (P24.63)", async () => {
+    const tables = ["core.fact_ad_spend_daily", "core.dim_app"];
+    const router = createAppRouter({ initialPath: `/confirm/${LINK}` });
+    render(
+      <App
+        router={router}
+        client={signedIn(true, [], { form: { ...FORM, payload: { tables } } })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: `Confirm: ${FORM.title}` });
+    const value = screen.getByText((_, el) => el?.tagName === "DD");
+    expect(value.textContent).toBe(JSON.stringify(tables));
+    expect(value).not.toHaveClass("break-all");
+    expect(value).toHaveClass("break-words", "whitespace-pre-wrap");
   });
 
   it("offers a clear way out, the lockup and who asked (X-37, J-40)", async () => {

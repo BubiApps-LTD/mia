@@ -8,7 +8,7 @@ import { type SyntheticEvent, useState } from "react";
 import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
 import { useAuthStatus } from "@/api/queries";
-import { CopyCommand } from "@/components/copy-command";
+import { CopySnippet } from "@/components/copy-snippet";
 import { ErrorText } from "@/components/form";
 import {
   type GoneKind,
@@ -32,6 +32,7 @@ import {
 import { UtcTime } from "@/components/utc-time";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { breakable } from "@/lib/breakable";
 
 type ConfirmForm = components["schemas"]["ConfirmForm"];
 type ConfirmOutcome = components["schemas"]["ConfirmOutcome"];
@@ -177,7 +178,9 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
           {Object.entries(detail.payload).map(([name, value]) => (
             <div key={name} className="flex flex-wrap gap-x-2">
               <dt className="font-medium">{name}</dt>
-              <dd className="min-w-0 font-mono break-all">{JSON.stringify(value)}</dd>
+              <dd className="min-w-0 font-mono break-words whitespace-pre-wrap">
+                {breakable(JSON.stringify(value))}
+              </dd>
             </div>
           ))}
         </dl>
@@ -237,9 +240,10 @@ function Outcome({ outcome, detail }: { outcome: ConfirmOutcome; detail: Confirm
                 Open Activity in the panel
               </Link>
             </p>
-            <CopyCommand
+            <CopySnippet
+              kind="command"
               label="Text for your agent"
-              command={`The job "${detail.title}" failed: ${outcome.reason ?? "no reason given"}. Please try again.`}
+              text={`The job "${detail.title}" failed: ${outcome.reason ?? "no reason given"}. Please try again.`}
             />
           </>
         )}

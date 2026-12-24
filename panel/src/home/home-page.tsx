@@ -7,7 +7,7 @@ import { useState } from "react";
 
 import type { ActivityEvent, SetupState } from "@/api/client";
 import { useActivity, useConnections, useMcpTab, useProjects, useSetupState } from "@/api/queries";
-import { CopyCommand } from "@/components/copy-command";
+import { CopySnippet } from "@/components/copy-snippet";
 import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { UtcTime } from "@/components/utc-time";
@@ -361,9 +361,13 @@ function FirstRun() {
             .
           </p>
           {liveGrant(tab.data) === undefined ? <AllowAgentDetails /> : null}
-          <CopyCommand label="Claude Code command" command={helperClientLine(tab.data.endpoint)} />
+          <CopySnippet
+            kind="command"
+            label="Claude Code command"
+            text={helperClientLine(tab.data.endpoint)}
+          />
           <p className="text-sm">Then say to your agent:</p>
-          <CopyCommand label="What to ask your agent" command={AGENT_SETUP_ASK} />
+          <CopySnippet kind="command" label="What to ask your agent" text={AGENT_SETUP_ASK} />
         </>
       )}
       <p role="status" className="text-sm text-muted-foreground">

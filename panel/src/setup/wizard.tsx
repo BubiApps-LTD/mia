@@ -26,6 +26,7 @@ import {
   useProjectRepos,
   useSourceCards,
 } from "@/api/queries";
+import { CopySnippet } from "@/components/copy-snippet";
 import { LoadingState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -583,29 +584,9 @@ function AgentStepRow({ item }: { item: AgentStep }) {
   );
 }
 
-/** The sentence to give the agent, with its own copy button (P24.11). */
+/** The sentence to give the agent, in the shared copy box (P24.11, P24.63). */
 function AskLine() {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p className="font-mono text-sm break-words">{AGENT_SETUP_ASK}</p>
-      <Button
-        size="sm"
-        variant="outline"
-        aria-label={`Copy: ${AGENT_SETUP_ASK}`}
-        onClick={() => {
-          void navigator.clipboard.writeText(AGENT_SETUP_ASK).then(() => {
-            setCopied(true);
-          });
-        }}
-      >
-        {copied ? "Copied" : "Copy"}
-      </Button>
-      <span role="status" className="sr-only">
-        {copied ? "Copied" : ""}
-      </span>
-    </div>
-  );
+  return <CopySnippet kind="command" label="What to ask your agent" text={AGENT_SETUP_ASK} />;
 }
 
 /** P24.11: until a local agent grant exists, the human may allow this machine's agent (collapsed). */
@@ -633,7 +614,13 @@ function ConnectAgentFirst() {
       <CodeBlock
         code={{ label: "Claude Code command", text: helperClientLine(tab.data.endpoint) }}
       />
-      <CodeBlock code={{ label: "Codex config", text: helperCodexConfig(tab.data.endpoint) }} />
+      <CodeBlock
+        code={{
+          label: "Codex config",
+          kind: "config",
+          text: helperCodexConfig(tab.data.endpoint),
+        }}
+      />
     </section>
   );
 }

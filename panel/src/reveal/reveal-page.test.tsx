@@ -114,9 +114,13 @@ describe("single-use token reveal page (P17.21)", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Copy this token now" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Your new token configuration" })).toHaveTextContent(
-      TOKEN,
-    );
+    // P24.63: the token wraps anywhere; a client snippet wraps at separators and never scrolls sideways
+    const shown = screen.getByRole("region", { name: "Your new token" });
+    expect(shown).toHaveTextContent(TOKEN);
+    expect(shown).toHaveClass("break-all");
+    const snippet = screen.getByRole("region", { name: "Claude Code" });
+    expect(snippet).not.toHaveClass("break-all");
+    expect(snippet).not.toHaveClass("overflow-x-auto");
     // P24.60: no asked expiry (Never) starts on 90 days
     expect(posted).toEqual([{ scopes: ["read"], projects: ["prj-a"], expires_in_days: 90 }]);
   });

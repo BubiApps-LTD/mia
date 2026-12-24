@@ -6,6 +6,7 @@ import { useEffect, useId, useState } from "react";
 
 import type { McpIssuedToken, McpTab } from "@/api/client";
 import { useMcpCalls } from "@/api/queries";
+import { CopySnippet } from "@/components/copy-snippet";
 import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,6 @@ import {
   clientSteps,
   defaultTokenName,
   handOverPrompt,
-  hasPlaceholder,
   lastCallText,
   placeFor,
   placesFor,
@@ -33,50 +33,11 @@ const CLOCK_MS = 30_000;
 
 /** Classes of every terminal block: foreground on muted, a pair the rendered-contrast e2e holds to AA. */
 export const TERMINAL_CLASS =
-  "overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "rounded-md bg-muted p-3 font-mono text-xs text-foreground whitespace-pre-wrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-/**
- * A terminal block with a Copy button; the button copies exactly the shown text. A block that still holds
- * the token placeholder cannot be copied (V-07): the button is disabled and says why.
- */
+/** A step's terminal block: the shared copy box (P24.63), a command unless the step says otherwise. */
 export function CodeBlock({ code }: { code: StepCode }) {
-  const [copied, setCopied] = useState(false);
-  const hintId = useId();
-  const blocked = hasPlaceholder(code.text);
-  return (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm font-medium">{code.label}</span>
-        <span className="flex items-center gap-2">
-          {blocked ? (
-            <span id={hintId} className="text-xs text-muted-foreground">
-              Create a token above first.
-            </span>
-          ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label={`Copy ${code.label}`}
-            aria-describedby={blocked ? hintId : undefined}
-            disabled={blocked}
-            onClick={() => {
-              void navigator.clipboard.writeText(code.text).then(() => {
-                setCopied(true);
-              });
-            }}
-          >
-            {copied ? "Copied" : "Copy"}
-          </Button>
-        </span>
-      </div>
-      <pre tabIndex={0} role="region" aria-label={code.label} className={TERMINAL_CLASS}>
-        {code.text}
-      </pre>
-      <span role="status" className="sr-only">
-        {copied ? `${code.label} copied` : ""}
-      </span>
-    </div>
-  );
+  return <CopySnippet kind={code.kind ?? "command"} label={code.label} text={code.text} />;
 }
 
 function useNow(intervalMs: number): Date {
@@ -181,7 +142,7 @@ function ShownOnceToken({ issued, onDone }: { issued: McpIssuedToken; onDone: ()
           It is filled in the steps below. MIA keeps only a fingerprint of it.
         </AlertDescription>
       </Alert>
-      <CodeBlock code={{ label: "Your new token", text: issued.token }} />
+      <CopySnippet kind="secret" label="Your new token" text={issued.token} />
       <Button variant="outline" onClick={onDone}>
         Done, hide the token
       </Button>

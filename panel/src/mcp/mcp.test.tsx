@@ -599,10 +599,15 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
     await choose("Claude Code");
     const block = await screen.findByRole("region", { name: "Claude Code command" });
     // the rendered-contrast e2e holds foreground on muted to AA in both themes
-    expect(block.className).toBe(TERMINAL_CLASS);
+    expect(block.className).toContain(TERMINAL_CLASS);
     expect(TERMINAL_CLASS).toContain("bg-muted");
     expect(TERMINAL_CLASS).toContain("text-foreground");
     expect(TERMINAL_CLASS).toContain("whitespace-pre-wrap");
+    // P24.63: a command wraps at spaces and separators, never inside a word, and never scrolls sideways
+    expect(TERMINAL_CLASS).not.toContain("break-all");
+    expect(TERMINAL_CLASS).not.toContain("overflow-x-auto");
+    expect(block).toHaveClass("break-words");
+    expect(block).toHaveAttribute("data-copy-snippet", "command");
     expect(block).toHaveAttribute("tabindex", "0");
   });
 });
@@ -1284,12 +1289,12 @@ describe("MCP tab OAuth section (P10.02)", () => {
     fireEvent.click(screen.getByLabelText(/^Confidential client/));
     fireEvent.click(screen.getByRole("button", { name: "Register client" }));
     await screen.findByText(/Copy this client secret now/);
-    expect(screen.getByRole("region", { name: "Client secret configuration" })).toHaveTextContent(
-      CLIENT_SECRET,
-    );
-    expect(screen.getByRole("region", { name: "Client ID configuration" })).toHaveTextContent(
-      "mia_client_new",
-    );
+    // P24.63: the shared copy box, named by its label; a secret wraps anywhere
+    const secret = screen.getByRole("region", { name: "Client secret" });
+    expect(secret).toHaveTextContent(CLIENT_SECRET);
+    expect(secret).toHaveClass("break-all");
+    expect(screen.getByRole("region", { name: "Client ID" })).toHaveTextContent("mia_client_new");
+    expect(screen.getByRole("button", { name: "Copy Client secret" })).toBeInTheDocument();
     expect(server.requests).toEqual([
       {
         method: "POST",

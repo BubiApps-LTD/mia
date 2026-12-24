@@ -538,6 +538,26 @@ async function fakeApi(page: Page, scenario: Scenario): Promise<void> {
   });
 }
 
+/** P24.63: every copy box shows its whole text; none scrolls sideways or clips (scrollWidth <= clientWidth). */
+async function clippedSnippets(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const doc = (
+      globalThis as unknown as {
+        document: {
+          querySelectorAll: (s: string) => Iterable<{
+            scrollWidth: number;
+            clientWidth: number;
+            getAttribute: (n: string) => string | null;
+          }>;
+        };
+      }
+    ).document;
+    return [...doc.querySelectorAll("pre[data-copy-snippet]")]
+      .filter((box) => box.scrollWidth > box.clientWidth)
+      .map((box) => box.getAttribute("aria-label") ?? "");
+  });
+}
+
 const VIEWPORTS = [
   { width: 390, height: 844 },
   { width: 320, height: 640 },
@@ -578,6 +598,7 @@ for (const viewport of VIEWPORTS) {
           expect(widths.scroll, `no sideways scroll on ${scenario.name}`).toBeLessThanOrEqual(
             widths.client,
           );
+          expect(await clippedSnippets(page), `clipped copy boxes on ${scenario.name}`).toEqual([]);
           if (scenario.modal !== true) {
             await expect(page.getByRole("img", { name: "M.I.A" })).toBeVisible();
             await expect(page.getByRole("link", { name: "Back to the panel" })).toBeVisible();
@@ -679,6 +700,7 @@ for (const viewport of VIEWPORTS) {
           return root.scrollWidth - root.clientWidth;
         });
       expect(await noSideways(), "horizontal overflow in CSS pixels").toBeLessThanOrEqual(0);
+      expect(await clippedSnippets(page), "clipped copy boxes on /setup").toEqual([]);
       // the way out: "Finish later" leaves the wizard for the panel
       await expect(page.getByRole("button", { name: "Finish later" })).toBeVisible();
       const collapsed = setupCapture(viewport, `setup-agent-first-${theme}`);
@@ -689,6 +711,9 @@ for (const viewport of VIEWPORTS) {
         await noSideways(),
         "horizontal overflow with Set up by hand open",
       ).toBeLessThanOrEqual(0);
+      expect(await clippedSnippets(page), "clipped copy boxes with Set up by hand open").toEqual(
+        [],
+      );
       expect(await blockingFindings(page), "axe on /setup").toEqual([]);
       const byHand = setupCapture(viewport, `setup-by-hand-open-${theme}`);
       await page.screenshot({ path: byHand, fullPage: true });

@@ -16,7 +16,6 @@ import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { forgetFinishLater } from "@/setup/finish-later";
 import {
-  AGENT_SETUP_ASK,
   demoWindowLabel,
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
@@ -1219,7 +1218,7 @@ describe("setup wizard", () => {
       '# ~/.codex/config.toml\n[mcp_servers.mia]\nurl = "http://127.0.0.1:8080/mcp"\nhttp_headers_helper = "docker exec mia agent-header"',
     );
     expect(screen.queryByText(/mia_secret_token/)).toBeNull();
-    click(`Copy: ${AGENT_SETUP_ASK}`);
+    click("Copy What to ask your agent");
     expect(writeText).toHaveBeenLastCalledWith("Set up MIA for my apps.");
     // nothing done yet: every agent step waits, each with what to ask in plain words
     const list = screen.getByRole("list", { name: "What your agent does" });

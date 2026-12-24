@@ -76,6 +76,8 @@ export function hasPlaceholder(text: string): boolean {
 export interface StepCode {
   label: string;
   text: string;
+  /** How the box wraps (P24.63); a command unless said otherwise. */
+  kind?: "secret" | "command" | "config";
 }
 
 export interface ClientStep {
@@ -135,7 +137,7 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
           text: "Open mia.mcpb with Claude Desktop and choose Install. Fill in the two settings below.",
           code: [
             { label: "MIA MCP URL", text: ctx.endpoint },
-            { label: "MIA MCP token", text: token },
+            { label: "MIA MCP token", text: token, kind: "secret" },
           ],
         },
         {
@@ -212,6 +214,7 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
           code: [
             {
               label: "Cursor configuration",
+              kind: "config",
               text: JSON.stringify(
                 {
                   mcpServers: {
