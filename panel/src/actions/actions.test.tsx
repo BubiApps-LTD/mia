@@ -1100,6 +1100,13 @@ describe("Approvals page", () => {
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("Campaign")).toBeNull();
     expect(screen.getByRole("button", { name: "Save ceiling" })).toBeDisabled();
+    // P24.70: the waiting note is its own line after the Save ceiling button, not between two controls
+    const waitingNote = screen.getByText("Campaigns appear here after Google Ads syncs.");
+    expect(waitingNote).toHaveClass("basis-full");
+    expect(
+      screen.getByRole("button", { name: "Save ceiling" }).compareDocumentPosition(waitingNote) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     // P13.32: the ceiling inputs wait with the button and say why
     for (const name of ["Ceiling per day", "Ceiling currency"]) {
       const input = screen.getByLabelText(name);

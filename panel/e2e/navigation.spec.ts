@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
 import { primaryMarksOutsideActions } from "./primary-fill";
@@ -573,6 +573,32 @@ test("Agents connects a client with numbered steps and waits for the first call 
   await expect(steps.getByRole("button", { name: "Copy Claude Code command" })).toBeDisabled();
   await expect(steps.getByText("Waiting for first call…")).toBeVisible();
   await expect(page.getByText("MIA stores the data; your agent does the math.")).toBeVisible();
+  // P24.70: a mouse click shows only the underline; the keyboard still draws the focus ring. Tailwind
+  // composes box-shadow from transparent layers, so "no ring" is every layer transparent (or none).
+  type Styles = { getComputedStyle: (el: unknown) => { boxShadow: string } };
+  const ringShown = async (tab: Locator): Promise<boolean> => {
+    const shadow = await tab.evaluate(
+      (el) => (globalThis as unknown as Styles).getComputedStyle(el).boxShadow,
+    );
+    return shadow
+      .split(/,(?![^(]*\))/)
+      .some((layer) => layer.trim() !== "none" && !/rgba\(0, 0, 0, 0\)/.test(layer));
+  };
+  // Chromium keeps the keyboard modality after a key press, so Radix's focus() on mousedown would match
+  // :focus-visible: press a key first, then click.
+  const tokensTab = page.getByRole("tab", { name: "Access tokens" });
+  await page.getByRole("tab", { name: "Connect your agent" }).focus();
+  await page.keyboard.press("Shift");
+  await tokensTab.click();
+  await expect(tokensTab).toHaveAttribute("aria-selected", "true");
+  await expect(tokensTab).toBeFocused();
+  // the transition has settled before the click result is judged
+  await page.waitForTimeout(400);
+  expect(await ringShown(tokensTab)).toBe(false);
+  await page.keyboard.press("ArrowLeft");
+  const connectTab = page.getByRole("tab", { name: "Connect your agent" });
+  await expect(connectTab).toBeFocused();
+  await expect.poll(() => ringShown(connectTab)).toBe(true);
 });
 
 test("Guardrails turns writes on only through the confirm dialog; Settings has sub-pages (P13.12)", async ({

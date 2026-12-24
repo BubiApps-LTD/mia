@@ -615,11 +615,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
                 />
               )}
             </Field>
-          ) : waiting ? (
-            <p id={waitingId} className="mt-6 max-w-xs text-sm text-muted-foreground">
-              Campaigns appear here after {platformLabel(selected.platform)} syncs.
-            </p>
-          ) : (
+          ) : waiting ? null : (
             <Field label="Campaign">
               {(id) => (
                 <select
@@ -680,6 +676,11 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
           >
             Save ceiling
           </Button>
+          {waiting ? (
+            <p id={waitingId} className="basis-full text-sm text-muted-foreground">
+              Campaigns appear here after {platformLabel(selected.platform)} syncs.
+            </p>
+          ) : null}
         </form>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}

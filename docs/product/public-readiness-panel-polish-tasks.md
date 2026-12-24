@@ -892,7 +892,7 @@ No dimension is below 6; the mean is under 8. The limit of two scored rounds is 
   - panel/src/actions/write-settings.tsx:624-627: move the waiting note to the end of the ceiling form as `<p id={waitingId} className="basis-full text-sm text-muted-foreground">`; drop mt-6 and max-w-xs; keep the aria-describedby links of the disabled inputs and 'Save ceiling'.
   - R-MCP: none (style and layout).
 - **Test (red first):**
-  - navigation.spec.ts (red first): on /agents, a mouse click on tab 'Access tokens' leaves its computed box-shadow 'none'; ArrowLeft then focuses 'Connect your agent' with a non-'none' box-shadow.
+  - navigation.spec.ts (red first): on /agents, a mouse click on tab 'Access tokens' leaves its computed box-shadow 'none'; ArrowLeft then focuses 'Connect your agent' with a non-'none' box-shadow. Built as: a key press first (Chromium keeps the keyboard modality, which is when the ring showed), and 'none' read as every box-shadow layer transparent, because Tailwind composes the shadow from transparent layers.
   - kit.test.tsx: pointerdown on a TabsTrigger sets data-pointer-focus, and a keydown removes it.
   - actions.test.tsx near :1020 (red first): the note 'Campaigns appear here after Google Ads syncs.' follows the 'Save ceiling' button in document order and has class basis-full; the :1028 accessible-description assertion stays green.
 - **Accept:** infra/scripts/gate verify:task panel/src/components/ui/kit.test.tsx panel/src/actions/actions.test.tsx PASS; pnpm -C panel e2e --project navigation PASS; media:check PASS. No critical-path area gate.

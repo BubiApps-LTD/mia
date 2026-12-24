@@ -654,6 +654,15 @@ const RENDER: Record<string, () => Promise<void>> = {
     fireEvent.mouseDown(sources, { button: 0 });
     expect(sources).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Source list");
+    // P24.70: a pointer press marks the trigger so the focus ring stays off; a key press clears the mark
+    fireEvent.pointerDown(sources, { button: 0 });
+    expect(sources).toHaveAttribute("data-pointer-focus");
+    expect(sources.className).toContain("not-data-[pointer-focus]:focus-visible:ring-2");
+    fireEvent.keyDown(sources, { key: "ArrowLeft" });
+    expect(sources).not.toHaveAttribute("data-pointer-focus");
+    fireEvent.pointerDown(sources, { button: 0 });
+    fireEvent.blur(sources);
+    expect(sources).not.toHaveAttribute("data-pointer-focus");
     await expectAccessible();
   },
   textarea: async () => {
