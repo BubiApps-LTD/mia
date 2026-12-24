@@ -8,7 +8,8 @@ import { utcDay } from "@/lib/time";
  * the demo-or-your-apps choice comes right after the encryption key (V-13): demo data goes straight to
  * the agent step and creates no project of the owner's; "Set up my apps" goes on to the first project.
  * Since P24.11 (X-31) step 4 is agent-first: the human connects the agent and watches it do the steps MCP
- * already does; steps 5-7 stay reachable under "Set up by hand".
+ * already does; steps 5-7 stay reachable under "Set up by hand". Since P24.59 (INDIE-07) step 4 is the one
+ * "Connect your agent"; step 8 is "Agent access": what keeps the agent connected after setup.
  */
 export const STEPS = [
   "Welcome",
@@ -18,7 +19,7 @@ export const STEPS = [
   "First project",
   "Sources",
   "GitHub",
-  "Connect your agent",
+  "Agent access",
   "Done",
 ] as const;
 
@@ -27,6 +28,7 @@ export type StepNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 /** A step's page heading where it differs from its short name in the stepper. */
 export const STEP_HEADINGS: Partial<Record<StepNumber, string>> = {
   4: "Let your agent set up MIA",
+  8: "Keep your agent connected",
 };
 
 /** The page heading of the two-factor sub-step of step 2 (U-16). */
@@ -70,7 +72,7 @@ export function stepHeaderText(step: StepNumber): string {
     : `MIA setup · Set up by hand · ${String(number)} of ${String(of)}`;
 }
 
-/** The Projects checklist's resume line: "Setup wizard: step 5 of 6, Connect your agent". */
+/** The Projects checklist's resume line: "Setup wizard: step 5 of 6, Agent access". */
 export function resumeText(step: StepNumber): string {
   const { number, of, path } = stepLabel(step);
   const place =

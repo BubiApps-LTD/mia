@@ -325,7 +325,7 @@ describe("overview state", () => {
       setup: { ...setupState(), completed: false },
       resume: 8,
     });
-    expect(agent[0]?.label).toBe("Setup wizard: step 5 of 6, Connect your agent");
+    expect(agent[0]?.label).toBe("Setup wizard: step 5 of 6, Agent access");
     // a completed setup has no wizard item, whatever the browser remembers
     const done = setupChecklist({ ...input, setup: setupState(), resume: 7 });
     expect(done.map((i) => i.id)).not.toContain("wizard");

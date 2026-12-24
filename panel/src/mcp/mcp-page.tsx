@@ -21,9 +21,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AllowAgent } from "@/mcp/allow-agent";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
-import { PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
+import { liveGrant, PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
 import { UtcTime } from "@/components/utc-time";
 import { expiresSoonText, utcText } from "@/lib/time";
 
@@ -167,6 +168,7 @@ export function McpPage() {
   const queryClient = useQueryClient();
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
   const [section, setSection] = useState<Section>("connect");
+  const [allowing, setAllowing] = useState(false);
   const data = tab.data;
   const ownTokens = data?.tokens.filter((t) => t.kind === "token") ?? [];
   const grants = data?.tokens.filter((t) => t.kind === "grant") ?? [];
@@ -236,23 +238,49 @@ export function McpPage() {
                 </ul>
               )}
             </section>
-            {grants.length === 0 ? null : (
-              // P21.08: the local agent grant the human gave on the admin setup page ("Allow this agent")
-              <section className="space-y-3" aria-labelledby="mcp-agent-grant">
-                <h2 id="mcp-agent-grant" className="text-lg font-semibold">
-                  Local agent
-                </h2>
+            {/* P21.08: the local agent grant the human gave on the admin setup page ("Allow this agent");
+                P24.59 (OPS-16): always listed, so a missing grant reads as not allowed */}
+            <section className="space-y-3" aria-labelledby="mcp-agent-grant">
+              <h2 id="mcp-agent-grant" className="text-lg font-semibold">
+                Local agent
+              </h2>
+              {liveGrant(data) === undefined ? (
+                <>
+                  <p className="text-sm">
+                    Not allowed: docker exec mia agent-header makes no token for this machine&apos;s
+                    agent.
+                  </p>
+                  {allowing ? (
+                    <AllowAgent
+                      onNext={() => {
+                        setAllowing(false);
+                      }}
+                    />
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setAllowing(true);
+                      }}
+                    >
+                      Allow the agent on this machine
+                    </Button>
+                  )}
+                </>
+              ) : (
                 <p className="text-sm text-muted-foreground">
-                  What you allowed the agent that runs agent-header on this machine. Its tokens
-                  never get more than this; revoking it stops them all.
+                  Used by whoever runs docker exec mia agent-header on this host.
                 </p>
+              )}
+              {grants.length === 0 ? null : (
                 <ul className="space-y-2" aria-label="Local agent access">
                   {grants.map((grant) => (
                     <TokenRow key={grant.token_id} token={grant} projects={data.projects} />
                   ))}
                 </ul>
-              </section>
-            )}
+              )}
+            </section>
             {helperTokens.length === 0 ? null : (
               // P21.03: tokens minted by `docker exec mia agent-header` for a local agent's header helper
               <section className="space-y-3" aria-labelledby="mcp-helper-tokens">

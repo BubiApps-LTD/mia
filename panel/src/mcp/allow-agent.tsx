@@ -12,6 +12,16 @@ import { PERMISSION_NAMES } from "@/mcp/clients";
 
 type Scope = keyof typeof PERMISSION_NAMES;
 
+/** "Allow the agent on this machine" folded away under its summary (P24.11, P24.59). */
+export function AllowAgentDetails() {
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer">Allow the agent on this machine</summary>
+      <AllowAgent onNext={() => undefined} />
+    </details>
+  );
+}
+
 /**
  * "Allow this agent" (P21.08, ADR-0058): the local agent grant the `agent-header` helper mints tokens from.
  * The `setup` preset is pre-selected; a permission can be removed, never added beyond it, and Suggest ad

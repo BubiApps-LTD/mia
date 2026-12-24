@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { ageText } from "@/lib/time";
-import type { McpTokenInfo } from "@/api/client";
+import type { McpTab, McpTokenInfo } from "@/api/client";
 
 /** Where the agent runs (P13.21): the first question of the connect flow. */
 export type AgentPlace = "server" | "remote";
@@ -331,4 +331,17 @@ export function expiryValue(days: ExpiryDays | null): string {
 export function expiryFromValue(value: string): ExpiryDays | null {
   const found = EXPIRY_CHOICES.find((c) => expiryValue(c.days) === value);
   return found === undefined ? null : found.days;
+}
+
+/**
+ * The live local agent grant (P21.08), or undefined. Without it `docker exec mia agent-header` makes no
+ * token, so no screen may claim the local agent needs none (P24.59, INDIE-07).
+ */
+export function liveGrant(tab: McpTab): McpTokenInfo | undefined {
+  return tab.tokens.find((t) => t.kind === "grant" && t.active);
+}
+
+/** "Allowed: Read data, Change setup": the grant's permissions in the panel's words (P24.59). */
+export function grantText(grant: McpTokenInfo): string {
+  return `Allowed: ${grant.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}`;
 }

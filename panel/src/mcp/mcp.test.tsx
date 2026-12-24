@@ -657,6 +657,35 @@ describe("Agents page tokens and calls", () => {
     expect(within(helpers).getAllByRole("button", { name: /Revoke/ })).toHaveLength(1);
   });
 
+  // P24.59 (OPS-16): the Local agent section always renders, so an install without the grant says that
+  // agent-header makes no token instead of hiding the section.
+  it("always lists the local agent's access, allowed or not (P24.59)", async () => {
+    const none = new FakeMcp();
+    const { unmount } = renderPanel(none);
+    await openTab("Access tokens");
+    expect(await screen.findByRole("heading", { name: "Local agent" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Not allowed: docker exec mia agent-header makes no token/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Allow the agent on this machine" }));
+    expect(await screen.findByRole("button", { name: "Allow this agent" })).toBeInTheDocument();
+    unmount();
+
+    const allowed = new FakeMcp();
+    allowed.tokens.push(
+      token({ token_id: "grant_local", name: "Local agent (agent-header)", kind: "grant" }),
+    );
+    renderPanel(allowed);
+    await openTab("Access tokens");
+    const grants = await screen.findByRole("list", { name: "Local agent access" });
+    expect(within(grants).getAllByRole("listitem")[0]).toHaveTextContent("grant_local");
+    expect(
+      screen.getByText("Used by whoever runs docker exec mia agent-header on this host."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Not allowed:/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow the agent on this machine" })).toBeNull();
+  });
+
   it("lists the local agent grant with its scopes and Revoke, which asks first (P21.08)", async () => {
     const server = new FakeMcp();
     server.tokens.push(

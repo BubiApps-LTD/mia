@@ -64,6 +64,8 @@ class FakeHome {
   } | null = null;
   /** P24.34: GET paths that answer 500. */
   broken = new Set<string>();
+  /** P24.59: the tokens of GET /api/mcp; a live kind "grant" is the local agent's access. */
+  mcpTokens: Record<string, unknown>[] = [];
 
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
@@ -100,7 +102,16 @@ class FakeHome {
     if (path === "/api/connections") return json(this.connections);
     if (path === "/api/human-links/open") return json(NO_REQUESTS);
     if (path === "/api/unassigned") return json(NO_UNASSIGNED);
-    if (path === "/api/mcp") return json({ endpoint: ENDPOINT, tokens: [], projects: [] });
+    if (path === "/api/mcp") {
+      return json({
+        endpoint: ENDPOINT,
+        tokens: this.mcpTokens,
+        projects: [],
+        presets: [
+          { id: "setup", label: "Set up MIA with my agent", scopes: ["read", "configure"] },
+        ],
+      });
+    }
     if (path === "/api/activity") {
       this.activityRequests.push(url);
       const kind = url.searchParams.get("kind");
@@ -276,6 +287,44 @@ describe("Home at / (P24.02)", () => {
     const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(nav).not.toHaveTextContent(/waiting for you|need you/);
     expect(document.body).not.toHaveTextContent(/items? needs? you\./);
+  });
+
+  // P24.59 (INDIE-07): "needs no token" only holds while the local agent is allowed; without the grant
+  // agent-header makes no token and the server refuses the call.
+  it("claims a token-less Claude Code only with a live local agent grant", async () => {
+    const server = new FakeHome();
+    renderHome(server);
+    await screen.findByRole("region", { name: "Claude Code command" });
+    expect(document.body).not.toHaveTextContent(/Claude Code on this computer needs no token/);
+    expect(
+      screen.getByText(/^Allow the agent on this machine first; then Claude Code needs no token\./),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Allow the agent on this machine")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow this agent" })).toBeInTheDocument();
+  });
+
+  it("keeps the token-less Claude Code line when the local agent is allowed", async () => {
+    const server = new FakeHome();
+    server.mcpTokens = [
+      {
+        token_id: "grant_local",
+        name: "Local agent (agent-header)",
+        scopes: ["read"],
+        projects: null,
+        tables: null,
+        user_level_tables: true,
+        created_at: "2026-12-20T08:00:00Z",
+        revoked_at: null,
+        active: true,
+        kind: "grant",
+        expires_at: null,
+        last_call_at: null,
+      },
+    ];
+    renderHome(server);
+    await screen.findByRole("region", { name: "Claude Code command" });
+    expect(screen.getByText(/Claude Code on this computer needs no token/)).toBeInTheDocument();
+    expect(screen.queryByText("Allow the agent on this machine")).toBeNull();
   });
 
   it("shows the first-run body until the first agent call, polling activity", async () => {

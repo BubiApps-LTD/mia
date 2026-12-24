@@ -34,8 +34,8 @@ import { firstSyncLine } from "@/connections/state";
 import { CHECK_DRAW_CLASS, stepMotion, useDirection } from "@/lib/motion";
 import { cn, splitList } from "@/lib/utils";
 import { CodeBlock, ConnectTab } from "@/mcp/connect-tab";
-import { AllowAgent } from "@/mcp/allow-agent";
-import { lastCallText } from "@/mcp/clients";
+import { AllowAgent, AllowAgentDetails } from "@/mcp/allow-agent";
+import { grantText, lastCallText, liveGrant } from "@/mcp/clients";
 import { AppsEditor } from "@/projects/apps-editor";
 import { projectConnections } from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
@@ -611,14 +611,8 @@ function AskLine() {
 /** P24.11: until a local agent grant exists, the human may allow this machine's agent (collapsed). */
 function AllowAgentLater() {
   const tab = useMcpTab();
-  if (tab.data === undefined || tab.data.tokens.some((t) => t.kind === "grant" && t.active))
-    return null;
-  return (
-    <details className="text-sm">
-      <summary className="cursor-pointer">Allow the agent on this machine</summary>
-      <AllowAgent onNext={() => undefined} />
-    </details>
-  );
+  if (tab.data === undefined || liveGrant(tab.data) !== undefined) return null;
+  return <AllowAgentDetails />;
 }
 
 /**
@@ -954,8 +948,13 @@ function GithubStep({ projectId, onNext }: { projectId: string | null; onNext: (
   );
 }
 
-// --- 8. connect your agent ------------------------------------------------------------------------------------
+// --- 8. agent access ------------------------------------------------------------------------------------------
 
+/**
+ * Step 8 (P24.59, INDIE-07): what keeps the agent connected after setup. Helper tokens are setup principals
+ * that die at completion (`mia.mcp.tokens`), so only the local agent grant, an active kind "token" token or
+ * an OAuth sign-in lets the owner finish.
+ */
 function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void }) {
   const client = useApi();
   const queryClient = useQueryClient();
@@ -964,10 +963,14 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const hintId = useId();
+  const machineId = useId();
+  const othersId = useId();
   // ChatGPT signs in with OAuth (its tokens live outside the panel's token list): it needs no token
   const [signsIn, setSignsIn] = useState(false);
-  const hasToken = token !== null || (tab.data?.tokens.some((t) => t.active) ?? false);
-  const ready = hasToken || signsIn;
+  const grant = tab.data === undefined ? undefined : liveGrant(tab.data);
+  const hasToken =
+    token !== null || (tab.data?.tokens.some((t) => t.kind === "token" && t.active) ?? false);
+  const ready = grant !== undefined || hasToken || signsIn;
 
   async function finish() {
     setError(null);
@@ -992,21 +995,44 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
   return (
     <>
       <p>
-        Connect the agent you will ask about your apps. The Agents page manages this later (more
-        agents, revoking a token, recent calls).
+        After setup your agent reaches MIA only with your permission. The Agents page manages this
+        later (more agents, revoking access, recent calls).
       </p>
       <QueryFallback query={tab} label="the agent settings" />
       {tab.data === undefined ? null : (
-        <ConnectTab
-          tab={tab.data}
-          issued={token}
-          tryAsking={false}
-          onSignsIn={setSignsIn}
-          onIssued={(issued) => {
-            setToken(issued);
-            if (issued !== null) void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
-          }}
-        />
+        <>
+          <section aria-labelledby={machineId} className="space-y-3">
+            <h2 id={machineId} className="text-lg font-semibold">
+              This machine (Claude Code, Codex)
+            </h2>
+            {grant === undefined ? (
+              <>
+                <p className="text-sm">
+                  After setup, agent-header makes a token only if you allow it here.
+                </p>
+                <AllowAgent onNext={() => undefined} />
+              </>
+            ) : (
+              <p className="text-sm">{grantText(grant)}</p>
+            )}
+          </section>
+          <section aria-labelledby={othersId} className="space-y-3">
+            <h2 id={othersId} className="text-lg font-semibold">
+              Other clients (optional)
+            </h2>
+            <ConnectTab
+              tab={tab.data}
+              issued={token}
+              tryAsking={false}
+              onSignsIn={setSignsIn}
+              onIssued={(issued) => {
+                setToken(issued);
+                if (issued !== null)
+                  void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
+              }}
+            />
+          </section>
+        </>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <StepActions>
@@ -1019,7 +1045,8 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
         </Button>
         {ready ? null : (
           <p id={hintId} className="text-sm text-muted-foreground">
-            Create a token first: your agent can&apos;t read anything without one.
+            Allow the agent on this machine or create a token: after setup your agent can&apos;t
+            reach MIA without one.
           </p>
         )}
       </StepActions>

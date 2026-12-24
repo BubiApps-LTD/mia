@@ -364,7 +364,7 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "setup-github");
   await page.getByRole("button", { name: "Skip for now" }).click();
 
-  await heading(page, "Connect your agent");
+  await heading(page, "Keep your agent connected");
   await shoot(page, "setup-connect-your-agent");
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
@@ -601,7 +601,7 @@ async function walkDemo(page: Page): Promise<void> {
   await shoot(page, "demo-loaded");
   await page.getByRole("button", { name: "Continue" }).click();
 
-  await heading(page, "Connect your agent");
+  await heading(page, "Keep your agent connected");
   await shoot(page, "demo-connect-your-agent");
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();

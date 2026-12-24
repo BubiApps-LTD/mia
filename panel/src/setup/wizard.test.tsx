@@ -63,6 +63,10 @@ class FakePanel {
   /** Whether the connections report synced data (R-23: Done asks the founder's question then). */
   hasData = false;
   tokens = 0;
+  /** Tokens agent-header minted (P21.03): setup principals that die at completion, never a reason to finish. */
+  helperTokens = 0;
+  /** Whether the local agent grant (P21.08) is live. */
+  grant = false;
   /** The panel's public HTTPS URL; null keeps remote agents (and ChatGPT) blocked. */
   publicUrl: string | null = null;
   /** Every POST /api/setup/project, whatever its body. */
@@ -131,6 +135,47 @@ class FakePanel {
         display_name: c.display_name,
         status: c.status,
       })),
+    };
+  }
+
+  /** GET /api/mcp: the panel's own tokens, then the helper tokens and the local agent grant (P24.59). */
+  mcpTab() {
+    const info = (id: string, kind: "token" | "helper" | "grant") => ({
+      token_id: id,
+      name: kind === "grant" ? "Local agent (agent-header)" : "setup wizard",
+      scopes: ["read"],
+      projects: null,
+      tables: null,
+      user_level_tables: true,
+      created_at: "2026-10-31T09:00:00Z",
+      revoked_at: null,
+      active: true,
+      kind,
+      expires_at: kind === "helper" ? "2026-10-31T21:00:00Z" : null,
+      last_call_at: null,
+    });
+    return {
+      endpoint: "http://127.0.0.1:8080/mcp",
+      public_url: this.publicUrl,
+      tokens: [
+        ...Array.from({ length: this.tokens }, (_, index) =>
+          info(`tok_${String(index + 1)}`, "token"),
+        ),
+        ...Array.from({ length: this.helperTokens }, (_, index) =>
+          info(`helper_${String(index + 1)}`, "helper"),
+        ),
+        ...(this.grant ? [info("grant_local", "grant")] : []),
+      ],
+      projects: [{ project_id: "p-abc", name: "Snap Notes" }],
+      presets: [
+        { id: "analyst", label: "Analyst", scopes: ["read", "sync", "memory"] },
+        {
+          id: "setup",
+          label: "Set up MIA with my agent",
+          scopes: ["read", "sync", "memory", "configure", "secrets"],
+        },
+      ],
+      default_preset: "setup",
     };
   }
 
@@ -369,31 +414,10 @@ class FakePanel {
         this.apps.push(body as FakePanel["apps"][number]);
         return json(this.project(), 201);
       case "GET /api/mcp":
-        return json({
-          endpoint: "http://127.0.0.1:8080/mcp",
-          public_url: this.publicUrl,
-          tokens: Array.from({ length: this.tokens }, (_, index) => ({
-            token_id: `tok_${String(index + 1)}`,
-            name: "setup wizard",
-            scopes: ["read"],
-            projects: null,
-            tables: null,
-            user_level_tables: true,
-            created_at: "2026-10-31T09:00:00Z",
-            revoked_at: null,
-            active: true,
-          })),
-          projects: [{ project_id: "p-abc", name: "Snap Notes" }],
-          presets: [
-            { id: "analyst", label: "Analyst", scopes: ["read", "sync", "memory"] },
-            {
-              id: "setup",
-              label: "Set up MIA with my agent",
-              scopes: ["read", "sync", "memory", "configure", "secrets"],
-            },
-          ],
-          default_preset: "setup",
-        });
+        return json(this.mcpTab());
+      case "PUT /api/mcp/agent-grant":
+        this.grant = true;
+        return json(this.mcpTab());
       case "POST /api/mcp/tokens":
         this.tokens += 1;
         this.tokenRequests.push(body);
@@ -664,16 +688,19 @@ describe("setup wizard", () => {
     click("Continue");
 
     // 8. connect your agent: the project and source steps are skipped in demo mode
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     // R-24: greyed with the reason, never struck through
     expect(within(progress).getAllByText("Not needed for the demo")).toHaveLength(3);
     for (const skipped of progress.querySelectorAll("[data-demo-skipped]")) {
       expect(skipped.className).not.toMatch(/line-through/);
     }
-    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Agent access");
     // P13.21, P20.04: the same flow as the Agents page: client, place, a token named after both, the steps
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "This machine (Claude Code, Codex)",
+      "Allow this agent",
+      "Other clients (optional)",
       "1. Pick your client",
       "2. Where does it run?",
       "3. Create an access token",
@@ -830,7 +857,7 @@ describe("setup wizard", () => {
     await screen.findByRole("table", { name: "Repositories of this project" });
     click("Continue");
 
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await screen.findByLabelText("Token name");
     click("Create token");
     await screen.findByText(/Copy this token now/);
@@ -863,7 +890,7 @@ describe("setup wizard", () => {
     click("Continue");
     await step("GitHub");
     click("Skip for now");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     await waitFor(() => {
       expect(within(progress).getAllByText("(skipped)")).toHaveLength(1);
@@ -1156,7 +1183,7 @@ describe("setup wizard", () => {
     panel.mode = "demo";
     panel.demo = "done";
     renderPanel(panel);
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     click("Back");
     await step(CHOICE);
     expect(screen.getByText(/The demo data is loaded/)).toBeInTheDocument();
@@ -1239,7 +1266,7 @@ describe("setup wizard", () => {
     expect(project).toHaveTextContent("First project: Проект 東京");
     expect(button("Continue")).toBeEnabled();
     click("Continue");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
   }, 30_000);
 
   // KARAR review r1: a connection the agent made whose key the human has not saved yet is no source; the
@@ -1342,7 +1369,7 @@ describe("setup wizard", () => {
     agent.mode = "demo";
     agent.demo = "done";
     renderPanel(agent, "/setup?step=8");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     expect(screen.getByText("MIA setup · Step 5 of 6")).toBeInTheDocument();
     cleanup();
     const byHand = projectPanel();
@@ -1395,6 +1422,65 @@ describe("setup wizard", () => {
     await step("Encryption key");
   });
 
+  // P24.59 (INDIE-07): step 4 is the one "Connect your agent"; step 8 says what keeps the agent connected.
+  it("names step 8 Agent access, headed Keep your agent connected", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    renderPanel(panel, "/setup?step=8");
+    await step("Keep your agent connected");
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Agent access");
+    expect(progress).not.toHaveTextContent("Connect your agent");
+  });
+
+  // P24.59 (INDIE-07): a helper token is a setup principal that dies at completion, so it never lets the
+  // owner finish; the local agent grant or a kind "token" token does.
+  it("finishes step 8 only with the local agent allowed or a token, never a helper token", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.helperTokens = 1;
+    renderPanel(panel, "/setup?step=8");
+    await step("Keep your agent connected");
+    const machine = await screen.findByRole("region", {
+      name: "This machine (Claude Code, Codex)",
+    });
+    expect(
+      within(machine).getByText(
+        "After setup, agent-header makes a token only if you allow it here.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(machine).getByRole("button", { name: "Allow this agent" })).toBeInTheDocument();
+    const others = screen.getByRole("region", { name: "Other clients (optional)" });
+    expect(within(others).getByLabelText("Token name")).toBeInTheDocument();
+    expect(button("Finish setup")).toBeDisabled();
+    // allowing the agent here is enough to finish
+    fireEvent.click(within(machine).getByRole("button", { name: "Allow this agent" }));
+    expect(await within(machine).findByText(/^Allowed: Read data/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(button("Finish setup")).toBeEnabled();
+    });
+    expect(panel.tokenRequests).toEqual([]);
+  });
+
+  it("finishes step 8 with a live grant and no token", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.grant = true;
+    renderPanel(panel, "/setup?step=8");
+    await step("Keep your agent connected");
+    const machine = await screen.findByRole("region", {
+      name: "This machine (Claude Code, Codex)",
+    });
+    expect(await within(machine).findByText("Allowed: Read data")).toBeInTheDocument();
+    expect(within(machine).queryByRole("button", { name: "Allow this agent" })).toBeNull();
+    await waitFor(() => {
+      expect(button("Finish setup")).toBeEnabled();
+    });
+  });
+
   // Regression (E-06): "Finish setup" was enabled before any token existed.
   it("enables Finish setup only after a token exists", async () => {
     const panel = projectPanel();
@@ -1404,11 +1490,11 @@ describe("setup wizard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await step("GitHub");
     click("Skip for now");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await screen.findByLabelText("Token name");
     expect(button("Finish setup")).toBeDisabled();
     expect(button("Finish setup")).toHaveAccessibleDescription(
-      "Create a token first: your agent can't read anything without one.",
+      "Allow the agent on this machine or create a token: after setup your agent can't reach MIA without one.",
     );
     fireEvent.click(button("Finish setup"));
     expect(panel.completed).toBe(false);
@@ -1427,7 +1513,7 @@ describe("setup wizard", () => {
     // its call arrives with its OAuth token, which the panel's token list never shows
     panel.calls = [{ called_at: new Date().toISOString(), token_name: "ChatGPT" }];
     renderPanel(panel);
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await screen.findByLabelText("Token name");
     expect(button("Finish setup")).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: "ChatGPT" }));
@@ -1449,7 +1535,7 @@ describe("setup wizard", () => {
     panel.demo = "done";
     panel.tokens = 1;
     renderPanel(panel);
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await waitFor(() => {
       expect(button("Finish setup")).toBeEnabled();
     });
@@ -1479,7 +1565,7 @@ describe("setup wizard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await step("GitHub");
     click("Skip for now");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     await waitFor(() => {
       expect(within(progress).getAllByText("(skipped)")).toHaveLength(2);
@@ -1571,7 +1657,7 @@ describe("setup wizard", () => {
     await step("Sign in to continue the setup");
     type("Password", PASSWORD);
     click("Sign in");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
   });
 
   it("sends the home page to the wizard until the setup is complete", async () => {

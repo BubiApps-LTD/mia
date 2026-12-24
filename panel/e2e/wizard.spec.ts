@@ -73,7 +73,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await page.getByRole("button", { name: "Continue" }).click();
 
   // Steps 5-7 are skipped in demo mode: the demo data brings its own projects and sources.
-  await expectStep(page, 8, "Connect your agent");
+  await expectStep(page, 8, "Keep your agent connected");
   const progress = page.getByRole("navigation", { name: "Setup progress" });
   // P13.27 (R-24): greyed with the reason, never struck through
   await expect(progress.getByText("Not needed for the demo")).toHaveCount(3);
@@ -81,7 +81,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await page.getByRole("button", { name: "Back" }).click();
   await expectStep(page, 4, "Let your agent set up MIA");
   await page.goBack();
-  await expectStep(page, 8, "Connect your agent");
+  await expectStep(page, 8, "Keep your agent connected");
   // P11.18: "Finish later" keeps the session and opens Projects; "Continue setup" returns to this step
   await page.getByRole("button", { name: "Finish later" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
@@ -93,7 +93,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await expect(resume).toHaveAttribute("href", "/setup?step=8");
   expect(await blockingFindings(page), "axe on Projects after Finish later").toEqual([]);
   await resume.click();
-  await expectStep(page, 8, "Connect your agent");
+  await expectStep(page, 8, "Keep your agent connected");
   await expect(page.getByRole("button", { name: "Finish setup" })).toBeDisabled();
   // P13.21, P20.04: the Agents flow: the client, where it runs, a token named after both, the steps
   await expect(page.getByLabel("Token name")).toHaveValue("Claude Desktop on this computer");

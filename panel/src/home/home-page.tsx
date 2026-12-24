@@ -22,6 +22,8 @@ import {
 import { SystemLine } from "@/home/system-line";
 import { useNeedsYou } from "@/home/use-needs-you";
 import { plainSummary } from "@/lib/tool-words";
+import { AllowAgentDetails } from "@/mcp/allow-agent";
+import { liveGrant } from "@/mcp/clients";
 import { cn } from "@/lib/utils";
 import { FreshnessIcon } from "@/shell/freshness-pill";
 import { FRESHNESS_TONE_CLASS } from "@/shell/freshness";
@@ -339,13 +341,18 @@ function FirstRun() {
         <QueryFallback query={tab} label="the agent line" />
       ) : (
         <>
+          {/* P24.59 (INDIE-07): without the local agent grant agent-header makes no token */}
           <p className="text-sm">
-            Claude Code on this computer needs no token. Other clients get one in{" "}
+            {liveGrant(tab.data) === undefined
+              ? "Allow the agent on this machine first; then Claude Code needs no token."
+              : "Claude Code on this computer needs no token."}{" "}
+            Other clients get one in{" "}
             <Link to="/agents" className="underline underline-offset-4">
               Agents &amp; access
             </Link>
             .
           </p>
+          {liveGrant(tab.data) === undefined ? <AllowAgentDetails /> : null}
           <CopyCommand label="Claude Code command" command={helperClientLine(tab.data.endpoint)} />
           <p className="text-sm">Then say to your agent:</p>
           <CopyCommand label="What to ask your agent" command={AGENT_SETUP_ASK} />
