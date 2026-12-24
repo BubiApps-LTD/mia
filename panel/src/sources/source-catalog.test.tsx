@@ -74,6 +74,18 @@ describe("source catalog", () => {
     expect(revenue).toHaveTextContent("~2 min");
   });
 
+  // P24.64: a narrow tile wraps "Not syncing in this version" instead of cutting it
+  it("never cuts Not syncing in this version on a tile", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), syncs: false }, revenueCard()];
+    renderCatalog(fake);
+    const ads = await screen.findByRole("button", { name: /Example Ads/ });
+    const line = ads.querySelector<HTMLElement>("[data-not-syncing]");
+    expect(line).toHaveTextContent("Not syncing in this version");
+    expect(line?.className).not.toContain("truncate");
+    expect(line?.parentElement?.className).not.toContain("whitespace-nowrap");
+  });
+
   it("lists a source that cannot sync apart, under Coming, and says why (P24.05, X-33)", async () => {
     const fake = new FakeSources();
     fake.cards = [{ ...adsCard(), syncs: false }, revenueCard()];

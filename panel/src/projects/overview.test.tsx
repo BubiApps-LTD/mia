@@ -1043,6 +1043,36 @@ describe("project Overview tab", () => {
     await expectAccessible();
   });
 
+  // P24.64 (XF-16): a link action reads as a link, underlined before any hover
+  it("underlines Add repository, Open memory and Manage apps", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.memory["p-1"] = {
+      provenance: "MIA memory",
+      project_id: "p-1",
+      brief: "",
+      notes: [],
+      archived: [],
+      usage: {
+        bytes_used: 0,
+        bytes_limit: 80000,
+        notes: 0,
+        note_limit: 30,
+        pending_review: 0,
+        to_review: 0,
+      },
+    };
+    server.repos["p-1"] = [];
+    renderPanel(server, "/projects/p-1/overview");
+    const ready = await screen.findByRole("region", { name: "Ready for your agent" });
+    for (const name of ["Add repository", "Open memory"]) {
+      const link = await within(ready).findByRole("link", { name });
+      expect(link).toHaveClass("underline");
+      expect(link.className).not.toContain("hover:underline");
+    }
+    expect(screen.getByRole("link", { name: "Manage apps" })).toHaveClass("underline");
+  });
+
   it("says every part is ready once apps, sources, code and memory are there", async () => {
     const server = new FakeHome();
     server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];

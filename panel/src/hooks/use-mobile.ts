@@ -22,3 +22,23 @@ function isMobileNow(): boolean {
 export function useIsMobile(): boolean {
   return useSyncExternalStore(subscribe, isMobileNow, () => false);
 }
+
+const NARROW_QUERY = "(max-width: 767px)";
+
+function subscribeNarrow(onChange: () => void): () => void {
+  if (typeof window.matchMedia !== "function") return () => undefined;
+  const query = window.matchMedia(NARROW_QUERY);
+  query.addEventListener("change", onChange);
+  return () => {
+    query.removeEventListener("change", onChange);
+  };
+}
+
+function isNarrowNow(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
+}
+
+/** True below 768 px, the md breakpoint of the setup wizard grid: the stepper folds into one row (P24.64). */
+export function useIsNarrow(): boolean {
+  return useSyncExternalStore(subscribeNarrow, isNarrowNow, () => false);
+}

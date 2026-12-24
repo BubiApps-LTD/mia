@@ -690,6 +690,19 @@ for (const viewport of VIEWPORTS) {
       await expect(progress.getByText("Encryption key")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Copy Claude Code command" })).toBeVisible();
       await expect(page.getByRole("list", { name: "What your agent does" })).toBeVisible();
+      // P24.64 (XF-05): the stepper is one row on a phone, so the heading and the first command are in the
+      // first screen
+      const heading = await page
+        .getByRole("heading", { level: 1, name: AGENT_FIRST.heading })
+        .boundingBox();
+      expect(heading?.y ?? Infinity, "step heading top in the first screen").toBeLessThan(320);
+      const firstCopy = await page
+        .getByRole("button", { name: "Copy Claude Code command" })
+        .boundingBox();
+      expect(
+        (firstCopy?.y ?? Infinity) + (firstCopy?.height ?? 0),
+        "first command's copy button above the fold",
+      ).toBeLessThanOrEqual(viewport.height);
       const noSideways = async () =>
         page.evaluate(() => {
           const root = (

@@ -383,13 +383,28 @@ function Tile({
           </Badge>
         ) : null}
         {state === null ? (
-          <span className="flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
-            {shared ? (
-              <Share2 aria-hidden="true" className="size-3.5 shrink-0" />
-            ) : (
-              <Lock aria-hidden="true" className="size-3.5 shrink-0" />
+          // P24.64: "Not syncing in this version" wraps instead of being cut; a syncing tile keeps one line
+          <span
+            className={cn(
+              "flex gap-1 text-xs text-muted-foreground",
+              card.syncs ? "items-center whitespace-nowrap" : "items-start",
             )}
-            <span className="truncate" {...(card.syncs ? {} : { "data-not-syncing": "" })}>
+          >
+            {shared ? (
+              <Share2
+                aria-hidden="true"
+                className={cn("size-3.5 shrink-0", card.syncs ? "" : "mt-px")}
+              />
+            ) : (
+              <Lock
+                aria-hidden="true"
+                className={cn("size-3.5 shrink-0", card.syncs ? "" : "mt-px")}
+              />
+            )}
+            <span
+              className={card.syncs ? "truncate" : "min-w-0"}
+              {...(card.syncs ? {} : { "data-not-syncing": "" })}
+            >
               {/* P14.08: a source MIA cannot pull on a schedule yet says so instead of its setup time */}
               {card.syncs
                 ? `${level.name}${card.setup_minutes === null ? "" : ` · ~${String(card.setup_minutes)} min`}`

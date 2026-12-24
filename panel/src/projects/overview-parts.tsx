@@ -36,7 +36,7 @@ import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
 
 const LINK_CLASS =
-  "text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "text-sm font-medium text-primary underline underline-offset-4 hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 /** A fix action: one link to the page where the problem is solved. */
 export function FixLink({ target, children }: { target: FixTarget; children: ReactNode }) {

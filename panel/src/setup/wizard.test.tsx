@@ -1668,6 +1668,97 @@ describe("setup wizard", () => {
   });
 });
 
+// P24.64 (XF-05, XF-16): on a phone the stepper is one row; the focused heading has no box; links underline.
+describe("setup wizard on a phone", () => {
+  function narrowScreen() {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(
+        (query: string) =>
+          ({
+            matches: query === "(max-width: 767px)",
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          }) as unknown as MediaQueryList,
+      ),
+    );
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("folds the stepper into one row that opens the full list", async () => {
+    narrowScreen();
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const compact = document.querySelectorAll<HTMLDetailsElement>("details[data-stepper-compact]");
+    expect(compact).toHaveLength(1);
+    const row = compact[0] as HTMLDetailsElement;
+    expect(row.open).toBe(false);
+    const summary = row.querySelector("summary");
+    expect(summary?.querySelector("[data-stepper-summary]")).toHaveTextContent(
+      /^Step 4 of 6 · Your agent sets up$/,
+    );
+    expect(summary).toHaveTextContent("Show all steps");
+    const navs = screen.getAllByRole("navigation", { name: "Setup progress", hidden: true });
+    expect(navs).toHaveLength(1);
+    expect(row.contains(navs[0] as HTMLElement)).toBe(true);
+    fireEvent.click(summary as HTMLElement);
+    expect(row.open).toBe(true);
+    // Finish later stays under the row as the phone's way out
+    expect(row.contains(button("Finish later"))).toBe(false);
+  });
+
+  it("names a by-hand step in the row by its own path", async () => {
+    narrowScreen();
+    const panel = projectPanel();
+    panel.mode = "connect";
+    renderPanel(panel, "/setup?step=6");
+    await step("Sources");
+    expect(document.querySelector("[data-stepper-summary]")).toHaveTextContent(
+      /^Set up by hand · 2 of 3 · Sources$/,
+    );
+  });
+
+  it("keeps the full list open, with no row, on a wide screen", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    expect(document.querySelector("details[data-stepper-compact]")).toBeNull();
+    expect(document.querySelector("[data-stepper-summary]")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Setup progress" })).toBeVisible();
+  });
+
+  it("moves focus to the new step's heading, which draws no focus box", async () => {
+    renderPanel(new FakePanel());
+    await step("Welcome");
+    click("Start setup");
+    const heading = await step("Admin password");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(heading.id).toBe("setup-step-heading");
+    expect(heading.className).toContain("focus:outline-none");
+  });
+
+  it("underlines the link to Agents on the Done step", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.completed = true;
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    const link = await screen.findByRole("link", { name: "Create token" });
+    expect(link).toHaveAttribute("href", "/agents");
+    expect(link).toHaveClass("underline");
+    expect(link.className).not.toContain("hover:underline");
+  });
+});
+
 describe("resumeStep", () => {
   const auth: AuthStatus = {
     setup_required: false,

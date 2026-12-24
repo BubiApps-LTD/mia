@@ -2,7 +2,14 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { CheckIcon, CircleCheckIcon, CircleIcon, Loader2Icon, MinusIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CircleCheckIcon,
+  CircleIcon,
+  Loader2Icon,
+  MinusIcon,
+} from "lucide-react";
 import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -27,6 +34,7 @@ import {
   useSourceCards,
 } from "@/api/queries";
 import { CopySnippet } from "@/components/copy-snippet";
+import { useIsNarrow } from "@/hooks/use-mobile";
 import { LoadingState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -119,6 +127,42 @@ function Stepper({
         </div>
       ))}
     </nav>
+  );
+}
+
+/** The one-row step indicator on a phone: "Step 4 of 6 · Your agent sets up" (P24.64, XF-05). */
+function compactStepText(step: StepNumber): string {
+  const { number, of, path } = stepLabel(step);
+  const name = STEPS[step - 1] ?? "";
+  return path === "agent"
+    ? `Step ${String(number)} of ${String(of)} · ${name}`
+    : `Set up by hand · ${String(number)} of ${String(of)} · ${name}`;
+}
+
+/**
+ * P24.64 (XF-05): below 768 px the stepper folds into one tappable row, so the step heading and its first
+ * command sit in the first screen; the row opens the full list. Wider, the list is always shown. A wide
+ * screen gets a plain wrapper, not a details element, because a details without a summary draws the
+ * browser's own "Details" row.
+ */
+function CompactStepper({ step, children }: { step: StepNumber; children: ReactNode }) {
+  const narrow = useIsNarrow();
+  if (!narrow) return <div data-stepper-full="">{children}</div>;
+  return (
+    // a new step starts folded again: the key remounts the row on each step
+    <details key={step} data-stepper-compact="" className="group">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 border-b border-border text-sm [&::-webkit-details-marker]:hidden">
+        <span data-stepper-summary="" className="min-w-0 flex-1 font-medium">
+          {compactStepText(step)}
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground">Show all steps</span>
+        <ChevronDownIcon
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+        />
+      </summary>
+      <div className="pt-4">{children}</div>
+    </details>
   );
 }
 
@@ -1092,7 +1136,8 @@ function projectSourceCount(
   ).size;
 }
 
-const LINK_CLASS = "text-primary underline-offset-4 hover:underline";
+// P24.64 (XF-16): a link action reads as a link: underlined, thicker on hover
+const LINK_CLASS = "text-primary underline underline-offset-4 hover:decoration-2";
 
 /**
  * The Done step's sources row (P13.25, R-01): one source by name with its first-sync line in the one
@@ -1467,13 +1512,15 @@ export function SetupWizard({
   return (
     <div className="grid gap-8 md:grid-cols-[15rem_1fr]">
       <aside className="space-y-4">
-        <Stepper
-          step={step}
-          furthest={furthest}
-          demo={demo}
-          passedOver={passedOver}
-          hidden={hidden}
-        />
+        <CompactStepper step={step}>
+          <Stepper
+            step={step}
+            furthest={furthest}
+            demo={demo}
+            passedOver={passedOver}
+            hidden={hidden}
+          />
+        </CompactStepper>
         {signedIn && setup !== null && !setup.completed ? <FinishLater step={step} /> : null}
       </aside>
       <section className="min-w-0 space-y-6" aria-labelledby="setup-step-heading">
@@ -1483,7 +1530,7 @@ export function SetupWizard({
             id="setup-step-heading"
             ref={heading}
             tabIndex={-1}
-            className="text-2xl font-semibold"
+            className="text-2xl font-semibold focus:outline-none"
           >
             {headingText}
           </h1>
