@@ -23,10 +23,12 @@ from sqlalchemy import insert
 from mia import __version__
 from mia.app import create_app
 from mia.backup import local_backups
+from mia.connectors.ecb_fx import EcbFxConnector
 from mia.connectors.revenuecat import RevenueCatConnector
 from mia.manage.settings import backup_settings
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import SqliteRecordStore
+from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
 from mia.state.migrations import head_revision
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
@@ -432,7 +434,8 @@ def _rows(client: TestClient) -> dict[str, Any]:
 
 def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None:
     engine = _engine(client)
-    # without a connection: only the built-in ECB rates and the update check, which is off by default
+    # without a connection (this test app runs no scheduler, so it adds no built-in connection, like a demo
+    # install): only the ECB rates, which then call nowhere and read Off, and the update check, off by default
     rows = _rows(client)
     assert list(rows) == ["ecb_fx", "update_check"]
     assert rows["ecb_fx"] == {
@@ -492,3 +495,17 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
     _pull(engine, 4, "rc-1", "done", "2026-12-22T11:00:00.000000Z", None)
     row = _rows(client)["revenuecat"]
     assert (row["refused"], row["last_pull_finished_at"]) == ([], "2026-12-22T11:00:00Z")
+
+
+def test_outbound_built_in_ecb_is_on_with_its_built_in_connection(client: TestClient) -> None:
+    """A real install adds the ECB rates' built-in connection at start (P14.06): its row reads on."""
+    engine = _engine(client)
+    assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == [BUILTIN_ECB_FX]
+    _pull(engine, 1, BUILTIN_ECB_FX, "done", "2026-12-22T06:00:00.000000Z", None)
+    row = _rows(client)["ecb_fx"]
+    assert (row["display_name"], row["connections"], row["on"], row["last_pull_finished_at"]) == (
+        "ECB exchange rates (built-in)",
+        1,
+        True,
+        "2026-12-22T06:00:00Z",
+    )
