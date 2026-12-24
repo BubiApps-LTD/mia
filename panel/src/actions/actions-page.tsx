@@ -194,7 +194,9 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
         <StatusHeader
           // P24 review r1: a change MIA is still sending or checking is not "Nothing waits"
           tone={decisions > 0 ? "attention" : inProgress > 0 ? "quiet" : "fresh"}
-          word={decisions > 0 ? "Waiting for you" : inProgress > 0 ? "In progress" : "Nothing waits"}
+          word={
+            decisions > 0 ? "Waiting for you" : inProgress > 0 ? "In progress" : "Nothing waits"
+          }
           cause={waiting ?? "No ad change or memory edit waits for your decision."}
         />
       )}
