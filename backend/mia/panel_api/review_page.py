@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import Response as StarletteResponse
 
 from mia.actions import catalog, state_machine
-from mia.actions.approval import ApprovalError, RejectTextError
+from mia.actions.approval import WRITES_OFF, ApprovalError, RejectTextError
 from mia.actions.proposals import latest_outcome
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.actions import (
@@ -205,6 +205,10 @@ def _use(request: Request, link_id: str) -> None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)
 
 
+def _release(request: Request, link_id: str) -> None:
+    HumanLinkStore(state_engine(request)).release(link_id, purpose=PURPOSE)
+
+
 def _record(request: Request, link_id: str, outcome: str, reason: str | None = None) -> None:
     HumanLinkStore(state_engine(request)).record_outcome(link_id, outcome, reason=reason)
 
@@ -258,7 +262,11 @@ async def review_submit(
             )
         )
     except ApprovalError as exc:
-        await anyio.to_thread.run_sync(_record, request, link_id, "failed", str(exc))
+        if str(exc) == WRITES_OFF:
+            # P24 review r1: switched off after the check above, nothing was approved: the link stays usable
+            await anyio.to_thread.run_sync(_release, request, link_id)
+        else:
+            await anyio.to_thread.run_sync(_record, request, link_id, "failed", str(exc))
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     done = await execute_outcome(approvals, action.action_id, approval_id)
     kept, kind = await anyio.to_thread.run_sync(latest_outcome, ProposalStore(state_engine(request)), action)

@@ -355,6 +355,26 @@ class HumanLinkStore:
                 )
         return link
 
+    def release(self, link_id: str, *, purpose: str) -> bool:
+        """Give a used link back unused while its step has no outcome yet (P24 review r1): the step was
+        refused before anything happened (ad account changes turned off between the route's check and the
+        approval), so the link stays usable until it expires. False when it is unknown, unused or decided."""
+        h = human_links.c
+        with self._engine.begin() as conn:
+            return (
+                conn.execute(
+                    update(human_links)
+                    .where(
+                        h.link_hash == link_hash(link_id),
+                        h.purpose == purpose,
+                        h.used_at.is_not(None),
+                        h.outcome == "pending",
+                    )
+                    .values(used_at=None)
+                ).rowcount
+                == 1
+            )
+
     def record_outcome(self, link_id: str, outcome: str, *, reason: str | None = None) -> bool:
         """Set the outcome of a used link once; False when the link is unused, unknown or already decided."""
         return self.record_outcome_hash(link_hash(link_id), outcome, reason=reason)
