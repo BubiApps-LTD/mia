@@ -129,7 +129,7 @@ def test_a_token_is_created_shown_once_listed_without_secret_and_revoked(client:
     assert info["tables"] is None
     assert info["user_level_tables"] is True
     assert info["active"] is True
-    assert set(issued["snippets"]) == {"claude_code", "cursor", "codex", "gemini_cli"}
+    assert set(issued["snippets"]) == {"claude_code", "cursor", "codex", "gemini_cli", "vscode"}
     assert token in issued["snippets"]["claude_code"]
     assert issued["endpoint"] == "http://127.0.0.1:8790/mcp"
 

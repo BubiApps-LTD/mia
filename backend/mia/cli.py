@@ -45,7 +45,6 @@ import asyncio
 import getpass
 import json
 import os
-import shlex
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -556,15 +555,10 @@ def _setup_token(args: argparse.Namespace) -> int:
 
 
 def setup_client_snippets(url: str, token: str) -> dict[str, str]:
-    """The lines ``mia setup-token`` prints (P25.11): Cursor and Gemini CLI as on the token reveal page
-    (``client_snippets``), and VS Code's ``code --add-mcp`` with an HTTP server entry."""
+    """The lines ``mia setup-token`` prints (P25.11): Cursor, Gemini CLI and VS Code's ``code --add-mcp``,
+    exactly as the token reveal page shows them (``client_snippets``) once the agent has its own token."""
     shared = client_snippets(url, token)
-    vscode = {"name": "mia", "type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
-    return {
-        "cursor": shared["cursor"],
-        "gemini_cli": shared["gemini_cli"],
-        "vscode": f"code --add-mcp {shlex.quote(json.dumps(vscode))}",
-    }
+    return {key: shared[key] for key in ("cursor", "gemini_cli", "vscode")}
 
 
 AGENT_HEADER_NOT_READY: Final = "MIA is starting or its data folder is missing"

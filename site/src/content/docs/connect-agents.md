@@ -62,6 +62,12 @@ export MIA_MCP_TOKEN='mia_<your token>'
 }
 ```
 
+## VS Code
+
+```bash
+code --add-mcp '{"name": "mia", "type": "http", "url": "http://127.0.0.1:8790/mcp", "headers": {"Authorization": "Bearer mia_<your token>"}}'
+```
+
 ## Claude Desktop
 
 Run `docker exec mia mia mcp-bundle --out /data/mia.mcpb`, copy the file out of the container and open it in Claude Desktop. It asks for the MIA MCP URL (the local one by default) and your token, and runs a small stdio bridge with the local `python3`. The bundle itself holds no token.

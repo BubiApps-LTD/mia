@@ -321,7 +321,7 @@ def test_client_snippets_carry_endpoint_and_token() -> None:
     url = endpoint_url(f"https://{PUBLIC_HOST}")
     assert url == f"https://{PUBLIC_HOST}/mcp"
     snippets = client_snippets(url, token)
-    assert set(snippets) == {"claude_code", "cursor", "codex", "gemini_cli"}
+    assert set(snippets) == {"claude_code", "cursor", "codex", "gemini_cli", "vscode"}
     assert snippets["claude_code"] == (
         f"claude mcp add --transport http mia {url} --header 'Authorization: Bearer {token}'"
     )
@@ -332,6 +332,20 @@ def test_client_snippets_carry_endpoint_and_token() -> None:
     assert f'url = "{url}"' in snippets["codex"]
     assert 'bearer_token_env_var = "MIA_MCP_TOKEN"' in snippets["codex"]
     assert f"export MIA_MCP_TOKEN={token}" in snippets["codex"]
+
+
+def test_client_snippets_carry_the_vs_code_line_the_setup_token_promised() -> None:
+    """P25 review r1: the quick start sends a VS Code user from ``mia setup-token`` to the token page for the
+    same ``code --add-mcp`` line with the agent's own token, so the token page's snippets carry it too."""
+    token = "mia_" + "Z" * 43
+    line = client_snippets(LOCAL_ENDPOINT, token)["vscode"]
+    args = shlex.split(line)
+    assert args[:2] == ["code", "--add-mcp"]
+    assert len(args) == 3
+    assert json.loads(args[2]) == {
+        "name": "mia", "type": "http", "url": LOCAL_ENDPOINT, "headers": {"Authorization": f"Bearer {token}"},
+    }  # fmt: skip
+    assert cli.setup_client_snippets(LOCAL_ENDPOINT, token)["vscode"] == line
 
 
 def test_client_snippets_parse_to_the_configurations_real_clients_accepted() -> None:

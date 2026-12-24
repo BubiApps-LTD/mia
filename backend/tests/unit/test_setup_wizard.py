@@ -166,7 +166,7 @@ def test_wizard_end_to_end_in_demo_mode(fresh: TestClient, new_key_path: Path, d
     token = issued.json()
     assert token["endpoint"].endswith("/mcp")
     assert token["info"]["projects"] is None
-    assert set(token["snippets"]) == {"claude_code", "cursor", "codex", "gemini_cli"}
+    assert set(token["snippets"]) == {"claude_code", "cursor", "codex", "gemini_cli", "vscode"}
     assert all(token["token"] in snippet for name, snippet in token["snippets"].items() if name != "codex")
     verified = TokenStore(engine).verify(token["token"])
     assert verified is not None

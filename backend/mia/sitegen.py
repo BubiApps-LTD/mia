@@ -460,12 +460,13 @@ def source_guides(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[s
 
 def connect_agents() -> dict[str, str]:
     snippets = client_snippets(LOCAL_ENDPOINT, PLACEHOLDER_TOKEN)
-    langs = {"claude_code": "bash", "cursor": "json", "codex": "toml", "gemini_cli": "json"}
+    langs = {"claude_code": "bash", "cursor": "json", "codex": "toml", "gemini_cli": "json", "vscode": "bash"}
     names = {
         "claude_code": "Claude Code",
         "cursor": "Cursor",
         "codex": "Codex CLI",
         "gemini_cli": "Gemini CLI",
+        "vscode": "VS Code",
     }
     body = [
         "Create a token on the panel's **MCP** page (or in the setup wizard's agent step) and pick its "

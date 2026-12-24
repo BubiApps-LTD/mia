@@ -54,8 +54,8 @@
   narrowing applies at once. ``TokenStore.revoke`` of the grant's ID (``token_revoke``, the Agents page)
   revokes it together with every live token minted from it; the next helper run then exits 1 once setup is
   complete.
-- ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI and Gemini
-  CLI; it is shown together with the token, once.
+- ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI, Gemini
+  CLI and VS Code (``code --add-mcp``); it is shown together with the token, once.
 - ``first_start_banner`` (P21.02) is the banner the writer logs on each start while setup is open: the
   token-less helper lines of ``helper_client_snippets``, the ``mia setup-token`` pointer, the first sentence
   for the agent (``MIA_TRY=demo`` picks the demo one, ``try_demo``) and the SSH-tunnel line; never a token.
@@ -922,6 +922,7 @@ def client_snippets(url: str, token: str) -> Mapping[str, str]:
     header = f"Authorization: Bearer {token}"
     servers = {"mcpServers": {"mia": {"url": url, "headers": {"Authorization": f"Bearer {token}"}}}}
     gemini = {"mcpServers": {"mia": {"httpUrl": url, "headers": {"Authorization": f"Bearer {token}"}}}}
+    vscode = {"name": "mia", "type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
     return {
         "claude_code": (
             f"claude mcp add --transport http mia {shlex.quote(url)} --header {shlex.quote(header)}"
@@ -933,6 +934,7 @@ def client_snippets(url: str, token: str) -> Mapping[str, str]:
             f"# shell profile\nexport {CODEX_TOKEN_ENV}={shlex.quote(token)}"
         ),
         "gemini_cli": "# .gemini/settings.json\n" + json.dumps(gemini, indent=2),
+        "vscode": f"code --add-mcp {shlex.quote(json.dumps(vscode))}",
     }
 
 
