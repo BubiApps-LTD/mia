@@ -1059,6 +1059,10 @@ describe("setup wizard", () => {
     expect(within(progress).queryByRole("link", { name: /Connect your agent/ })).toBeNull();
     const projectLink = within(progress).getByRole("link", { name: /^First project/ });
     expect(projectLink).toHaveTextContent("First project (completed)");
+    // P24.67 (ADR-0057): a completed step is a success wash with its tick, never a brass fill
+    const done = projectLink.querySelector("[data-step-marker]") as HTMLElement;
+    expect(done.className).toContain("bg-success-soft");
+    expect(done.className).not.toMatch(/bg-primary/);
     fireEvent.click(projectLink);
     await step("First project");
     expect(router.state.location.search).toEqual({ step: 5 });

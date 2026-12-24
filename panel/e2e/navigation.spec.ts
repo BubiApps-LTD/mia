@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { primaryMarksOutsideActions } from "./primary-fill";
 
 // P13.04: the app shell in a real browser. The panel API is answered by page.route with a small
 // signed-in fixture, so the spec runs on the static build and on the smoke container alike. From
@@ -743,6 +744,35 @@ const PENDING_PROPOSAL = {
     },
   ],
 };
+
+// P24.67 (ADR-0057): in the dark theme brass fills only primary actions; a count, a selected card, a
+// pressed filter chip or a status is drawn in neutral or status tokens on every signed-in page.
+test("solid primary marks only primary actions on every page (dark, P24.67)", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => {
+    (
+      globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+    ).localStorage.setItem("mia.theme", "dark");
+  });
+  await page.route(
+    (url) => url.pathname === "/api/actions",
+    async (route) => {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ pending_approval: 1, proposals: [PENDING_PROPOSAL] }),
+      });
+    },
+  );
+  for (const { path } of PAGES) {
+    await openAt(page, path);
+    await page.waitForTimeout(400); // past the 300 ms skeleton delay
+    expect(await primaryMarksOutsideActions(page), `primary marks on ${path}`).toEqual([]);
+  }
+  // a selected inbox card
+  await page.goto("/actions?item=a-1");
+  await expect(page.locator('a[aria-current][href*="item=a-1"]')).toBeVisible();
+  expect(await primaryMarksOutsideActions(page), "primary marks on /actions?item=a-1").toEqual([]);
+});
 
 const HOME_STATES: {
   name: string;

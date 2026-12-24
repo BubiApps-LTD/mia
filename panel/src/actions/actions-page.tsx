@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UtcTime } from "@/components/utc-time";
 import { cn } from "@/lib/utils";
+import { FILTER_CHIP_PRESSED_CLASS } from "@/theme/controls";
 
 /** One row of the inbox list: state, what it is, project and agent, when. The whole row selects it. */
 function InboxRow({
@@ -57,7 +58,7 @@ function InboxRow({
         aria-current={selected ? "true" : undefined}
         className={cn(
           "block space-y-1 rounded-lg border border-border bg-card p-3 hover:bg-muted",
-          selected && "border-primary ring-1 ring-primary",
+          selected && "border-foreground ring-1 ring-foreground",
         )}
       >
         <span className="flex flex-wrap items-center justify-between gap-2">
@@ -241,7 +242,8 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
               <Button
                 key={value}
                 size="sm"
-                variant={kind === value ? "secondary" : "ghost"}
+                variant="outline"
+                className={kind === value ? FILTER_CHIP_PRESSED_CLASS : undefined}
                 aria-pressed={kind === value}
                 onClick={() => {
                   go({

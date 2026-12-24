@@ -235,9 +235,11 @@ const RENDER: Record<string, () => Promise<void>> = {
       </p>,
     );
     expect(screen.getByText("Connected").className).toContain("bg-success-soft");
-    expect(screen.getByText("Sync failed").className).toContain(
-      "text-destructive-solid-foreground",
-    );
+    // P24.67 (ADR-0057): a failure is a red wash with a red border, the same shape as 'Connected'
+    const failed = screen.getByText("Sync failed").className;
+    expect(failed).toContain("bg-destructive-soft");
+    expect(failed).toContain("border-destructive/40");
+    expect(failed).not.toContain("destructive-solid");
     await expectAccessible();
   },
   breadcrumb: async () => {

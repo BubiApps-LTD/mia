@@ -36,6 +36,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UtcTime } from "@/components/utc-time";
 import { ageTitle, utcInText } from "@/lib/time";
+import { cn } from "@/lib/utils";
+import { FILTER_CHIP_PRESSED_CLASS } from "@/theme/controls";
 import { DEMO_FEED_TEXT } from "@/connections/feeds";
 import { StatusBadge } from "@/connections/parts";
 import { publishedText } from "@/connections/shared";
@@ -298,8 +300,8 @@ function SchemaTree({
         key={text}
         type="button"
         size="sm"
-        variant={pressed ? "default" : "outline"}
-        className="h-7 px-2 font-mono text-xs"
+        variant="outline"
+        className={cn("h-7 px-2 font-mono text-xs", pressed && FILTER_CHIP_PRESSED_CLASS)}
         aria-pressed={pressed}
         aria-label={name}
         onClick={() => {

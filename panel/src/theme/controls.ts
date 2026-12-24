@@ -21,6 +21,13 @@ export const SELECT_CLASS = `flex h-9 w-full rounded-md ${CONTROL_BOUNDARY_CLASS
 // in the boundary colour while off, so the state is never carried by the fill alone.
 export const SWITCH_CLASS = `peer inline-flex h-5 w-9 shrink-0 items-center rounded-full ${CONTROL_BOUNDARY_CLASS} transition-colors ${FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary`;
 
+// P24.67 (ADR-0057): a filter chip (Approvals kinds, source categories, Data layers). At rest it is the
+// control boundary; pressed it is a neutral fill with a 2 px foreground edge, never the primary fill,
+// which belongs to primary actions.
+export const FILTER_CHIP_CLASS = CONTROL_BOUNDARY_CLASS;
+export const FILTER_CHIP_PRESSED_CLASS =
+  "border-2 border-foreground bg-secondary text-secondary-foreground";
+
 export const BUTTON_BASE_CLASS = `inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,scale] duration-120 ease-out ${FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4`;
 
 export const BUTTON_VARIANT_CLASSES = {

@@ -348,6 +348,10 @@ describe("app shell (P13.04)", () => {
     await waitFor(() => {
       expect(approvals).toHaveTextContent("2 waiting for you");
     });
+    // P24.67 (ADR-0057): a count is bone on the ink sidebar, never a brass fill
+    const count = approvals?.querySelector('[data-sidebar="menu-badge"]') as HTMLElement;
+    expect(count.className).toContain("bg-sidebar-foreground");
+    expect(count.className).not.toMatch(/sidebar-primary/);
     expect(nav).not.toHaveTextContent("without a project");
   });
 

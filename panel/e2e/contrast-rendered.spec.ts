@@ -61,6 +61,8 @@ const TEXT_PAIRS: [string, string][] = [
   ["sidebar-foreground", "sidebar"],
   ["sidebar-accent-foreground", "sidebar-accent"],
   ["sidebar-primary-foreground", "sidebar-primary"],
+  // P24.67: the sidebar count badge, bone on ink in both themes
+  ["sidebar", "sidebar-foreground"],
 ];
 
 const BUTTON_OUTLINE = `${BUTTON_BASE_CLASS} ${BUTTON_VARIANT_CLASSES.outline} ${BUTTON_SIZE_CLASSES.default}`;

@@ -34,7 +34,7 @@ import {
   matchesSearch,
   TILE_SUBLINES,
 } from "@/sources/shared";
-import { CONTROL_BOUNDARY_CLASS, FOCUS_RING_CLASS } from "@/theme/controls";
+import { FILTER_CHIP_CLASS, FILTER_CHIP_PRESSED_CLASS, FOCUS_RING_CLASS } from "@/theme/controls";
 
 type Filter = SourceCard["category"] | "code" | "all";
 
@@ -321,9 +321,7 @@ function Chip({
       className={cn(
         "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm",
         FOCUS_RING_CLASS,
-        pressed
-          ? "border-2 border-primary bg-primary text-primary-foreground"
-          : CONTROL_BOUNDARY_CLASS,
+        pressed ? FILTER_CHIP_PRESSED_CLASS : FILTER_CHIP_CLASS,
       )}
     >
       {label}

@@ -213,7 +213,7 @@ function RepoTable({
             <TableRow
               key={r.repo}
               aria-current={r.repo === citedRepo ? "true" : undefined}
-              className={cn("border-b border-border", r.repo === citedRepo && "bg-primary/10")}
+              className={cn("border-b border-border", r.repo === citedRepo && "bg-muted")}
             >
               <TableCell className="py-2 font-mono whitespace-normal">{r.repo}</TableCell>
               <TableCell className="whitespace-normal">{ROLES[r.role]}</TableCell>

@@ -143,7 +143,7 @@ export function TokenCreateForm({
           ].map((card) => (
             <label
               key={card.id}
-              className="flex items-start gap-2 rounded-md border border-border p-3 text-sm has-[:checked]:border-primary"
+              className="flex items-start gap-2 rounded-md border border-border p-3 text-sm has-[:checked]:border-foreground"
             >
               <input
                 type="radio"

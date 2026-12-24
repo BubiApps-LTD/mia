@@ -1483,6 +1483,15 @@ describe("Approvals inbox (P24.04)", () => {
       const badge = await within(detail).findByTestId("inbox-state");
       expect(badge).toHaveTextContent(state.word);
       expect(badge.querySelector("svg[data-icon]")).not.toBeNull();
+      // P24.67 (ADR-0057): a failure is a wash with a border, the same shape as 'Partially applied'
+      if (["Blocked", "Apply failed"].includes(state.word)) {
+        expect(badge.className).toContain("bg-destructive-soft");
+        expect(badge.className).toContain("border-destructive/40");
+        expect(badge.className).not.toContain("destructive-solid");
+      }
+      if (state.word === "Partially applied") {
+        expect(badge.className).toMatch(/border-\w+\/40 bg-\w+-soft/);
+      }
       expect(detail).toHaveTextContent(state.says);
       const trail = within(detail).getByRole("list", { name: "Trail" });
       expect(trail).toHaveTextContent("Suggested by MacBook for Alpha");

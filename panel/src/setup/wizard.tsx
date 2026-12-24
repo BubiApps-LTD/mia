@@ -192,9 +192,10 @@ function StepperItem({
       data-position={place.path === "agent" ? String(place.number) : undefined}
       className={cn(
         "inline-flex size-6 shrink-0 items-center justify-center rounded-full border-2 text-xs",
-        completed ? "border-primary bg-primary text-primary-foreground" : "border-border",
+        // P24.67 (ADR-0057): a done step is a success wash with its tick; brass is for actions only
+        completed ? "border-success bg-success-soft text-success" : "border-border",
         number === step
-          ? "border-primary font-semibold text-foreground ring-2 ring-primary/30"
+          ? "border-foreground font-semibold text-foreground ring-2 ring-foreground/30"
           : null,
       )}
     >

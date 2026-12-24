@@ -462,7 +462,7 @@ function NavLink({
         </Link>
       </SidebarMenuButton>
       {badge === undefined ? null : (
-        <SidebarMenuBadge className="bg-sidebar-primary text-sidebar-primary-foreground">
+        <SidebarMenuBadge className="bg-sidebar-foreground text-sidebar">
           {badge}
           <span className="sr-only"> {BADGE_WORDS[item.key]}</span>
         </SidebarMenuBadge>

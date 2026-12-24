@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { primaryMarksOutsideActions } from "./primary-fill";
 import { demoAccountName } from "./readme-fixture";
 
 // P24.07: the single-use pages an agent sends the human to (credential entry, the per-action review, the
@@ -815,3 +816,20 @@ for (const viewport of VIEWPORTS) {
     });
   }
 }
+
+// P24.67 (ADR-0057): on /setup at the agent step with the steps before it done, the completed markers are
+// a success wash and the current one a foreground ring; brass fills only the primary actions (dark).
+test("/setup marks completed steps without the primary fill (dark, P24.67)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => {
+    (
+      globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+    ).localStorage.setItem("mia.theme", "dark");
+  });
+  await fakeApi(page, AGENT_FIRST);
+  await page.goto(AGENT_FIRST.path);
+  await expect(page.getByRole("heading", { level: 1, name: AGENT_FIRST.heading })).toBeVisible();
+  const progress = page.getByRole("navigation", { name: "Setup progress" });
+  await expect(progress.locator("[data-step-marker] svg").first()).toBeVisible();
+  expect(await primaryMarksOutsideActions(page), "primary marks on /setup").toEqual([]);
+});

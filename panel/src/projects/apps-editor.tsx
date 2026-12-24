@@ -372,7 +372,7 @@ function AppForm({
               <label
                 key={value}
                 className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-lg border-2 border-input bg-card p-3 has-checked:border-primary has-focus-visible:ring-2 has-focus-visible:ring-ring",
+                  "flex cursor-pointer items-start gap-3 rounded-lg border-2 border-input bg-card p-3 has-checked:border-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring",
                 )}
               >
                 <input

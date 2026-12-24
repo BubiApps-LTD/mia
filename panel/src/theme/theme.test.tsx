@@ -69,6 +69,8 @@ const PAIRS: [string, string, number][] = [
   ["sidebar-accent-foreground", "sidebar-accent", TEXT],
   ["sidebar-accent-foreground", "sidebar", TEXT],
   ["sidebar-primary-foreground", "sidebar-primary", TEXT],
+  // P24.67: the sidebar count badge, bone on ink in both themes
+  ["sidebar", "sidebar-foreground", TEXT],
   ...["background", "card", "popover", "muted"].map((bg): [string, string, number] => [
     "input",
     bg,
@@ -255,15 +257,52 @@ describe("theme tokens", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("draws the filled destructive button and pill with the solid pair (R-17)", () => {
+  // P24.67 (ADR-0057): the solid pair is the destructive button's alone; a status pill is a wash
+  it("draws the filled destructive button with the solid pair and every pill as a wash (R-17)", () => {
     const controls = readFileSync(join(SRC, "theme", "controls.ts"), "utf8");
     expect(controls).toContain("bg-destructive-solid text-destructive-solid-foreground");
     const badge = readFileSync(join(SRC, "components", "ui", "badge.tsx"), "utf8");
-    expect(badge).toContain("bg-destructive-solid text-destructive-solid-foreground");
+    expect(badge).not.toContain("destructive-solid");
+    expect(badge).toContain("border-destructive/40 bg-destructive-soft text-destructive");
     // white text on the fill in both themes, never the dark theme's light red
     for (const set of Object.values(THEMES)) {
       expect(set["destructive-solid-foreground"]).toBe("oklch(1 0 0)");
     }
+  });
+
+  // P24.67 (ADR-0057): brass fills only what the owner acts on. Status, counts, selections and
+  // completed steps use neutral or status tokens; these are the only primary marks in panel/src.
+  it("solid primary marks only primary actions (ADR-0057)", () => {
+    const ALLOWED: Record<string, string[]> = {
+      // the primary button, and the checked switch track
+      "theme/controls.ts": [
+        "bg-primary",
+        "not-disabled:hover:bg-primary/90",
+        "data-[state=checked]:border-primary",
+        "data-[state=checked]:bg-primary",
+      ],
+      "components/ui/checkbox.tsx": [
+        "data-[state=checked]:border-primary",
+        "data-[state=checked]:bg-primary",
+      ],
+      // the skip link is an action
+      "routes/root.tsx": ["bg-primary"],
+      // tab underlines: the line tab, and the aria-current bottom border of the page tabs
+      "components/ui/tabs.tsx": ["after:bg-primary"],
+      "projects/project-page.tsx": ["aria-[current=page]:border-primary"],
+      "settings/settings-page.tsx": ["aria-[current=page]:border-primary"],
+    };
+    const MARK =
+      /[^\s"'`{}()]*\b(?:bg-primary|bg-sidebar-primary|border-primary|ring-primary)(?:\/\d+)?(?![\w-])/g;
+    const offenders = sourceFiles(SRC).flatMap((path) => {
+      const rel = path.slice(SRC.length + 1);
+      const allowed = ALLOWED[rel] ?? [];
+      return [...readFileSync(path, "utf8").matchAll(MARK)]
+        .map((m) => m[0])
+        .filter((mark) => !allowed.includes(mark))
+        .map((mark) => `${rel}: ${mark}`);
+    });
+    expect(offenders).toEqual([]);
   });
 
   it("defines every ADR-0035 semantic token", () => {

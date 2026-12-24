@@ -137,6 +137,9 @@ describe("source catalog", () => {
     // source on this screen has no chip
     expect(chips.map((c) => c.textContent)).toEqual(["All4", "Revenue1", "Ads1", "Code1"]);
     expect(chips[0]).toHaveAttribute("aria-pressed", "true");
+    // P24.67 (ADR-0057): a pressed filter chip is neutral, never the primary fill
+    expect(chips[0]?.className).toContain("bg-secondary");
+    expect(chips[0]?.className).not.toMatch(/bg-primary/);
     expect(
       screen.getByText("Shared: connect once, assign to the projects you choose"),
     ).toBeInTheDocument();
