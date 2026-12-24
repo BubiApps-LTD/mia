@@ -183,6 +183,70 @@ export function actionLabel(actionType: string): string {
   return ACTION_TEXT[actionType]?.label ?? sentence(actionType);
 }
 
+/**
+ * The one label pair of every approval screen (P24.52): the value read from the platform when the change
+ * was suggested is "Before", the value the change sets is "After" (ValuesTable, DiffTable, StackedDiff).
+ */
+export const VALUE_LABELS = { before: "Before", after: "After" } as const;
+
+/** "Before: read from Google Ads at" — the caption of a diff, followed by its UTC time (P24.52). */
+export function beforeCaption(source: string): string {
+  return `${VALUE_LABELS.before}: read from ${platformLabel(source)} at`;
+}
+
+/** "campaign Kite Notes android us", "ad set 1202 in Kite Notes android us", "campaign 123" (P24.52). */
+function entityObject(
+  entity: string,
+  campaignId: string,
+  connectionId: string,
+  names: CampaignNames,
+): string {
+  const slash = entity.indexOf("/");
+  if (slash < 0) return entity;
+  const kind = entity.slice(0, slash);
+  const id = entity.slice(slash + 1);
+  const word = (ENTITY_WORDS[kind] ?? sentence(kind)).toLowerCase();
+  if (kind === "campaign") return `${word} ${campaignName(id, connectionId, names) ?? id}`;
+  const parent = campaignName(campaignId, connectionId, names);
+  return parent === null ? `${word} ${id}` : `${word} ${id} in ${parent}`;
+}
+
+/**
+ * A title that names the concrete action (P24.52): "Pause campaign Willow Fern android sea", "Resume
+ * campaign …", "Pause ad set 1202 in Kite Notes android us", "Set the daily budget of Kite Notes android
+ * us to 45.00 USD", "Set the bid target of Ad set 7 to 2.10 USD". Without the diff (a list brief) or for
+ * any other type it reads "<action label> on <entity>". Values as the platform reported them (U-01).
+ */
+export function actionTitle(
+  action: Pick<ActionReview, "action_type" | "entity" | "campaign_id" | "connection_id"> &
+    Partial<Pick<ActionReview, "diff" | "before" | "params">>,
+  names: CampaignNames,
+): string {
+  const entity = entityLabel(action.entity, action.campaign_id, action.connection_id, names);
+  const diff = action.diff ?? [];
+  const currency = actionCurrency({ before: action.before ?? {}, params: action.params ?? {} });
+  if (action.action_type === "set_status") {
+    const row = diff.find((d) => d.field === "status");
+    const after = row === undefined ? null : statusValueText(row.after);
+    const object = entityObject(action.entity, action.campaign_id, action.connection_id, names);
+    if (after === "Paused") return `Pause ${object}`;
+    if (after === "Active") return `Resume ${object}`;
+  }
+  if (action.action_type === "set_daily_budget") {
+    const row = diff.find((d) => d.field === "daily_budget");
+    if (row !== undefined) {
+      return `Set the daily budget of ${entity} to ${fieldValueText(row.field, row.after, currency)}`;
+    }
+  }
+  if (action.action_type === "set_bid_target") {
+    const row = diff[0];
+    if (row !== undefined) {
+      return `Set the bid target of ${entity} to ${fieldValueText(row.field, row.after, currency)}`;
+    }
+  }
+  return `${actionLabel(action.action_type)} on ${entity}`;
+}
+
 /** One plain sentence on what the action type does; never the catalog's parameter syntax. */
 export function actionHint(actionType: string, catalogText: string): string {
   return ACTION_TEXT[actionType]?.hint ?? catalogText.replace(/\s*\(params:[^)]*\)/g, "");
@@ -297,6 +361,12 @@ export function fieldValueText(field: string, value: unknown, currency: string |
     return `${String(value)} ${currency}`;
   }
   return valueText(value);
+}
+
+/** The diff's values the change sets, each with its currency or status word: "45.00 USD" (P24.52). */
+export function afterText(action: Pick<ActionReview, "diff" | "before" | "params">): string {
+  const currency = actionCurrency(action);
+  return action.diff.map((d) => fieldValueText(d.field, d.after, currency)).join(", ");
 }
 
 /**

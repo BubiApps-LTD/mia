@@ -210,6 +210,38 @@ function action(id: string, seq: number, status: string, kind: string | null) {
   };
 }
 
+/**
+ * The synthetic names of the fixture's campaigns (P24.52), one per state in order (`4041773620<seq>`), as
+ * the write settings of `conn-capture` list them, so the captures show names, never bare IDs.
+ */
+export const CAMPAIGN_NAMES = [
+  "Willow Fern android sea",
+  "Kite Notes android us",
+  "Pebble Lane ios de",
+  "Lantern Quest android br",
+  "Run Club ios gb",
+  "Paper Fox android jp",
+  "Tidal Sums ios fr",
+  "Quiet Garden android in",
+  "Copper Trail ios ca",
+  "Night Owl android mx",
+] as const;
+
+/** The `conn-capture` account with its synced campaigns, merged into the walk's write settings. */
+export function captureAccount() {
+  return {
+    connection_id: "conn-capture",
+    display_name: "Capture Ads",
+    daily_budget_increase_limit: null,
+    account_id: "1234567890",
+    account_name: "Capture Ads",
+    campaigns: CAMPAIGN_NAMES.map((name, n) => ({
+      campaign_id: `4041773620${String(n + 1)}`,
+      name,
+    })),
+  };
+}
+
 /** The routed answers for the walk's project. */
 export function inboxFixture(projectId: string, projectName: string) {
   const actions = INBOX_STATES.map((s, n) => action(s.id, n + 1, s.status, s.kind ?? null));

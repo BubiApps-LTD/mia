@@ -15,7 +15,7 @@ import type {
   UnassignedList,
 } from "@/api/client";
 import type { HeldWrites } from "@/api/queries";
-import { type CampaignNames, entityLabel } from "@/actions/shared";
+import { actionTitle, type CampaignNames } from "@/actions/shared";
 import { connectionHealth } from "@/connections/state";
 import { unassignedText } from "@/projects/overview-state";
 import {
@@ -109,7 +109,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
         key: `ad.${action.action_id}`,
         kind: "ad",
         title: "Ad change waits for your approval",
-        detail: `${proposal.proposed_by} · ${entityLabel(action.entity, action.campaign_id, action.connection_id, input.campaignNames ?? new Map())}`,
+        detail: `${proposal.proposed_by} · ${actionTitle(action, input.campaignNames ?? new Map())}`,
         project: proposal.project_name,
         verb: "Review",
         link: { to: "/actions/$proposalId", proposalId: proposal.proposal_id },

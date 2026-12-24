@@ -107,6 +107,27 @@ const ACTION = {
   manual_link: null,
 };
 
+/** The fixture campaign's synced name: the review page names the change by it (P24.26, P24.52). */
+const CAMPAIGN_NAME = "Willow Fern android sea";
+
+/** `GET /api/actions/settings` as the review page reads it: the synced campaigns of the change's account. */
+const WRITE_SETTINGS = {
+  master_switch: true,
+  reauthentication:
+    "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends.",
+  platforms: [
+    {
+      platform: "meta_ads",
+      accounts: [
+        {
+          connection_id: "conn-meta",
+          campaigns: [{ campaign_id: "120208841234500000", name: CAMPAIGN_NAME }],
+        },
+      ],
+    },
+  ],
+};
+
 const REVIEW_FORM = {
   project_id: "prj-a",
   project_name: "Проект 東京",
@@ -162,6 +183,8 @@ interface Scenario {
   heading: RegExp;
   /** A modal sheet covers the exit link: check the lockup and overflow, not the exit. */
   modal?: boolean;
+  /** A further check of the reached state. */
+  check?: (page: Page) => Promise<void>;
 }
 
 const connect = `/connect/${LINK}`;
@@ -174,7 +197,7 @@ async function typeKey(page: Page, value: string, button: string): Promise<void>
   await page.getByRole("button", { name: button }).click();
 }
 
-async function reauth(page: Page, button: string): Promise<void> {
+async function reauth(page: Page, button: string | RegExp): Promise<void> {
   // P24.51: with two-factor sign-in on, the password and the authenticator code
   await page.getByLabel("Password", { exact: true }).fill("the panel password");
   await page.getByLabel("Authenticator code", { exact: true }).fill("123456");
@@ -340,6 +363,10 @@ const SCENARIOS: Scenario[] = [
     auth: SIGNED_IN,
     routes: { [`GET /api/review/${LINK}`]: { json: REVIEW_FORM } },
     heading: /Review a suggested change/,
+    // P24.52: the change is named by its synced campaign
+    check: async (page) => {
+      await expect(page.getByLabel("Account and campaign")).toContainText(CAMPAIGN_NAME);
+    },
   },
   {
     name: "review-wrong-code",
@@ -352,7 +379,7 @@ const SCENARIOS: Scenario[] = [
         json: { detail: "the password or code is wrong" },
       },
     },
-    act: (page) => reauth(page, "Approve and apply"),
+    act: (page) => reauth(page, /^Approve/),
     heading: /Review a suggested change/,
   },
   {
@@ -374,7 +401,7 @@ const SCENARIOS: Scenario[] = [
       [`GET /api/review/${LINK}`]: { json: REVIEW_FORM },
       [`POST /api/review/${LINK}`]: reviewOutcome("approved_and_applied", "applied", null),
     },
-    act: (page) => reauth(page, "Approve and apply"),
+    act: (page) => reauth(page, /^Approve/),
     heading: /Approved and applied/,
   },
   {
@@ -389,7 +416,7 @@ const SCENARIOS: Scenario[] = [
         "the platform refused it: the budget is below the minimum for this currency",
       ),
     },
-    act: (page) => reauth(page, "Approve and apply"),
+    act: (page) => reauth(page, /^Approve/),
     heading: /Apply failed/,
   },
   {
@@ -417,7 +444,7 @@ const SCENARIOS: Scenario[] = [
         },
       ),
     },
-    act: (page) => reauth(page, "Approve and apply"),
+    act: (page) => reauth(page, /^Approve/),
     heading: /Apply failed/,
   },
   {
@@ -474,6 +501,8 @@ async function fakeApi(page: Page, scenario: Scenario): Promise<void> {
     let answer: Answer;
     if (path === "/api/auth/status") {
       answer = { json: scenario.auth };
+    } else if (path === "/api/actions/settings" && !queues.has(`GET ${path}`)) {
+      answer = { json: WRITE_SETTINGS };
     } else {
       const queue = queues.get(`${request.method()} ${path}`);
       answer =
@@ -515,6 +544,7 @@ for (const viewport of VIEWPORTS) {
             await scenario.act(page);
           }
           await expect(page.getByRole("heading", { name: scenario.heading }).first()).toBeVisible();
+          if (scenario.check !== undefined) await scenario.check(page);
 
           const widths = await page.evaluate(() => {
             const doc = (

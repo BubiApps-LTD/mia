@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
-import { INBOX_STATES, inboxFixture } from "./inbox-fixture";
+import { CAMPAIGN_NAMES, captureAccount, INBOX_STATES, inboxFixture } from "./inbox-fixture";
 import { decodePng } from "./png";
 import { expectOffline, fakeProviderApi } from "./provider-fake";
 import type { Fake } from "./readiness";
@@ -175,7 +175,7 @@ async function visit(page: Page, path: string, name: string): Promise<void> {
 }
 
 /**
- * P24.04 (G-VISUAL): every state of the Approvals inbox, the Apply dialog and the reject sheet in both
+ * P24.04 (G-VISUAL): every state of the Approvals inbox and the reject sheet in both
  * themes. The walk's instance has no proposal or held write, so the inbox reads are routed to the
  * synthetic answers of e2e/inbox-fixture.ts for the walk's first project, then unrouted.
  */
@@ -190,6 +190,26 @@ async function captureInboxStates(page: Page): Promise<void> {
   const list = /\/api\/actions(\?.*)?$/;
   const review = /\/api\/actions\/proposals\/prop_inbox$/;
   const held = /\/api\/projects\/([^/]+)\/memory\/proposals$/;
+  const settings = /\/api\/actions\/settings$/;
+  // P24.52: the walk's own write settings, with the synthetic campaign names of `conn-capture` merged in
+  await page.route(settings, async (route) => {
+    const real = (await (await route.fetch()).json()) as {
+      platforms: { platform: string; accounts: unknown[] }[];
+    };
+    const google = real.platforms.find((p) => p.platform === "google_ads");
+    if (google !== undefined) google.accounts = [...google.accounts, captureAccount()];
+    else {
+      real.platforms.push({
+        platform: "google_ads",
+        constraints: [],
+        actions: [],
+        accounts: [captureAccount()],
+        connectable: false,
+        demo: false,
+      } as (typeof real.platforms)[number]);
+    }
+    return route.fulfill({ json: real });
+  });
   await page.route(list, (route) => route.fulfill({ json: fixture.list }));
   await page.route(review, (route) => route.fulfill({ json: fixture.review }));
   await page.route(held, (route) => {
@@ -218,12 +238,13 @@ async function captureInboxStates(page: Page): Promise<void> {
   );
   await visit(page, "/actions?item=act_wait", "approvals-inbox");
   const detail = page.getByRole("region", { name: "Selected item" });
-  await detail.getByRole("button", { name: "Apply 45.00" }).click();
-  await shoot(page, "dialog-approvals-apply", "dialog");
-  await closeDialog(page, page.getByRole("alertdialog"));
-  await detail.getByRole("button", { name: "Keep 40.00" }).click();
+  // P24.52: the detail is titled with the synced campaign name; the inbox has no apply dialog any more
+  await expect(detail.getByRole("heading", { level: 2 })).toContainText(CAMPAIGN_NAMES[0]);
+  await expect(detail.getByRole("link", { name: /Review and approve/ })).toBeVisible();
+  await detail.getByRole("button", { name: /^Reject/ }).click();
   await shoot(page, "sheet-approvals-reject", "dialog");
   await closeDialog(page, page.getByRole("dialog"));
+  await page.unroute(settings);
   await page.unroute(list);
   await page.unroute(review);
   await page.unroute(held);

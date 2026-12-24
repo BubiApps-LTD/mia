@@ -194,6 +194,14 @@ describe("single-use confirm page (P16.22)", () => {
     render(<App router={createAppRouter({ initialPath: `/confirm/${LINK}` })} client={client} />);
     expect(await screen.findByRole("heading", { level: 1, name: /expired/ })).toBeInTheDocument();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+    // P24.52: a dead link says what did not happen and where an outcome is
+    expect(
+      screen.getByText("If it expired, nothing ran; if it was used, the outcome is in Activity."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Activity" })).toHaveAttribute(
+      "href",
+      "/activity",
+    );
   });
 
   it("keeps the outcome when the stale form is fetched again and the used link answers 404 (KARAR r1)", async () => {

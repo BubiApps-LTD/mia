@@ -156,11 +156,12 @@ describe("single-use action review page (P17.27)", () => {
     expect(target).toHaveTextContent("Shared Meta · Kite Notes android us");
     expect(target).toHaveTextContent("campaign c1");
     expect(
-      screen.getByText(/^Pause or resume a campaign on Kite Notes android us/),
+      // P24.52: the meta line names the concrete action (was "Pause or resume a campaign on …")
+      screen.getByText(/^Pause campaign Kite Notes android us/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /approve all/i })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
     expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Authenticator code")).not.toBeInTheDocument();
     // P24.51: the same sentence as Guardrails, the inbox and the proposal page, above the form
@@ -168,7 +169,7 @@ describe("single-use action review page (P17.27)", () => {
     expect(posted).toEqual([]);
 
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
-    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Approved and applied" }),
     ).toBeInTheDocument();
@@ -210,13 +211,13 @@ describe("single-use action review page (P17.27)", () => {
     const code = screen.getByLabelText("Authenticator code");
     expect(code).toHaveAttribute("inputmode", "numeric");
     fireEvent.change(code, { target: { value: "654321" } });
-    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
     expect(
       await screen.findByText("Enter your password and your authenticator code."),
     ).toBeInTheDocument();
     expect(posted).toEqual([]);
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
-    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
     await screen.findByRole("heading", { level: 1, name: "Approved and applied" });
     expect(posted).toEqual([{ decision: "approve", password: "secret pass", totp_code: "654321" }]);
   });
@@ -230,7 +231,7 @@ describe("single-use action review page (P17.27)", () => {
       />,
     );
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
-    const approve = screen.getByRole("button", { name: "Approve and apply" });
+    const approve = screen.getByRole("button", { name: /^Approve/ });
     await waitFor(() => {
       expect(approve).toBeDisabled();
     });
@@ -257,7 +258,7 @@ describe("single-use action review page (P17.27)", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
     expect(await screen.findByText("Kite Notes android us")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve and apply" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Approve/ })).toBeEnabled();
     expect(screen.queryByTestId("writes-off")).toBeNull();
   });
 
@@ -305,7 +306,7 @@ describe("single-use action review page (P17.27)", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
-    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
     // P24.49: the title is the state the change ended in, not "Approved, but not applied"
     expect(
       await screen.findByRole("heading", { level: 1, name: "Partially applied" }),
@@ -328,7 +329,37 @@ describe("single-use action review page (P17.27)", () => {
       />,
     );
     expect(await screen.findByRole("heading", { level: 1, name: /expired/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve and apply" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Approve/ })).not.toBeInTheDocument();
+    // P24.52: a dead link says what did not happen and where an outcome is
+    expect(
+      screen.getByText(
+        "If it expired, nothing was sent to your ad account. If it was used, its outcome is in Approvals.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Approvals" })).toHaveAttribute(
+      "href",
+      "/actions",
+    );
+  });
+
+  it("opens the reject sheet with no reason picked and asks to pick one (P24.52)", async () => {
+    const posted: unknown[] = [];
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, posted)}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    expect(screen.getByRole("button", { name: /^Approve/ })).toHaveTextContent(
+      "Approvesets Paused",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    const sheet = await screen.findByRole("dialog", { name: "Reject this change" });
+    for (const radio of within(sheet).getAllByRole("radio")) expect(radio).not.toBeChecked();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject this change" }));
+    expect(await within(sheet).findByText("Pick a reason.")).toBeInTheDocument();
+    expect(posted).toEqual([]);
   });
 
   it("speaks the panel's vocabulary: money with its currency, one state word, one name (P24.25)", async () => {
@@ -367,7 +398,15 @@ describe("single-use action review page (P17.27)", () => {
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
     const change = screen.getByRole("list", { name: "The change" });
     expect(change).toHaveTextContent("Daily budget");
-    expect(change).toHaveTextContent("Now30.00 USD");
+    // P24.52: one label pair, Before / After (was "Now")
+    expect(change).toHaveTextContent("Before30.00 USD");
+    expect(screen.getByText(/link expires/)).toHaveTextContent(
+      /^Set the daily budget of Campaign c1 to 45\.00 USD/,
+    );
+    expect(screen.getByText(/^Before: read from Google Ads at/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Approve/ })).toHaveTextContent(
+      "Approvesets 45.00 USD",
+    );
     expect(change).toHaveTextContent("After45.00 USD");
     expect(screen.getByText(/link expires/)).toHaveTextContent("Waiting for you");
     expect(document.body).not.toHaveTextContent("Waiting for approval");
@@ -435,7 +474,7 @@ describe("the review outcome restates the change (P24.27)", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
-    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
   }
 
   function paragraphs(): string[] {

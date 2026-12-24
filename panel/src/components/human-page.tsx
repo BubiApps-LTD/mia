@@ -140,8 +140,21 @@ const GONE_TEXT: Record<GoneKind, string> = {
   gone: "Each link works once, for a limited time.",
 };
 
-/** The link no longer opens: what happened, and the one way on (a new link from the agent). */
-export function LinkGone({ kind, headingId }: { kind: GoneKind; headingId: string }) {
+/**
+ * The link no longer opens: what happened, what did not happen (`outcome`, per page, P24.52: "Nothing was
+ * sent to your ad account."), and the way on (a new link from the agent, plus the page's own `next` link).
+ */
+export function LinkGone({
+  kind,
+  headingId,
+  outcome,
+  next,
+}: {
+  kind: GoneKind;
+  headingId: string;
+  outcome?: string;
+  next?: ReactNode;
+}) {
   return (
     <HumanPage labelledBy={headingId}>
       <div role="status" className="space-y-2" data-link-gone={kind}>
@@ -154,7 +167,9 @@ export function LinkGone({ kind, headingId }: { kind: GoneKind; headingId: strin
           {GONE_TITLES[kind]}
         </h1>
         <p>{GONE_TEXT[kind]}</p>
+        {outcome === undefined ? null : <p>{outcome}</p>}
         <p>Ask your agent for a new link if you still need this step.</p>
+        {next === undefined ? null : <p>{next}</p>}
       </div>
     </HumanPage>
   );

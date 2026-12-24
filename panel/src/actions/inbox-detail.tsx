@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -15,11 +15,10 @@ import {
 } from "@/api/queries";
 import {
   actionCurrency,
-  actionLabel,
+  actionTitle,
   campaignNamesOf,
   changeText,
   engineDetailText,
-  entityLabel,
   fieldLabel,
   fieldValueText,
   liveNowSentences,
@@ -27,6 +26,8 @@ import {
   REJECT_CODES,
   type RejectCode,
   rejectCodeLabel,
+  UNDO_NOTICE,
+  VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
 import { RejectNote } from "@/actions/proposal-page";
@@ -165,7 +166,7 @@ export function RejectSheet({
   onOpenChange: (open: boolean) => void;
   onReject: (code: RejectCode, text: string) => void;
 }) {
-  const { code, setCode, text, setText, missing, submit } = useRejectChoice(onReject);
+  const { code, setCode, text, setText, missing, unpicked, submit } = useRejectChoice(onReject);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -198,6 +199,7 @@ export function RejectSheet({
             ))}
           </fieldset>
           <RejectNote hint="" text={text} setText={setText} />
+          {unpicked && code === null ? <ErrorText>Pick a reason.</ErrorText> : null}
           {missing ? <ErrorText>Say why you reject it.</ErrorText> : null}
           {error === null ? null : <ErrorText>{error}</ErrorText>}
           <SheetFooter className="flex-row gap-2 px-0">
@@ -221,55 +223,99 @@ export function RejectSheet({
   );
 }
 
+/** A decision control's own words: the verb, then what it does in muted text ("keeps 40.00 USD"). */
+function DecisionLabel({ verb, hint }: { verb: string; hint: string }) {
+  return (
+    <>
+      <span>{verb}</span>
+      <span className="font-normal opacity-80">{hint}</span>
+    </>
+  );
+}
+
 /**
- * The decision bar: "Keep <current>" opens the reject sheet; "Apply <proposed>" opens a confirm dialog
- * with Cancel focused. Enter never applies: only a click or Space on Apply opens the dialog. `writesOff`
- * (P24.50) disables Apply and says to turn ad account changes on; Keep stays enabled.
+ * The decision bar (P24.52): one verb pair on every approval screen. The outline "Reject" opens the reject
+ * sheet; the primary approves: for an ad change a link "Review and approve" to the full review, where MIA
+ * checks the guardrails and the live value again (the inbox never approves, U-02); for a memory edit
+ * "Approve", which asks first. `writesOff` (P24.50) disables the primary and says to turn ad account
+ * changes on; Reject stays enabled.
  */
 function DecisionBar({
-  keepLabel,
-  applyLabel,
-  onKeep,
-  onApply,
+  rejectHint,
+  approveVerb,
+  approveHint,
+  approveTo,
+  onReject,
+  onApprove,
   note,
   writesOff = false,
 }: {
-  keepLabel: string;
-  applyLabel: string;
-  onKeep: () => void;
-  onApply: () => void;
-  note: string;
+  rejectHint: string;
+  approveVerb: string;
+  approveHint: string;
+  /** The full review an ad change is approved on; without it the primary is a button. */
+  approveTo?: string;
+  onReject: () => void;
+  onApprove?: () => void;
+  note?: ReactNode;
   writesOff?: boolean;
 }) {
-  function keys(e: KeyboardEvent<HTMLButtonElement>) {
-    if (writesOff) return; // P24.50: nothing opens the approval while ad account changes are off
-    if (e.key === "Enter") {
-      e.preventDefault(); // Enter never applies
-      e.stopPropagation();
-    } else if (e.key === " ") {
-      e.preventDefault();
-      onApply();
-    }
-  }
+  const wrap = "h-auto flex-wrap gap-x-1.5 break-words whitespace-normal";
   return (
     <div className="space-y-2 rounded-lg border border-border bg-card p-3">
       <h3 className="text-sm font-semibold">Your decision</h3>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={onKeep} className="h-auto break-words whitespace-normal">
-          {keepLabel}
+        <Button variant="outline" onClick={onReject} className={wrap}>
+          <DecisionLabel verb="Reject" hint={rejectHint} />
         </Button>
-        <Button
-          onClick={onApply}
-          onKeyDown={keys}
-          disabled={writesOff}
-          className="h-auto break-words whitespace-normal"
-        >
-          {applyLabel}
-        </Button>
+        {approveTo !== undefined && !writesOff ? (
+          <Button asChild className={wrap}>
+            <Link to="/actions/$proposalId" params={{ proposalId: approveTo }}>
+              <DecisionLabel verb={approveVerb} hint={approveHint} />
+            </Link>
+          </Button>
+        ) : (
+          <Button onClick={onApprove} disabled={writesOff} className={wrap}>
+            <DecisionLabel verb={approveVerb} hint={approveHint} />
+          </Button>
+        )}
       </div>
       {writesOff ? <WritesOffNote /> : null}
-      <p className="text-xs text-muted-foreground">{note}</p>
-      <ReauthSentence className="text-xs" />
+      {note}
+    </div>
+  );
+}
+
+/** Undo of an applied change from the inbox (P24.52): it prepares the inverse as a new proposal to review. */
+function UndoControl({ action }: { action: ActionReview }) {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function undo() {
+    setBusy(true);
+    setError(null);
+    const { data, error: failure } = await client.POST("/api/actions/{action_id}/undo", {
+      params: { path: { action_id: action.action_id } },
+    });
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(failure, "The undo could not be prepared."));
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ACTIONS_QUERY_KEY });
+    void navigate({ to: "/actions/$proposalId", params: { proposalId: data.proposal_id } });
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-card p-3">
+      <Button variant="outline" disabled={busy} onClick={() => void undo()}>
+        Undo this change
+      </Button>
+      <p className="text-xs text-muted-foreground">{UNDO_NOTICE}</p>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
 }
@@ -355,11 +401,11 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
         </TableHeader>
         <TableBody>
           <TableRow>
-            <TableHead scope="row">When suggested</TableHead>
+            <TableHead scope="row">{VALUE_LABELS.before}</TableHead>
             {fields.map((field) => cell(field, before(field)))}
           </TableRow>
           <TableRow>
-            <TableHead scope="row">Suggested</TableHead>
+            <TableHead scope="row">{VALUE_LABELS.after}</TableHead>
             {fields.map((field) => cell(field, suggested(field)))}
           </TableRow>
           {kept === null ? null : (
@@ -474,8 +520,8 @@ function StateExplanation({
         <div className="space-y-2">
           <p className="text-sm">
             The live value changed since the change was suggested. MIA will not apply a change made
-            against an old value, so it changed nothing on {platform}. Keep the live value, or ask
-            your agent to suggest it again from it. {said}
+            against an old value, so it changed nothing on {platform}. Leave the live value as it
+            is, or ask your agent to suggest it again from it. {said}
           </p>
           {live}
         </div>
@@ -619,7 +665,6 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   const names = campaignNamesOf(settings.data);
   const client = useApi();
   const queryClient = useQueryClient();
-  const [confirming, setConfirming] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -657,9 +702,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
     <div className="space-y-4">
       <header className="space-y-1">
         <InboxStateBadge state={state} />
-        <h2 className="text-lg font-semibold break-words">
-          {`${actionLabel(action.action_type)} on ${entityLabel(action.entity, action.campaign_id, action.connection_id, names)}`}
-        </h2>
+        <h2 className="text-lg font-semibold break-words">{actionTitle(action, names)}</h2>
         <CampaignNote
           campaignId={action.campaign_id}
           connectionId={action.connection_id}
@@ -682,37 +725,23 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
       {action.status === "pending_approval" ? (
         <>
           <DecisionBar
-            keepLabel={`Keep ${current}`}
-            applyLabel={`Apply ${proposed}`}
+            rejectHint={`keeps ${current}`}
+            approveVerb="Review and approve"
+            approveHint={`sets ${proposed}`}
+            approveTo={data.proposal_id}
             writesOff={settings.data?.master_switch === false}
-            onKeep={() => {
+            onReject={() => {
               setRejecting(true);
             }}
-            onApply={() => {
-              setConfirming(true);
-            }}
-            note="Enter never applies; click Apply or press Space on it. You approve on the full review, where MIA checks the guardrails again."
+            note={
+              <>
+                <ReauthSentence className="text-xs" />
+                <p className="text-xs text-muted-foreground">
+                  MIA checks the guardrails and the live value again on the full review.
+                </p>
+              </>
+            }
           />
-          <AlertDialog open={confirming} onOpenChange={setConfirming}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{`Apply ${proposed}?`}</AlertDialogTitle>
-                <AlertDialogDescription>
-                  You approve it on the review page. MIA checks the guardrails and the live value
-                  again, asks you to confirm it is you when needed, then sends this one change to{" "}
-                  {platformLabel(action.source)} and reads it back.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction asChild>
-                  <Link to="/actions/$proposalId" params={{ proposalId: data.proposal_id }}>
-                    Continue to review
-                  </Link>
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
           <RejectSheet
             title="Reject this change"
             summary={changeText(action, names)}
@@ -725,6 +754,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
           />
         </>
       ) : null}
+      {action.undo_available ? <UndoControl action={action} /> : null}
       <section className="space-y-1">
         <h3 className="text-sm font-semibold">The agent&apos;s account</h3>
         <p className="text-xs text-muted-foreground">
@@ -769,7 +799,7 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
     setBusy(false);
     setConfirming(false);
     if (!response.ok) {
-      setError(errorMessage(failure, "The edit could not be applied."));
+      setError(errorMessage(failure, "The edit could not be approved."));
       return;
     }
     done();
@@ -805,7 +835,7 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
         <Alert variant="warning" role="status">
           <AlertTitle>The note changed since the agent wrote this</AlertTitle>
           <AlertDescription>
-            Applying it is refused. Keep the note, or edit it in Memory yourself.
+            Approving it is refused. Reject it, or edit the note in Memory yourself.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -832,20 +862,20 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
       {held.proposal_status === "pending" ? (
         <>
           <DecisionBar
-            keepLabel="Keep the note as it is"
-            applyLabel="Apply the agent's edit"
-            onKeep={() => {
+            rejectHint="keeps the note as it is"
+            approveVerb="Approve"
+            approveHint="writes the agent's edit as a new revision"
+            onReject={() => {
               setRejecting(true);
             }}
-            onApply={() => {
+            onApprove={() => {
               setConfirming(true);
             }}
-            note="Enter never applies; click Apply or press Space on it."
           />
           <AlertDialog open={confirming} onOpenChange={setConfirming}>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Apply the agent&apos;s edit?</AlertDialogTitle>
+                <AlertDialogTitle>Approve the agent&apos;s edit?</AlertDialogTitle>
                 <AlertDialogDescription>
                   MIA writes it as a new revision of the note; the note&apos;s history keeps the
                   version before it.
@@ -860,7 +890,7 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
                     void approve();
                   }}
                 >
-                  Apply
+                  Approve
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>

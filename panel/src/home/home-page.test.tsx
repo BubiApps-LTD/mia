@@ -258,8 +258,9 @@ describe("Home at / (P24.02)", () => {
     server.agentEvents = [session("1", "t-1", 2)];
     renderHome(server);
     const list = await screen.findByRole("list", { name: "Needs you" });
-    const detail = within(list).getByText(`Агент 東京 ✓ · ${long}`);
-    expect(detail).toHaveAttribute("title", `Агент 東京 ✓ · ${long}`);
+    // P24.52: the row names the action (actionTitle) before the entity
+    const detail = within(list).getByText(`Агент 東京 ✓ · Set budget on ${long}`);
+    expect(detail).toHaveAttribute("title", `Агент 東京 ✓ · Set budget on ${long}`);
     expect(detail.className).not.toMatch(/\btruncate\b/);
     expect(detail.textContent).not.toContain("…");
   });

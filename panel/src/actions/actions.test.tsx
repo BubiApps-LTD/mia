@@ -341,7 +341,7 @@ class FakeActions {
       }
       if (verb === "undo") {
         this.proposals.prop_undo = {
-          ...(this.proposals.prop_1 as ProposalReview),
+          ...((this.proposals.prop_1 ?? Object.values(this.proposals)[0]) as ProposalReview),
           proposal_id: "prop_undo",
           rationale: "Undo of action act_pause, requested in the panel.",
           evidence: [],
@@ -668,7 +668,8 @@ describe("Approvals page", () => {
     const diff = within(actions).getByRole("region", { name: "Change of action 1" });
     // P24.25: the field and the statuses in words (was "statusACTIVEPAUSED")
     expect(diff).toHaveTextContent("StatusActivePaused");
-    expect(diff).toHaveTextContent("Read from Meta Ads at 2026-10-31 09:00 UTC");
+    // P24.52: the caption names the Before column (was "Read from Meta Ads at …")
+    expect(diff).toHaveTextContent("Before: read from Meta Ads at 2026-10-31 09:00 UTC");
     // P24.25: one name for the agent's text (was "The agent's rationale")
     const rationale = screen.getByRole("heading", { name: "The agent's account" });
     // S-08: the rationale comes after the diff and is text, never markup
@@ -771,12 +772,12 @@ describe("Approvals page", () => {
     server.settings.master_switch = true; // P24.50
     renderPanel(server, "/actions/prop_1");
     const show = await screen.findByRole("button", { name: "Show the 2 changes it covers" });
-    expect(screen.queryByRole("button", { name: "Approve and apply these 2 changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve these 2 changes" })).toBeNull();
     fireEvent.click(show);
     const covered = screen.getByRole("list", { name: "Changes this approval covers" });
     expect(within(covered).getAllByRole("listitem")).toHaveLength(2);
     expect(covered).not.toHaveTextContent("Campaign c3");
-    fireEvent.click(screen.getByRole("button", { name: "Approve and apply these 2 changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve these 2 changes" }));
     await screen.findByRole("list", { name: "Outcomes of the combined approval" });
     expect(server.requests).toEqual([
       {
@@ -831,10 +832,10 @@ describe("Approvals page", () => {
     server.setStatus("act_pause", "applied", true);
     renderPanel(server, "/actions/prop_1");
     fireEvent.click(await screen.findByRole("button", { name: "Prepare undo for action 1" }));
-    // P24.26: the page is titled with its one change, never the proposal ID
+    // P24.26: the page is titled with its one change, never the proposal ID; P24.52: the concrete action
     await screen.findByRole("heading", {
       level: 1,
-      name: "Pause or resume a campaign on Run Club iOS",
+      name: "Resume campaign Run Club iOS",
     });
     expect(await screen.findByRole("region", { name: "Change of action 1" })).toHaveTextContent(
       "StatusPausedActive",
@@ -1267,7 +1268,8 @@ const STATES: {
     };
   };
 }[] = [
-  { id: "act_wait", status: "pending_approval", word: "Waiting for you", says: "Keep 40.00" },
+  // P24.52: the decision reads 'Reject' with what it keeps (was 'Keep 40.00')
+  { id: "act_wait", status: "pending_approval", word: "Waiting for you", says: "keeps 40.00" },
   {
     id: "act_stale",
     status: "stale",
@@ -1537,8 +1539,9 @@ describe("Approvals inbox (P24.04)", () => {
     renderPanel(stateServer(), "/actions?view=history&item=act_stale");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     const values = await within(detail).findByRole("table", { name: "Values" });
-    expect(values).toHaveTextContent("When suggested40.00");
-    expect(values).toHaveTextContent("Suggested45.00");
+    // P24.52: one label pair, Before / After (was 'When suggested' / 'Suggested')
+    expect(values).toHaveTextContent("Before40.00");
+    expect(values).toHaveTextContent("After45.00");
     expect(detail).toHaveTextContent("live daily_budget is 42.00, proposed from 40.00");
     cleanup();
     renderPanel(new FakeActions(), "/actions?item=act_pause");
@@ -1549,7 +1552,7 @@ describe("Approvals inbox (P24.04)", () => {
       "Ad account changes are off, so MIA sends nothing. Turn them on in Guardrails (Approvals > Guardrails) to approve this change.",
     );
     expect(pending).not.toHaveTextContent("System & security");
-    // P24.50: the disabled Apply carries its own Guardrails link beside the callout's
+    // P24.50: the disabled approve control carries its own Guardrails link beside the callout's
     for (const link of within(pending).getAllByRole("link", { name: "Guardrails" })) {
       expect(link).toHaveAttribute("href", "/actions/guardrails");
     }
@@ -1574,33 +1577,11 @@ describe("Approvals inbox (P24.04)", () => {
     expect(document.body).not.toHaveTextContent("Read-back mismatch");
   });
 
-  it("never applies on Enter; Space opens the dialog with Cancel focused, which leads to the review page", async () => {
-    const server = new FakeActions();
-    server.settings.master_switch = true; // P24.50
-    const { router } = renderPanel(server, "/actions?item=act_cut");
-    const detail = await screen.findByRole("region", { name: "Selected item" });
-    const apply = await within(detail).findByRole("button", { name: "Apply 30.00" });
-    expect(within(detail).getByRole("button", { name: "Keep 40.00" })).toBeInTheDocument();
-    fireEvent.keyDown(apply, { key: "Enter", code: "Enter" });
-    fireEvent.keyUp(apply, { key: "Enter", code: "Enter" });
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    fireEvent.keyDown(apply, { key: " ", code: "Space" });
-    const dialog = await screen.findByRole("alertdialog", { name: "Apply 30.00?" });
-    await waitFor(() => {
-      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
-    });
-    fireEvent.click(within(dialog).getByRole("link", { name: "Continue to review" }));
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/actions/prop_1");
-    });
-    expect(server.requests).toEqual([]); // the inbox itself never approves (U-02)
-  });
-
   it("rejects from the sheet with a code and text; Other without text keeps the sheet open", async () => {
     const server = new FakeActions();
     renderPanel(server, "/actions?item=act_cut");
     const detail = await screen.findByRole("region", { name: "Selected item" });
-    fireEvent.click(await within(detail).findByRole("button", { name: "Keep 40.00" }));
+    fireEvent.click(await within(detail).findByRole("button", { name: /^Reject/ }));
     const sheet = await screen.findByRole("dialog", { name: "Reject this change" });
     for (const word of [
       "The change is too large",
@@ -1632,7 +1613,7 @@ describe("Approvals inbox (P24.04)", () => {
     });
   });
 
-  it("decides a held memory edit: Apply asks first, Keep rejects with the chosen reason", async () => {
+  it("decides a held memory edit: Approve asks first, Reject rejects with the chosen reason", async () => {
     const server = new FakeActions();
     server.memory = [heldWrite("mp_1"), heldWrite("mp_2", { slug: "ads", title: "Ads" })];
     renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
@@ -1641,9 +1622,10 @@ describe("Approvals inbox (P24.04)", () => {
     const trail = within(detail).getByRole("list", { name: "Trail" });
     expect(trail).toHaveTextContent("Suggested by Claude Desktop for Alpha");
     expect(trail).toHaveTextContent("It cites conversation");
-    fireEvent.click(within(detail).getByRole("button", { name: "Apply the agent's edit" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Apply the agent's edit?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    // P24.52: Reject / Approve (was 'Keep the note as it is' / 'Apply the agent's edit')
+    fireEvent.click(within(detail).getByRole("button", { name: /^Approve/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Approve the agent's edit?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
     await waitFor(() => {
       expect(server.requests).toEqual([
         { method: "POST", path: "/api/projects/p1/memory/proposals/mp_1/approve", body: {} },
@@ -1653,7 +1635,7 @@ describe("Approvals inbox (P24.04)", () => {
     server.requests = [];
     renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_2");
     const next = await screen.findByRole("region", { name: "Selected item" });
-    fireEvent.click(await within(next).findByRole("button", { name: "Keep the note as it is" }));
+    fireEvent.click(await within(next).findByRole("button", { name: /^Reject/ }));
     const sheet = await screen.findByRole("dialog", { name: "Reject this edit" });
     fireEvent.click(within(sheet).getByRole("radio", { name: "Not now" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
@@ -1674,7 +1656,7 @@ describe("Approvals inbox (P24.04)", () => {
     server.memory = [heldWrite("mp_1")];
     renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
     const detail = await screen.findByRole("region", { name: "Selected item" });
-    fireEvent.click(await within(detail).findByRole("button", { name: "Keep the note as it is" }));
+    fireEvent.click(await within(detail).findByRole("button", { name: /^Reject/ }));
     const sheet = await screen.findByRole("dialog", { name: "Reject this edit" });
     fireEvent.click(within(sheet).getByRole("radio", { name: "Wrong campaign or ad set" }));
     const note = "n".repeat(500); // the most the form allows
@@ -1815,18 +1797,20 @@ function vocabularyServer(): FakeActions {
 describe("Approvals speaks one vocabulary (P24.25)", () => {
   it("shows money with its currency in the values, the buttons and the dialog", async () => {
     const server = vocabularyServer();
-    server.settings.master_switch = true; // P24.50: Apply is live only with ad account changes on
+    server.settings.master_switch = true; // P24.50: approve is live only with ad account changes on
     renderPanel(server, "/actions?item=act_eur");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     const values = await within(detail).findByRole("table", { name: "Values" });
     expect(values).toHaveTextContent("Daily budget");
-    expect(values).toHaveTextContent("When suggested40.00 EUR");
-    expect(values).toHaveTextContent("Suggested45.00 EUR");
-    expect(within(detail).getByRole("button", { name: "Keep 40.00 EUR" })).toBeInTheDocument();
-    fireEvent.click(within(detail).getByRole("button", { name: "Apply 45.00 EUR" }));
-    expect(
-      await screen.findByRole("alertdialog", { name: "Apply 45.00 EUR?" }),
-    ).toBeInTheDocument();
+    expect(values).toHaveTextContent("Before40.00 EUR");
+    expect(values).toHaveTextContent("After45.00 EUR");
+    // P24.52: Reject / Review and approve with the values (was Keep / Apply and an Apply dialog)
+    expect(within(detail).getByRole("button", { name: /^Reject/ })).toHaveTextContent(
+      "keeps 40.00 EUR",
+    );
+    expect(within(detail).getByRole("link", { name: /Review and approve/ })).toHaveTextContent(
+      "sets 45.00 EUR",
+    );
   });
 
   it("puts no currency on a status and never 'undefined' when the currency is missing", async () => {
@@ -1834,14 +1818,18 @@ describe("Approvals speaks one vocabulary (P24.25)", () => {
     const detail = await screen.findByRole("region", { name: "Selected item" });
     const values = await within(detail).findByRole("table", { name: "Values" });
     expect(values).toHaveTextContent("Status");
-    expect(values).toHaveTextContent("When suggestedActive");
-    expect(values).toHaveTextContent("SuggestedPaused");
+    expect(values).toHaveTextContent("BeforeActive");
+    expect(values).toHaveTextContent("AfterPaused");
     expect(values).not.toHaveTextContent("EUR");
-    expect(within(detail).getByRole("button", { name: "Keep Active" })).toBeInTheDocument();
+    expect(within(detail).getByRole("button", { name: /^Reject/ })).toHaveTextContent(
+      "keeps Active",
+    );
     cleanup();
     renderPanel(new FakeActions(), "/actions?item=act_cut");
     const plain = await screen.findByRole("region", { name: "Selected item" });
-    expect(await within(plain).findByRole("button", { name: "Keep 40.00" })).toBeInTheDocument();
+    expect(await within(plain).findByRole("button", { name: /^Reject/ })).toHaveTextContent(
+      "keeps 40.00",
+    );
     expect(plain).not.toHaveTextContent("undefined");
     expect(plain).not.toHaveTextContent("null");
   });
@@ -1973,7 +1961,7 @@ describe("The reject sheet restates the change it decides on (P24.27)", () => {
     );
     renderPanel(server, "/actions?item=act_eur");
     const detail = await screen.findByRole("region", { name: "Selected item" });
-    fireEvent.click(await within(detail).findByRole("button", { name: "Keep 40.00 USD" }));
+    fireEvent.click(await within(detail).findByRole("button", { name: /^Reject/ }));
     const sheet = await screen.findByRole("dialog", { name: "Reject this change" });
     expect(sheet).toHaveTextContent(
       "Daily budget 40.00 USD → 45.00 USD on Run Club iOS (Google Ads)",
@@ -1985,7 +1973,7 @@ describe("The reject sheet restates the change it decides on (P24.27)", () => {
     server.memory = [heldWrite("mp_1")];
     renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
     const detail = await screen.findByRole("region", { name: "Selected item" });
-    fireEvent.click(await within(detail).findByRole("button", { name: "Keep the note as it is" }));
+    fireEvent.click(await within(detail).findByRole("button", { name: /^Reject/ }));
     const sheet = await screen.findByRole("dialog", { name: "Reject this edit" });
     expect(sheet).toHaveTextContent("Edit to the note Overview");
   });
@@ -2000,7 +1988,8 @@ describe("Ad changes are named by their synced campaign (P24.26)", () => {
         .getAllByRole("link")
         .find((a) => a.getAttribute("href")?.includes(`item=${id}`));
     await waitFor(() => {
-      expect(row("act_a")).toHaveTextContent("Pause or resume a campaign · Kite Notes android us");
+      // P24.52: a list row names the action type and the entity (the list brief carries no diff)
+      expect(row("act_a")).toHaveTextContent("Pause or resume a campaign on Kite Notes android us");
     });
     expect(row("act_a")).toHaveTextContent("campaign c1");
     // two connections share the campaign ID c1: each shows its own name
@@ -2009,14 +1998,14 @@ describe("Ad changes are named by their synced campaign (P24.26)", () => {
     // an ad set reads inside its campaign
     expect(row("act_s")).toHaveTextContent("Ad set s9 in Kite Notes android us");
     // no synced name: "Campaign c7", without a second ID line
-    expect(row("act_n")).toHaveTextContent("Pause or resume a campaign · Campaign c7");
+    expect(row("act_n")).toHaveTextContent("Pause or resume a campaign on Campaign c7");
     expect(row("act_n")).not.toHaveTextContent("campaign c7");
     expect(list).not.toHaveTextContent("campaign/");
     const detail = screen.getByRole("region", { name: "Selected item" });
     expect(
       await within(detail).findByRole("heading", {
         level: 2,
-        name: "Pause or resume a campaign on Kite Notes android us",
+        name: "Pause campaign Kite Notes android us",
       }),
     ).toBeInTheDocument();
     expect(within(detail).getByText("c1").parentElement).toHaveTextContent("campaign c1");
@@ -2047,16 +2036,20 @@ describe("Ad changes are named by their synced campaign (P24.26)", () => {
       prop_two: { ...named, proposal_id: "prop_two", actions: named.actions.slice(0, 2) },
     };
     renderPanel(server, "/actions/prop_one");
+    // P24.52: the title names the concrete action (was "Pause or resume a campaign on …")
     const h1 = await screen.findByRole("heading", {
       level: 1,
-      name: "Pause or resume a campaign on Kite Notes android us",
+      name: "Pause campaign Kite Notes android us",
     });
     expect(h1).not.toHaveTextContent("prop_");
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(crumbs).toHaveTextContent("Suggested change");
     expect(crumbs).not.toHaveTextContent("prop_");
     expect(
-      screen.getByRole("heading", { level: 3, name: "Action 1: Pause or resume a campaign" }),
+      screen.getByRole("heading", {
+        level: 3,
+        name: "Action 1: Pause campaign Kite Notes android us",
+      }),
     ).toBeInTheDocument();
     const trail = screen.getByRole("list", { name: "Audit trail" });
     expect(trail).toHaveTextContent("Action 1 · Waiting for you · MacBook");
@@ -2291,7 +2284,7 @@ async function valuesOf(
 describe("Approvals shows each field's live value and outcome (P24.28)", () => {
   it("shows the value MIA read back and 'Not applied' for a mismatch", async () => {
     const { row } = await valuesOf("act_rb_mismatch");
-    expect(row("Suggested")).toBe("Suggested | 45.00 USD");
+    expect(row("After")).toBe("After | 45.00 USD");
     expect(row("Read back")).toBe("Read back 2026-10-31 10:00 UTC | 42.00 USD");
     expect(row("Outcome")).toBe("Outcome | Not applied");
   });
@@ -2305,14 +2298,14 @@ describe("Approvals shows each field's live value and outcome (P24.28)", () => {
   it("shows the live value of an applied change and of the dependency it checked", async () => {
     const { row } = await valuesOf("act_rb_applied");
     // P24.49: a budget resource reads "Budget 9"; its path stays in Technical details
-    expect(row("When suggested")).toBe("When suggested | 40.00 USD | Budget 9");
+    expect(row("Before")).toBe("Before | 40.00 USD | Budget 9");
     expect(row("Read back")).toBe("Read back 2026-10-31 10:00 UTC | 45.00 USD | Budget 9");
     expect(row("Outcome")).toBe("Outcome | Applied | Unchanged");
   });
 
   it("gives a moved budget resource its own column and does not confirm the budget read through it", async () => {
     const { row } = await valuesOf("act_rb_moved");
-    expect(row("Suggested")).toBe("Suggested | 45.00 USD | Budget 9");
+    expect(row("After")).toBe("After | 45.00 USD | Budget 9");
     expect(row("Read back")).toBe("Read back 2026-10-31 10:00 UTC | 45.00 USD | Budget 7");
     expect(row("Outcome")).toBe("Outcome | Not confirmed | Not applied");
   });
@@ -2467,16 +2460,16 @@ describe("No Approve control is live while ad account changes are off (P24.50)",
     );
   }
 
-  it("disables the inbox primary and keeps Keep (reject) enabled while the switch is off", async () => {
+  it("disables the inbox primary and keeps Reject enabled while the switch is off", async () => {
     const server = new FakeActions();
     server.settings.master_switch = false;
     renderPanel(server, "/actions?item=act_cut");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     await waitFor(() => {
-      expect(within(detail).getByRole("button", { name: "Apply 30.00" })).toBeDisabled();
+      expect(within(detail).getByRole("button", { name: /Review and approve/ })).toBeDisabled();
     });
     expectNote(within(detail).getByTestId("writes-off"));
-    const keep = within(detail).getByRole("button", { name: "Keep 40.00" });
+    const keep = within(detail).getByRole("button", { name: /^Reject/ });
     expect(keep).toBeEnabled();
     fireEvent.click(keep);
     expect(await screen.findByRole("dialog", { name: "Reject this change" })).toBeInTheDocument();
@@ -2493,9 +2486,7 @@ describe("No Approve control is live while ad account changes are off (P24.50)",
     expect(screen.getByRole("button", { name: "Approve action 3" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reject action 1" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Show the 2 changes it covers" }));
-    expect(
-      screen.getByRole("button", { name: "Approve and apply these 2 changes" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve these 2 changes" })).toBeDisabled();
     const notes = screen.getAllByTestId("writes-off");
     expect(notes.length).toBeGreaterThanOrEqual(3);
     notes.forEach(expectNote);
@@ -2509,7 +2500,195 @@ describe("No Approve control is live while ad account changes are off (P24.50)",
     renderPanel(server, "/actions/prop_1");
     expect(await screen.findByRole("button", { name: "Approve action 1" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Show the 2 changes it covers" }));
-    expect(screen.getByRole("button", { name: "Approve and apply these 2 changes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Approve these 2 changes" })).toBeEnabled();
     expect(screen.queryByTestId("writes-off")).toBeNull();
+  });
+});
+
+/** One proposal with one Google Ads status change on a named campaign (P24.52 titles). */
+function titledServer(after: "DISABLE" | "ENABLE"): FakeActions {
+  const server = new FakeActions();
+  server.settings.master_switch = true;
+  const meta = server.settings.platforms[0];
+  const account = meta?.accounts[0];
+  if (meta === undefined || account === undefined)
+    throw new Error("no meta account in the fixture");
+  meta.accounts = [
+    { ...account, campaigns: [{ campaign_id: "c1", name: "Willow Fern android sea" }] },
+  ];
+  const base = server.proposals.prop_1 as ProposalReview;
+  const before = after === "DISABLE" ? "ENABLE" : "DISABLE";
+  server.pending = 1;
+  server.memory = [];
+  server.proposals = {
+    prop_t: {
+      ...base,
+      proposal_id: "prop_t",
+      statuses: { pending_approval: 1 },
+      actions: [
+        action({
+          action_id: "act_t",
+          diff: [{ field: "status", before, after }],
+          before: { status: before },
+        }),
+      ],
+      events: [],
+    },
+  };
+  return server;
+}
+
+describe("Approvals uses one verb pair, one label pair and concrete titles (P24.52)", () => {
+  it("offers Reject and Review and approve in the inbox, never Keep, Apply or the Enter rule", async () => {
+    const server = new FakeActions();
+    server.settings.master_switch = true;
+    const { router } = renderPanel(server, "/actions?item=act_cut");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const reject = await within(detail).findByRole("button", { name: /^Reject/ });
+    expect(reject).toHaveTextContent("keeps 40.00");
+    const approve = within(detail).getByRole("link", { name: /Review and approve/ });
+    expect(approve).toHaveTextContent("sets 30.00");
+    expect(approve).toHaveAttribute("href", "/actions/prop_1");
+    expect(within(detail).queryByRole("button", { name: /^Keep/ })).toBeNull();
+    expect(within(detail).queryByRole("button", { name: /^Apply/ })).toBeNull();
+    expect(detail).not.toHaveTextContent("Enter never applies");
+    expect(detail).toHaveTextContent(
+      "MIA checks the guardrails and the live value again on the full review.",
+    );
+    expect(detail).toHaveTextContent(REAUTH_SENTENCE);
+    fireEvent.click(approve);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/actions/prop_1");
+    });
+    expect(server.requests).toEqual([]); // the inbox itself never approves (U-02)
+  });
+
+  it("labels the values Before and After in the inbox and on the proposal page", async () => {
+    renderPanel(stateServer(), "/actions?view=history&item=act_stale");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const values = await within(detail).findByRole("table", { name: "Values" });
+    expect(values).toHaveTextContent("Before40.00");
+    expect(values).toHaveTextContent("After45.00");
+    expect(values).not.toHaveTextContent("When suggested");
+    cleanup();
+    renderPanel(new FakeActions(), "/actions/prop_1");
+    const diff = await screen.findByRole("region", { name: "Change of action 2" });
+    const heads = within(diff)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(heads).toEqual(["Field", "Before", "After"]);
+    expect(diff).toHaveTextContent("Before: read from Meta Ads at 2026-10-31 09:00 UTC");
+    expect(diff).not.toHaveTextContent("Now on the platform");
+    expect(screen.getByRole("button", { name: "Approve action 1" })).toHaveTextContent(
+      "Approvesets Paused",
+    );
+  });
+
+  it("titles a pause 'Pause campaign <name>' and a resume 'Resume campaign <name>'", async () => {
+    renderPanel(titledServer("DISABLE"), "/actions?item=act_t");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    expect(
+      await within(detail).findByRole("heading", {
+        level: 2,
+        name: "Pause campaign Willow Fern android sea",
+      }),
+    ).toBeInTheDocument();
+    cleanup();
+    renderPanel(titledServer("DISABLE"), "/actions/prop_t");
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Pause campaign Willow Fern android sea",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        level: 3,
+        name: "Action 1: Pause campaign Willow Fern android sea",
+      }),
+    ).toBeInTheDocument();
+    cleanup();
+    renderPanel(titledServer("ENABLE"), "/actions/prop_t");
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Resume campaign Willow Fern android sea",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("titles a budget change with its entity and the value it sets", async () => {
+    const server = new FakeActions();
+    server.proposals.prop_1 = {
+      ...(server.proposals.prop_1 as ProposalReview),
+      actions: [(server.proposals.prop_1 as ProposalReview).actions[2] as ActionReview],
+    };
+    renderPanel(server, "/actions/prop_1");
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Set the daily budget of Campaign c3 to 6.00",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the reject sheet with no reason picked; submitting asks to pick one and posts nothing", async () => {
+    const server = new FakeActions();
+    renderPanel(server, "/actions?item=act_cut");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    fireEvent.click(await within(detail).findByRole("button", { name: /^Reject/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Reject this change" });
+    for (const radio of within(sheet).getAllByRole("radio")) expect(radio).not.toBeChecked();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject this change" }));
+    expect(await within(sheet).findByText("Pick a reason.")).toBeInTheDocument();
+    expect(server.requests).toEqual([]);
+    cleanup();
+    server.requests = [];
+    renderPanel(server, "/actions/prop_1");
+    fireEvent.click(await screen.findByRole("button", { name: "Reject action 2" }));
+    const select = screen.getByLabelText("Why reject it?");
+    expect(select).toHaveValue("");
+    expect(within(select).getByRole("option", { name: "Choose a reason" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm rejecting action 2" }));
+    expect(await screen.findByText("Pick a reason.")).toBeInTheDocument();
+    expect(server.requests).toEqual([]);
+  });
+
+  it("undoes an applied change from the inbox and opens the new proposal", async () => {
+    const server = stateServer();
+    server.setStatus("act_applied", "applied", true);
+    const { router } = renderPanel(server, "/actions?view=history&item=act_applied");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const undo = await within(detail).findByRole("button", { name: "Undo this change" });
+    expect(detail).toHaveTextContent(
+      "Undo restores the old setting. It can't refund money already spent or restore the platform's learning phase.",
+    );
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/actions/prop_undo");
+    });
+    expect(server.requests).toEqual([
+      { method: "POST", path: "/api/actions/act_applied/undo", body: null },
+    ]);
+  });
+
+  it("decides a memory edit with Reject and Approve; the dialog asks 'Approve the agent's edit?'", async () => {
+    const server = new FakeActions();
+    server.memory = [heldWrite("mp_1")];
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    expect(await within(detail).findByRole("button", { name: /^Reject/ })).toHaveTextContent(
+      "keeps the note as it is",
+    );
+    const approve = within(detail).getByRole("button", { name: /^Approve/ });
+    expect(approve).toHaveTextContent("writes the agent's edit as a new revision");
+    fireEvent.click(approve);
+    const dialog = await screen.findByRole("alertdialog", { name: "Approve the agent's edit?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(server.requests).toEqual([
+        { method: "POST", path: "/api/projects/p1/memory/proposals/mp_1/approve", body: {} },
+      ]);
+    });
   });
 });

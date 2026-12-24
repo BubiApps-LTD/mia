@@ -282,7 +282,8 @@ describe("needsYou", () => {
       unassigned: NO_UNASSIGNED,
       now: NOW,
     });
-    expect(result.rows[0]?.detail).toBe(`Агент 東京 ✓ · ${long}`);
+    // P24.52: the row names the action (actionTitle; a list brief carries no diff)
+    expect(result.rows[0]?.detail).toBe(`Агент 東京 ✓ · Set budget on ${long}`);
   });
 
   it("names an ad change by its own connection's synced campaign (P24.26)", () => {
@@ -316,9 +317,9 @@ describe("needsYou", () => {
       now: NOW,
     });
     expect(result.rows.map((r) => r.detail)).toEqual([
-      "Claude Code · Kite Notes android us",
-      "Claude Code · Campaign 40417736201",
-      "Claude Code · Ad group 1202 in Kite Notes android us",
+      "Claude Code · Pause or resume a campaign on Kite Notes android us",
+      "Claude Code · Pause or resume a campaign on Campaign 40417736201",
+      "Claude Code · Pause or resume a campaign on Ad group 1202 in Kite Notes android us",
     ]);
   });
 });

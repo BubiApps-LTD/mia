@@ -9,7 +9,9 @@ import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useAuthStatus, useProposalReview } from "@/api/queries";
 import {
   actionCurrency,
-  actionLabel,
+  actionTitle,
+  afterText,
+  beforeCaption,
   type CampaignNames,
   engineDetailText,
   entityLabel,
@@ -24,6 +26,7 @@ import {
   UNDO_NOTICE,
   useCampaignNames,
   useWritesOff,
+  VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
 import { actorName, adState, engineDetail } from "@/actions/inbox";
@@ -91,7 +94,7 @@ export function RejectForm({
   onCancel: () => void;
   onReject: (code: RejectCode, text: string) => void;
 }) {
-  const { code, setCode, text, setText, missing, submit } = useRejectChoice(onReject);
+  const { code, setCode, text, setText, missing, unpicked, submit } = useRejectChoice(onReject);
 
   return (
     <form className="space-y-2 rounded-md border border-border p-3" onSubmit={submit}>
@@ -99,11 +102,14 @@ export function RejectForm({
         {(id) => (
           <NativeSelect
             id={id}
-            value={code}
+            value={code ?? ""}
             onChange={(e) => {
               setCode(e.target.value as RejectCode);
             }}
           >
+            <NativeSelectOption value="" disabled>
+              Choose a reason
+            </NativeSelectOption>
             {REJECT_CODES.map(([value, text]) => (
               <NativeSelectOption key={value} value={value}>
                 {text}
@@ -113,6 +119,7 @@ export function RejectForm({
         )}
       </Field>
       <RejectNote hint=" Your agent reads it." text={text} setText={setText} />
+      {unpicked && code === null ? <ErrorText>Pick a reason.</ErrorText> : null}
       {missing ? <ErrorText>Say why you reject it.</ErrorText> : null}
       <div className="flex flex-wrap gap-2">
         <Button
@@ -157,7 +164,7 @@ export function DiffTable({ action }: { action: ActionReview }) {
     >
       <Table>
         <TableCaption className="mt-0 caption-top px-2 py-1 text-left text-xs">
-          Read from {platformLabel(action.source)} at <UtcTime value={action.live_read_at} />
+          {beforeCaption(action.source)} <UtcTime value={action.live_read_at} />
         </TableCaption>
         <TableHeader className="bg-muted/50">
           <TableRow>
@@ -165,10 +172,10 @@ export function DiffTable({ action }: { action: ActionReview }) {
               Field
             </TableHead>
             <TableHead scope="col" className="h-8">
-              Now on the platform
+              {VALUE_LABELS.before}
             </TableHead>
             <TableHead scope="col" className="h-8">
-              After the change
+              {VALUE_LABELS.after}
             </TableHead>
           </TableRow>
         </TableHeader>
@@ -287,8 +294,14 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
           ) : null}
           {writesOff ? <WritesOffNote /> : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy || writesOff} aria-label={`Approve ${label}`}>
-              Approve and apply
+            <Button
+              type="submit"
+              disabled={busy || writesOff}
+              aria-label={`Approve ${label}`}
+              className="h-auto flex-wrap gap-x-1.5 break-words whitespace-normal"
+            >
+              <span>Approve</span>
+              <span className="font-normal opacity-80">sets {afterText(action)}</span>
             </Button>
             <Button
               type="button"
@@ -415,8 +428,8 @@ function ActionCard({
   return (
     <li className="space-y-3 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">
-          Action {action.seq}: {actionLabel(action.action_type)}
+        <h3 className="font-semibold break-words">
+          Action {action.seq}: {actionTitle(action, names)}
         </h3>
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="sr-only">Status: </span>
@@ -547,8 +560,7 @@ function ApproveAll({
               <ul className="list-disc pl-5 text-sm" aria-label="Changes this approval covers">
                 {eligible.map((a) => (
                   <li key={a.action_id}>
-                    Action {a.seq}: {actionLabel(a.action_type)} on{" "}
-                    {entityLabel(a.entity, a.campaign_id, a.connection_id, names)} (
+                    Action {a.seq}: {actionTitle(a, names)} (
                     {a.diff
                       .map(
                         (d) =>
@@ -561,7 +573,7 @@ function ApproveAll({
               </ul>
               {writesOff ? <WritesOffNote /> : null}
               <Button disabled={busy || writesOff} onClick={() => void approveAll()}>
-                Approve and apply these {eligible.length} changes
+                Approve these {eligible.length} changes
               </Button>
             </>
           ) : null}
@@ -573,15 +585,15 @@ function ApproveAll({
 }
 
 /**
- * The page title in words (P24.26): one action reads "Pause or resume a campaign on Kite Notes android
- * sea", several "2 suggested changes for Alpha"; never the proposal ID.
+ * The page title in words (P24.26, P24.52): one action names the concrete action ("Pause campaign Willow
+ * Fern android sea"), several read "2 suggested changes for Alpha"; never the proposal ID.
  */
 function proposalTitle(proposal: ProposalReview, names: CampaignNames): string {
   const [only, ...rest] = proposal.actions;
   if (only === undefined || rest.length > 0) {
     return `${String(proposal.actions.length)} suggested changes for ${proposal.project_name}`;
   }
-  return `${actionLabel(only.action_type)} on ${entityLabel(only.entity, only.campaign_id, only.connection_id, names)}`;
+  return actionTitle(only, names);
 }
 
 type TrailEvent = ProposalReview["events"][number];

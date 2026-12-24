@@ -13,7 +13,9 @@ import { actorName, adState } from "@/actions/inbox";
 import { Guardrails } from "@/actions/proposal-page";
 import {
   actionCurrency,
-  actionLabel,
+  actionTitle,
+  afterText,
+  beforeCaption,
   changeText,
   engineDetailText,
   entityLabel,
@@ -28,6 +30,7 @@ import {
   UNDO_NOTICE,
   useCampaignNames,
   useWritesOff,
+  VALUE_LABELS,
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
 import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
@@ -128,10 +131,10 @@ function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   const [gone, setGone] = useState<GoneKind | null>(null);
   useSessionEndedQuery(form.error);
 
-  if (gone !== null) return <LinkGone kind={gone} headingId="review-gone" />;
+  if (gone !== null) return <ReviewGone kind={gone} />;
   if (outcome !== null) return <Decided outcome={outcome} detail={form.data} reason={reason} />;
   if (form.error instanceof LinkGoneError) {
-    return <LinkGone kind={goneKind(linkId, null)} headingId="review-gone" />;
+    return <ReviewGone kind={goneKind(linkId, null)} />;
   }
   if (form.data === undefined) return <QueryFallback query={form} label="the change" />;
   return (
@@ -149,13 +152,35 @@ function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   );
 }
 
-/** The change as a stacked list (mockup 09): field, now, after; never wider than a phone. */
+/** What a dead review link did not do, per kind (P24.52): nothing was sent, or where its outcome is. */
+const REVIEW_GONE_OUTCOMES: Record<GoneKind, string> = {
+  expired: "Nothing was sent to your ad account.",
+  used: "You already decided on it in this tab; the outcome is in Approvals.",
+  gone: "If it expired, nothing was sent to your ad account. If it was used, its outcome is in Approvals.",
+};
+
+function ReviewGone({ kind }: { kind: GoneKind }) {
+  return (
+    <LinkGone
+      kind={kind}
+      headingId="review-gone"
+      outcome={REVIEW_GONE_OUTCOMES[kind]}
+      next={
+        <Link to="/actions" className="font-medium underline underline-offset-4">
+          Open Approvals
+        </Link>
+      }
+    />
+  );
+}
+
+/** The change as a stacked list (mockup 09): field, Before, After (P24.52); never wider than a phone. */
 function StackedDiff({ action }: { action: ReviewForm["action"] }) {
   const currency = actionCurrency(action);
   return (
     <div className="space-y-1">
       <p className="text-xs text-muted-foreground">
-        Read from {platformLabel(action.source)} at <UtcTime value={action.live_read_at} />
+        {beforeCaption(action.source)} <UtcTime value={action.live_read_at} />
       </p>
       <ul
         aria-label="The change"
@@ -165,9 +190,9 @@ function StackedDiff({ action }: { action: ReviewForm["action"] }) {
           <li key={row.field} className="space-y-1 p-3 text-sm">
             <p className="text-xs font-medium break-words">{fieldLabel(row.field)}</p>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
-              <dt className="text-muted-foreground">Now</dt>
+              <dt className="text-muted-foreground">{VALUE_LABELS.before}</dt>
               <dd className="break-words">{fieldValueText(row.field, row.before, currency)}</dd>
-              <dt className="text-muted-foreground">After</dt>
+              <dt className="text-muted-foreground">{VALUE_LABELS.after}</dt>
               <dd className="font-medium break-words">
                 {fieldValueText(row.field, row.after, currency)}
               </dd>
@@ -322,7 +347,7 @@ function ReviewDecision({
         once.
       </p>
       <p className="text-sm break-words text-muted-foreground">
-        {actionLabel(action.action_type)} on {target} · {statusLabel(action.status)} · link expires{" "}
+        {actionTitle(action, names)} · {statusLabel(action.status)} · link expires{" "}
         <UtcTime value={detail.expires_at} />
       </p>
       <p className="text-sm break-words" aria-label="Account and campaign">
@@ -398,8 +423,13 @@ function ReviewDecision({
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         {writesOff ? <WritesOffNote /> : null}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy || writesOff}>
-            Approve and apply
+          <Button
+            type="submit"
+            disabled={busy || writesOff}
+            className="h-auto flex-wrap gap-x-1.5 break-words whitespace-normal"
+          >
+            <span>Approve</span>
+            <span className="font-normal opacity-80">sets {afterText(action)}</span>
           </Button>
           <Button
             type="button"

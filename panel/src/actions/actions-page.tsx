@@ -5,7 +5,7 @@ import { ShieldCheck, TriangleAlertIcon } from "lucide-react";
 
 import { useActionPages, useHeldWrites, useWriteSettings } from "@/api/queries";
 import { MasterSwitchBadge } from "@/actions/write-settings";
-import { actionLabel, entityLabel, platformLabel, useCampaignNames } from "@/actions/shared";
+import { actionTitle, platformLabel, useCampaignNames } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
 import {
   adState,
@@ -43,10 +43,7 @@ function InboxRow({
       ? adState(item.action.status, item.action.outcome_kind)
       : memoryState(item.held.proposal_status);
   const names = useCampaignNames();
-  const title =
-    item.kind === "ad"
-      ? `${actionLabel(item.action.action_type)} · ${entityLabel(item.action.entity, item.action.campaign_id, item.action.connection_id, names)}`
-      : memoryTitle(item.held);
+  const title = item.kind === "ad" ? actionTitle(item.action, names) : memoryTitle(item.held);
   const who =
     item.kind === "ad"
       ? `${item.proposal.project_name} · by ${item.proposal.proposed_by}`

@@ -36,6 +36,28 @@ import { Button } from "@/components/ui/button";
 type ConfirmForm = components["schemas"]["ConfirmForm"];
 type ConfirmOutcome = components["schemas"]["ConfirmOutcome"];
 
+/** What a dead confirm link did not do, per kind (P24.52): nothing ran, or where its outcome is. */
+const CONFIRM_GONE_OUTCOMES: Record<GoneKind, string> = {
+  expired: "Nothing ran.",
+  used: "You already decided on it in this tab; the outcome is in Activity.",
+  gone: "If it expired, nothing ran; if it was used, the outcome is in Activity.",
+};
+
+function ConfirmGone({ kind }: { kind: GoneKind }) {
+  return (
+    <LinkGone
+      kind={kind}
+      headingId="confirm-gone"
+      outcome={CONFIRM_GONE_OUTCOMES[kind]}
+      next={
+        <Link to="/activity" className="font-medium underline underline-offset-4">
+          Open Activity
+        </Link>
+      }
+    />
+  );
+}
+
 /**
  * The single-use page where the human confirms an irreversible job an agent asked for (P16.22). The link
  * alone never shows the request: without a session the panel sign-in comes first. The job runs only after
@@ -92,9 +114,9 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   useSessionEndedQuery(form.error);
 
   if (done !== null) return <Outcome outcome={done.outcome} detail={done.detail} />;
-  if (gone !== null) return <LinkGone kind={gone} headingId="confirm-gone" />;
+  if (gone !== null) return <ConfirmGone kind={gone} />;
   if (form.error instanceof LinkGoneError) {
-    return <LinkGone kind={goneKind(linkId, null)} headingId="confirm-gone" />;
+    return <ConfirmGone kind={goneKind(linkId, null)} />;
   }
   if (form.data === undefined) return <QueryFallback query={form} label="the request" />;
   const detail = form.data;
