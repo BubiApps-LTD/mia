@@ -46,6 +46,12 @@ OUT = 'docs/assets/readme'
 FILES = {'dark': f'{OUT}/hero-dark.svg', 'light': f'{OUT}/hero-light.svg',
          'phone-dark': f'{OUT}/hero-phone-dark.svg', 'phone-light': f'{OUT}/hero-phone-light.svg'}
 GENERATOR = 'python3 infra/scripts/readme_hero.py'
+
+
+def readme_categories(grid):
+    """The README's source groups: the site grid's categories without the `site_only` ones (P23.07: the
+    landing also tiles ECB exchange rates and GitHub, which the README media show as built-ins or not at all)."""
+    return [c for c in grid['categories'] if not c.get('site_only')]
 CX0_MCP = 664  # desktop: the left edge of the agent card, where the MCP channel ends
 
 MAX_BYTES = 120 * 1024
@@ -166,7 +172,7 @@ def load(root=REPO, mode=None):
         raise SystemExit(f'readme_hero: flag mode {flag!r} is neither logos nor text')
     tokens = json.loads(_read(_base(root, TOKENS), TOKENS))
     marks = {}
-    for cat in grid['categories']:
+    for cat in readme_categories(grid):
         for s in cat['sources']:
             f = s.get('file')
             if f and f.endswith('.svg') and s['id'] not in APPLE:
@@ -178,7 +184,7 @@ def load(root=REPO, mode=None):
     queries = [s for s in tr.get('steps', []) if s.get('kind') == 'tool' and s.get('name') == 'sql_query']
     reads = len(queries)
     fx_reads = {k for k, q in enumerate(queries) if 'fx_rates' in q.get('args', '')}
-    known = {s['id'] for cat in grid['categories'] for s in cat['sources']}
+    known = {s['id'] for cat in readme_categories(grid) for s in cat['sources']}
     read = copy['read_sources']
     for r in read:
         if r['id'] not in known:
@@ -410,7 +416,7 @@ def finish(doc, cfg, theme, kind, title, desc):
 
 
 def sources(cfg):
-    return [(c['title'], [(s['id'], s['name']) for s in c['sources']]) for c in cfg['grid']['categories']]
+    return [(c['title'], [(s['id'], s['name']) for s in c['sources']]) for c in readme_categories(cfg['grid'])]
 
 
 def group_label(title):
@@ -892,7 +898,7 @@ def mark_problems(svg, root=REPO, mode=None):
     import xml.etree.ElementTree as ET
     out = []
     grid = json.loads(_read(_base(root, GRID), GRID))
-    files = {s['id']: s['file'] for cat in grid['categories'] for s in cat['sources'] if s.get('file')}
+    files = {s['id']: s['file'] for cat in readme_categories(grid) for s in cat['sources'] if s.get('file')}
     flag = json.loads(_read(_base(root, FLAG), FLAG))['mode'] if mode is None else mode
     built = re.search(r'data-marks="(\w+)"', svg)
     if not built or built.group(1) != flag:

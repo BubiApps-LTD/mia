@@ -56,7 +56,8 @@ def test_the_source_map_lists_exactly_the_registry_minus_ecb():
     # a README group list that lost a connector is refused at build time
     with tempfile.TemporaryDirectory() as d:
         grid = json.load(open(os.path.join(REPO, rh.GRID), encoding='utf-8'))
-        grid['categories'][-1]['sources'] = grid['categories'][-1]['sources'][:-1]
+        last = rh.readme_categories(grid)[-1]
+        last['sources'] = last['sources'][:-1]
         os.makedirs(os.path.join(d, os.path.dirname(rh.GRID)))
         with open(os.path.join(d, rh.GRID), 'w', encoding='utf-8') as f:
             json.dump(grid, f)

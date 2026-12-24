@@ -759,6 +759,12 @@ def test_site_source_grid_follows_the_flag():
     entries = [e for c in grid['categories'] for e in c['sources']]
     ids = [e['id'] for e in entries]
     assert len(ids) == len(set(ids)) and {'app_store_connect', 'apple_ads'} <= set(ids), ids
+    # P23.07: every source of the panel registry is a tile, ECB and GitHub included, and no source is left as
+    # plain text under the grid, where neither the flag nor site:check reaches it
+    assert sorted(ids) == sorted(registry), f'{SITE_GRID} misses {sorted(set(registry) - set(ids))}'
+    after = sources.split('<SourceGrid', 1)[1]
+    for name in ('ECB', 'GitHub'):
+        assert name not in after, f'the Sources section names {name} as plain text outside the grid'
     for e in entries:
         kind, file = registry[e['id']]
         assert e.get('file') == file, f'{SITE_GRID}: {e["id"]} file {e.get("file")!r}, the panel registry has {file!r}'

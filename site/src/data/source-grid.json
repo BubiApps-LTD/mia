@@ -45,6 +45,20 @@
         { "id": "adjust", "name": "Adjust" },
         { "id": "tenjin", "name": "Tenjin" }
       ]
+    },
+    {
+      "title": "Exchange rates",
+      "site_only": true,
+      "sources": [
+        { "id": "ecb_fx", "name": "ECB exchange rates", "file": "ecb_fx.svg" }
+      ]
+    },
+    {
+      "title": "Code",
+      "site_only": true,
+      "sources": [
+        { "id": "github", "name": "GitHub repositories", "file": "github.svg" }
+      ]
     }
   ]
 }

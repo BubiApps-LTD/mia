@@ -145,7 +145,7 @@ def tile_sources(root=REPO):
     """[(group title, [(id, name)])] of the source map: the README groups, which must hold exactly the
     registry's connectors minus the built-in ones."""
     grid = json.loads(_read(root, rh.GRID))
-    groups = [(c['title'], [(s['id'], s['name']) for s in c['sources']]) for c in grid['categories']]
+    groups = [(c['title'], [(s['id'], s['name']) for s in c['sources']]) for c in rh.readme_categories(grid)]
     want = [i for i in registry_ids(root) if i not in NOT_A_TILE]
     have = [i for _, ss in groups for i, _ in ss]
     if sorted(want) != sorted(have):

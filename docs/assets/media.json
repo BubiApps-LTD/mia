@@ -300,7 +300,7 @@
     "docs/assets/recordings/REC-1.json": "sha256:94a825a325e5976ffc1cd0545c7ace4d26235e90fec332a0da711e3e07f6e510",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
-    "site/src/data/source-grid.json": "sha256:a81b02a078bf8db537c8bc38b408fdd0f5c40b003054cc06ec724bdf1aaa9628",
+    "site/src/data/source-grid.json": "sha256:29cfbce22e8258f81628bc9f3faedffd9b05a035fc5d5e78b4d30fc2465099d7",
     "panel/src/sources/marks/*.svg": "sha256:9f01a737c4b2445ee78cfad04863289c03dbaa6b2c7bc7ee407dd3289a90dadd",
     "docs/assets/brand/mia-logo.svg": "sha256:c4c43d3aaf2bea4d80ffc0e27c01e4a97c396c01946bd81f26230ee724076612",
     "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f"
@@ -429,7 +429,7 @@
    "inputs": {
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
     "backend/mia/connectors/registry.py": "sha256:b8cd2e50a26933c7209b747062ceada8f828e02213dc2761d88238b20d0ad57f",
-    "site/src/data/source-grid.json": "sha256:a81b02a078bf8db537c8bc38b408fdd0f5c40b003054cc06ec724bdf1aaa9628",
+    "site/src/data/source-grid.json": "sha256:29cfbce22e8258f81628bc9f3faedffd9b05a035fc5d5e78b4d30fc2465099d7",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
     "panel/src/sources/marks/*.svg": "sha256:9f01a737c4b2445ee78cfad04863289c03dbaa6b2c7bc7ee407dd3289a90dadd",
     "docs/assets/brand/mia-logo.svg": "sha256:c4c43d3aaf2bea4d80ffc0e27c01e4a97c396c01946bd81f26230ee724076612",
@@ -459,7 +459,7 @@
    "generator": "python3 infra/scripts/readme_figures.py --name how-it-works",
    "inputs": {
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
-    "infra/scripts/readme_figures.py": "sha256:3bbfc684d903f06cbb0c9fa86f3adac8dc9462039dade9da714de7defff28717"
+    "infra/scripts/readme_figures.py": "sha256:5d17a73b17a602148aafc363f3513c13fce484c8f23eeaf22bbb31bf1080c8e0"
    },
    "demo_hash": null,
    "truths_version": null,
@@ -491,7 +491,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:c9a1392f0c9c79c6c5e87b9d6e2b56b2b39944e22142d11ca1375c0e2e9555f0",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:fa75a6acf8f1e5afecc9ca0e773871355e95d05f203972e00225aa3db7d0412a",
+    "panel/src/**/*.tsx": "sha256:4e1de90ac6f4cf29afbf86911cde645e01d89a9007dbf8260249bba50ba8e1d5",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -518,7 +518,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:c9a1392f0c9c79c6c5e87b9d6e2b56b2b39944e22142d11ca1375c0e2e9555f0",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:fa75a6acf8f1e5afecc9ca0e773871355e95d05f203972e00225aa3db7d0412a",
+    "panel/src/**/*.tsx": "sha256:4e1de90ac6f4cf29afbf86911cde645e01d89a9007dbf8260249bba50ba8e1d5",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -545,7 +545,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:c9a1392f0c9c79c6c5e87b9d6e2b56b2b39944e22142d11ca1375c0e2e9555f0",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:fa75a6acf8f1e5afecc9ca0e773871355e95d05f203972e00225aa3db7d0412a",
+    "panel/src/**/*.tsx": "sha256:4e1de90ac6f4cf29afbf86911cde645e01d89a9007dbf8260249bba50ba8e1d5",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -571,8 +571,8 @@
     "docs/assets/recordings/REC-2.json": "sha256:37ca49e34414e5626b2390a9bd583205a9639766c886c83fc751c351cf874ed1",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "docs/assets/readme/panel-memory-dark.png": "sha256:fce92aecf28339620fb923534509e721e004dab435417fe8a4c7ef2f81caad23",
-    "docs/assets/readme/panel-approvals-dark.png": "sha256:0cc7860802c84e2cb7e1471b2969fe6f47e1c9cb03f764a6261161d369d0ece9",
+    "docs/assets/readme/panel-memory-dark.png": "sha256:98a2cea0288edbd7185cf725634f964a4a110a69ea8b8f9c1f08b557edcb1551",
+    "docs/assets/readme/panel-approvals-dark.png": "sha256:2746fdc884792f314e6a2c3175667420531f480bd4af392e627ed1ca4f394a6b",
     "docs/assets/readme/sources-dark.svg": "sha256:025297b8513997393fb0f9e4245e915b96d7c2ecbfee58d3c1c00863368f9eab",
     "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",

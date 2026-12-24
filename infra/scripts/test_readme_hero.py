@@ -241,13 +241,13 @@ def test_the_hero_shows_the_pr_212_finding_from_rec1():
 
 def test_source_groups_are_the_readmes_and_the_phone_names_every_source():
     grid = json.load(open(os.path.join(REPO, rh.GRID), encoding='utf-8'))
-    titles = [c['title'] for c in grid['categories']]
+    titles = [c['title'] for c in rh.readme_categories(grid)]
     readme = open(os.path.join(REPO, 'README.md'), encoding='utf-8').read()
     listed = re.findall(r'^- \*\*([^*:]+):\*\* ', readme, re.M)
     assert [t for t in listed if t in titles] == titles, (listed, titles)
     for rel in (rh.FILES['phone-dark'], rh.FILES['phone-light']):
         visible = ' '.join(media.visible_text(BUILT[rel]))
-        for c in grid['categories']:
+        for c in rh.readme_categories(grid):
             assert rh.group_label(c['title']) in visible, (rel, c['title'])
             for s in c['sources']:
                 assert s['name'] in visible, (rel, s['name'])
