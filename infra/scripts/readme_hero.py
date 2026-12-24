@@ -46,6 +46,7 @@ OUT = 'docs/assets/readme'
 FILES = {'dark': f'{OUT}/hero-dark.svg', 'light': f'{OUT}/hero-light.svg',
          'phone-dark': f'{OUT}/hero-phone-dark.svg', 'phone-light': f'{OUT}/hero-phone-light.svg'}
 GENERATOR = 'python3 infra/scripts/readme_hero.py'
+CX0_MCP = 664  # desktop: the left edge of the agent card, where the MCP channel ends
 
 MAX_BYTES = 120 * 1024
 MIN_CSS_PX = 11.0
@@ -84,6 +85,9 @@ GLYPHS = {  # MIA-drawn pictograms, 24 box, stroke only, each a different shape 
               '8.5M12 3.5c-2.6 2.4-3.6 5.3-3.6 8.5s1 6.1 3.6 8.5"/>',
     'memory': '<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/>',
     'fx': '<path d="M5 9h13M15 6l3 3-3 3"/><path d="M19 15H6M9 12l-3 3 3 3"/>',
+    'install': '<path d="M12 4v10M8 10.5l4 4 4-4"/><path d="M5 16.5v3h14v-3"/>',
+    'release': '<path d="M4 12.5V5h7.5l8 8-7.5 7.5z"/><circle cx="8.5" cy="9" r="1.5"/>',
+    'code': '<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>',
 }
 
 _fonts = {}
@@ -174,7 +178,20 @@ def load(root=REPO, mode=None):
     queries = [s for s in tr.get('steps', []) if s.get('kind') == 'tool' and s.get('name') == 'sql_query']
     reads = len(queries)
     fx_reads = {k for k, q in enumerate(queries) if 'fx_rates' in q.get('args', '')}
-    return {'copy': copy, 'said': said, 'reads': max(1, reads), 'fx_reads': fx_reads, 'grid': grid, 'mode': flag, 'tokens': tokens,
+    known = {s['id'] for cat in grid['categories'] for s in cat['sources']}
+    read = copy['read_sources']
+    for r in read:
+        if r['id'] not in known:
+            raise SystemExit(f'readme_hero: read source {r["id"]!r} is not one of the README\'s sources')
+        for table in r.get('tables', []):
+            if not any(table in q.get('args', '') for q in queries):
+                raise SystemExit(f'readme_hero: read source {r["id"]!r} names table {table!r}, which no '
+                                 'sql_query of the transcript reads')
+    # each read pulse leaves from the source whose table the query reads (the first read source by default)
+    read_from = [next((r['id'] for r in read if any(t in q.get('args', '') for t in r.get('tables', []))),
+                      read[0]['id']) for q in queries] or [read[0]['id']]
+    return {'copy': copy, 'said': said, 'reads': max(1, reads), 'fx_reads': fx_reads, 'read_from': read_from,
+            'read_ids': [r['id'] for r in read], 'grid': grid, 'mode': flag, 'tokens': tokens,
             'marks': marks,
             'plates': plates}
 
@@ -185,12 +202,14 @@ def delivered(text):
 
 
 NUM = re.compile(r'\d[\d,.]*\d|\d')
+MARKUP = re.compile(r'\*\*|`')
 
 
 def copy_source_problems(copy, said):
     """Lines and numbers of the hero that the transcript does not hold (J-05: only REC-1's lines)."""
     out = []
-    norm = ' '.join(said.split())
+    # the answer's Markdown emphasis and code marks are not wording: "**PR #212**" says "PR #212"
+    norm = ' '.join(MARKUP.sub('', said).split())
     numbers = set(NUM.findall(said))
     for key in ('question', 'question_note', 'finding'):
         if copy[key] not in norm:
@@ -435,8 +454,8 @@ def desktop(cfg, theme):
         rows, cur, cx = [], [], SX0
         for pid, name in ss:
             w = 4 + TS + 8 + measure(name, size['chipt']) * (1 + HEADROOM) + 8
-            if cur and (cx + w > SX1 or cur[-1][0] == c['read_source']):
-                # the source the agent read ends its row, so its lit line leaves from its own edge
+            if cur and (cx + w > SX1 or cur[-1][0] in cfg['read_ids']):
+                # a source the agent read ends its row, so its lit line leaves from its own edge
                 rows.append(cur)
                 cur, cx = [], SX0
             cur.append((pid, name, cx, w))
@@ -488,20 +507,23 @@ def desktop(cfg, theme):
                                     BX1 - BX0 - 66, 'bi') for i, ln in enumerate(lines)))
     plate = nested(cfg['plates'][theme], NX - PW / 2, NY - PH / 2, PW, PH, 'data-nameplate="mia"')
 
-    # ---- the source the agent read: a frame around its chip and its lit line, part of the still
-    rid = c['read_source']
-    rx, ry, rw, rgi, rr = geo[rid]
-    ymid, ey = entry_y[rgi]
-    ends = rows_of[rgi]
-    rxe, rym = ends[rr]
-    lit = (f'M{rxe + 4:.1f} {rym:.1f}H{SPINE}V{ymid:.1f}C{SPINE + 20} {ymid:.1f} {NX - PW / 2 - 30:.1f} {ey:.1f} '
-           f'{NX - PW / 2:.1f} {ey:.1f}')
-    b.append(f'<path d="{lit}" class="lit"/>')
-    b.append(f'<rect x="{rx - 3.5:.1f}" y="{ry - 3.5:.1f}" width="{rw + 7:.1f}" height="{CH + 7}" rx="10" '
-             f'class="hl"/>')
+    # ---- the sources the agent read: a frame around each chip and its lit line, part of the still
+    routes = {}
+    for rid in cfg['read_ids']:
+        rx, ry, rw, rgi, rr = geo[rid]
+        ymid, ey = entry_y[rgi]
+        rxe, rym = rows_of[rgi][rr]
+        lit = (f'M{rxe + 4:.1f} {rym:.1f}H{SPINE}V{ymid:.1f}C{SPINE + 20} {ymid:.1f} {NX - PW / 2 - 30:.1f} '
+               f'{ey:.1f} {NX - PW / 2:.1f} {ey:.1f}')
+        b.append(f'<path d="{lit}" class="lit"/>')
+        b.append(f'<rect x="{rx - 3.5:.1f}" y="{ry - 3.5:.1f}" width="{rw + 7:.1f}" height="{CH + 7}" rx="10" '
+                 f'class="hl"/>')
+        curve = bezier((SPINE, ymid), (SPINE + 20, ymid), (NX - PW / 2 - 30, ey), (NX - PW / 2, ey))
+        pts = [(rxe + 4, rym), (SPINE, rym), (SPINE, ymid)] + curve + [(NX, NY), (CX0_MCP, NY)]
+        routes[rid] = (f'{lit}L{NX} {NY}H{CX0_MCP}', sum(math.dist(a, p) for a, p in zip(pts, pts[1:])))
 
     # ---- MCP channel
-    CX0, CY0, CX1, CY1 = 664, 24, 1256, 696
+    CX0, CY0, CX1, CY1 = CX0_MCP, 24, 1256, 696
     b.append(f'<path d="M{BX1} {NY}H{CX0}" class="mcpl"/>')
     pw = measure(c['mcp'], size['mcpt'], True, 2) * (1 + HEADROOM) + 18
     b.append(f'<rect x="{(BX1 + CX0) / 2 - pw / 2:.1f}" y="{NY - 46}" width="{pw:.1f}" height="30" rx="15" '
@@ -560,11 +582,8 @@ def desktop(cfg, theme):
 
     # ---- pulses (one at a time): request, then one per sql_query of the transcript, from the read source to the card
     pulse(doc, 'preq', f'M{CX0} {NY}H{NX}', CX0 - NX, REQ[0])
-    route = f'{lit}L{NX} {NY}H{CX0}'
-    curve = bezier((SPINE, ymid), (SPINE + 20, ymid), (NX - PW / 2 - 30, ey), (NX - PW / 2, ey))
-    pts = [(rxe + 4, rym), (SPINE, rym), (SPINE, ymid)] + curve + [(NX, NY), (CX0, NY)]
-    length = sum(math.dist(a, p) for a, p in zip(pts, pts[1:]))
     for k in range(cfg['reads']):
+        route, length = routes[cfg['read_from'][k]]
         pulse(doc, f'p{k}', route, length, READ0 + k * READ_STEP)
         if k in cfg['fx_reads'] and fx_at:
             # this query also read the FX rates MIA keeps built in: a second pulse, the second moving thing
@@ -656,8 +675,8 @@ def phone(cfg, theme):
     # ---- the sources, named in text, on a spine into MIA
     SX = PADX + 6
     y += 22
-    rid = c['read_source']
-    src_lines, ticks, rev_y = [], [], None
+    rids = set(cfg['read_ids'])
+    src_lines, ticks, read_y = [], [], {}
     TX = SX + 22
     for title, ss in sources(cfg):
         head = group_label(title)
@@ -679,9 +698,9 @@ def phone(cfg, theme):
                 if k == 0 and j == 0:
                     runs.append((w + sep, 'gph', True))
                     continue
-                hit = any(n == w.rstrip(',') for p, n in ss if p == rid)
+                hit = next((p for p, n in ss if p in rids and n == w.rstrip(',')), None)
                 if hit:
-                    rev_y = ticks[-1]
+                    read_y[hit] = ticks[-1]
                 runs.append((w + sep, 'evv' if hit else '', True))
             src_lines.append(doc.text(TX + 24 * (k > 0), y, runs, W - PADX - TX - 24 * (k > 0), 'chipt'))
             y += 38
@@ -690,8 +709,11 @@ def phone(cfg, theme):
     mid = py + PH / 2
     net = [f'<path d="M{NX - PW / 2:.1f} {mid:.1f}H{SX}V{last:.1f}" class="ln"/>']
     net += [f'<path d="M{SX} {t:.1f}H{TX - 6}" class="ln"/>' for t in ticks]
-    lit = f'M{TX - 6} {rev_y:.1f}H{SX}V{mid:.1f}H{NX - PW / 2:.1f}'
-    net.append(f'<path d="{lit}" class="lit"/>')
+    lits = {}
+    for rid in cfg['read_ids']:
+        lits[rid] = f'M{TX - 6} {read_y[rid]:.1f}H{SX}V{mid:.1f}H{NX - PW / 2:.1f}'
+    for d in dict.fromkeys(lits.values()):
+        net.append(f'<path d="{d}" class="lit"/>')
     doc.H = H = int(y + 6)
     b.append(f'<rect width="{W}" height="{H}" rx="20" fill="{pal["bg"]}"/>')
     b.append(f'<rect x=".75" y=".75" width="{W - 1.5}" height="{H - 1.5}" rx="19.25" fill="none" '
@@ -712,10 +734,10 @@ def phone(cfg, theme):
     b.append('</g>')
     doc.animate('story', story_frames())
     pulse(doc, 'preq', f'M{NX} {m0}V{py + PH / 2:.1f}', py + PH / 2 - m0, REQ[0])
-    route = f'{lit}H{NX}V{m0}'
-    length = (TX - 6 - SX) + (rev_y - mid) + (NX - SX) + (mid - m0)
     for k in range(cfg['reads']):
-        pulse(doc, f'p{k}', route, length, READ0 + k * READ_STEP)
+        rid = cfg['read_from'][k]
+        length = (TX - 6 - SX) + (read_y[rid] - mid) + (NX - SX) + (mid - m0)
+        pulse(doc, f'p{k}', f'{lits[rid]}H{NX}V{m0}', length, READ0 + k * READ_STEP)
     b.append(plate)  # above the pulses: a pulse passes under the nameplate, which never moves
     return finish(doc, cfg, theme, 'phone', TITLE + ' (phone layout)', describe(cfg))
 
@@ -837,13 +859,15 @@ def label_problems(svg, kind):
 
 
 BANNED = ('Commit #212', 'per install', 'ECB')
+REQUIRED = ('PR #212',)  # J-06, P25.12: the hero names the pull request REC-1 found behind the drop
 
 
 def copy_problems(svg):
-    """J-06, J-08, J-10: wording the judges refused, and no Apple mark."""
+    """J-06, J-08, J-10: wording the judges refused, the wording J-06 asks for, and no Apple mark."""
     import media
     visible = ' '.join(media.visible_text(svg))
     out = [f'visible text holds "{w}"' for w in BANNED if w in visible]
+    out += [f'visible text lacks "{w}" (J-06)' for w in REQUIRED if w not in visible]
     for pid in APPLE:
         if re.search(rf'data-mark="{pid}"|id="m-{pid}"', svg):
             out.append(f'an Apple mark ({pid}) is drawn; Apple sources are text tiles')

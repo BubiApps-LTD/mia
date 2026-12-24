@@ -68,7 +68,7 @@
    "scene": "loop",
    "start": 0,
    "source": "REC-1",
-   "text": "Saffron Ladder made about 4,210 EUR net in July and 3,331 EUR in September (−21%)."
+   "text": "The cause is PR #212, \"paywall: preselect the annual trial plan\""
   }
  ],
  "lines": [
@@ -205,27 +205,32 @@
   {
    "scene": "loop",
    "source": "REC-1",
-   "text": "catalog_describe table: \"core.revenue_events\""
-  },
-  {
-   "scene": "loop",
-   "source": "REC-1",
    "text": "sql_query project: \"portfolio\", sql: \"SELECT e.project_…"
   },
   {
    "scene": "loop",
    "source": "REC-1",
-   "text": "sql_query project: \"portfolio\", sql: \"WITH e AS (SELECT…"
+   "text": "repo_log project: \"prj-saffron-ladder\", repo: \"demo-stu…"
   },
   {
    "scene": "loop",
    "source": "REC-1",
-   "text": "Saffron Ladder made about 4,210 EUR net in July and 3,331 EUR in September (−21%)."
+   "text": "sql_query project: \"prj-saffron-ladder\", sql: \"SELECT p…"
   },
   {
    "scene": "loop",
    "source": "REC-1",
-   "text": "What drove the drop: trial starts fell from 423 to 307 (−27%)"
+   "text": "repo_read project: \"prj-saffron-ladder\", repo: \"demo-st…"
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44)."
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "The cause is PR #212, \"paywall: preselect the annual trial plan\""
   }
  ],
  "cards": [

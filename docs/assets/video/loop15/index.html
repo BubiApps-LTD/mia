@@ -29,8 +29,8 @@ html,body{margin:0;width:1280px;height:720px;overflow:hidden;background:#0b1220}
 .url{position:absolute;left:128px;width:1024px;top:373px;text-align:center;font-family:'JetBrains Mono', monospace;font-size:29px;color:#d2aa55}
 </style></head>
 <body><div id="root" data-composition-id="loop15" data-start="0" data-duration="15" data-width="1280" data-height="720" data-fps="30" data-marks-mode="logos">
-<div id="loop" class="clip scene" data-start="0" data-duration="15" data-track-index="1" data-track-kind="graphics"><div class="win"><div class="bar"><span><b>Claude Code 2.1.354</b> · MIA over MCP</span><span>Recorded on demo data</span></div><div class="view"><div id="loop-body" class="body"><p id="loop-l0" class="ln prompt" data-source="REC-1">Why is Saffron Ladder earning less than my other apps? Compare July with September 2026.</p><p id="loop-l1" class="ln tool" data-source="REC-1">project_overview project: &quot;prj-saffron-ladder&quot;</p><p id="loop-l2" class="ln tool" data-source="REC-1">catalog_describe table: &quot;core.revenue_events&quot;</p><p id="loop-l3" class="ln tool" data-source="REC-1">sql_query project: &quot;portfolio&quot;, sql: &quot;SELECT e.project_…</p><p id="loop-l4" class="ln tool" data-source="REC-1">sql_query project: &quot;portfolio&quot;, sql: &quot;WITH e AS (SELECT…</p><p id="loop-l5" class="ln answer" data-source="REC-1">Saffron Ladder made about 4,210 EUR net in July and 3,331 EUR in September (−21%).</p><p id="loop-l6" class="ln answer" data-source="REC-1">What drove the drop: trial starts fell from 423 to 307 (−27%)</p></div></div></div></div>
-<div id="loop-c" class="clip" data-start="0" data-duration="15" data-track-index="9" data-caption="REC-1"><p id="loop-cap" class="cap">Saffron Ladder made about 4,210 EUR net in July and 3,331 EUR in September (−21%).</p></div>
+<div id="loop" class="clip scene" data-start="0" data-duration="15" data-track-index="1" data-track-kind="graphics"><div class="win"><div class="bar"><span><b>Claude Code 2.1.354</b> · MIA over MCP</span><span>Recorded on demo data</span></div><div class="view"><div id="loop-body" class="body"><p id="loop-l0" class="ln prompt" data-source="REC-1">Why is Saffron Ladder earning less than my other apps? Compare July with September 2026.</p><p id="loop-l1" class="ln tool" data-source="REC-1">project_overview project: &quot;prj-saffron-ladder&quot;</p><p id="loop-l2" class="ln tool" data-source="REC-1">sql_query project: &quot;portfolio&quot;, sql: &quot;SELECT e.project_…</p><p id="loop-l3" class="ln tool" data-source="REC-1">repo_log project: &quot;prj-saffron-ladder&quot;, repo: &quot;demo-stu…</p><p id="loop-l4" class="ln tool" data-source="REC-1">sql_query project: &quot;prj-saffron-ladder&quot;, sql: &quot;SELECT p…</p><p id="loop-l5" class="ln tool" data-source="REC-1">repo_read project: &quot;prj-saffron-ladder&quot;, repo: &quot;demo-st…</p><p id="loop-l6" class="ln answer" data-source="REC-1">Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44).</p><p id="loop-l7" class="ln answer" data-source="REC-1">The cause is PR #212, &quot;paywall: preselect the annual trial plan&quot;</p></div></div></div></div>
+<div id="loop-c" class="clip" data-start="0" data-duration="15" data-track-index="9" data-caption="REC-1"><p id="loop-cap" class="cap">The cause is PR #212, &quot;paywall: preselect the annual trial plan&quot;</p></div>
 </div>
 <script>
 const tl = gsap.timeline({ paused: true });
@@ -40,12 +40,14 @@ tl.fromTo("#loop-l3",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00)
 tl.fromTo("#loop-l4",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
 tl.fromTo("#loop-l5",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
 tl.fromTo("#loop-l6",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l7",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
 tl.fromTo("#loop-l1",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},3.10);
 tl.fromTo("#loop-l2",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},4.40);
 tl.fromTo("#loop-l3",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},5.70);
 tl.fromTo("#loop-l4",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},7.00);
-tl.fromTo("#loop-l5",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},9.00);
-tl.fromTo("#loop-l6",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},9.90);
+tl.fromTo("#loop-l5",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},8.30);
+tl.fromTo("#loop-l6",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},9.00);
+tl.fromTo("#loop-l7",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},9.90);
 tl.fromTo("#loop-cap",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
 tl.fromTo("#loop-cap",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},10.20);
 window.__timelines["loop15"] = tl;

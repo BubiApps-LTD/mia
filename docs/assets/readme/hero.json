@@ -1,5 +1,5 @@
 {
- "_doc": "P25.03: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1); the generator refuses a string it cannot find there. Source groups and names come from site/src/data/source-grid.json (the README's groups), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
+ "_doc": "P25.03: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there. read_sources are the README sources the agent's sql_query calls read (a pulse leaves from the source whose table a query names). Source groups and names come from site/src/data/source-grid.json (the README's groups), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
  "transcript": "docs/assets/recordings/REC-1.json",
  "agent_label": "YOUR AGENT",
  "agent": "Claude Code, recorded on MIA's demo data",
@@ -9,58 +9,76 @@
  ],
  "question": "Why is Saffron Ladder earning less than my other apps?",
  "question_note": "Compare July with September 2026.",
- "read_line": "RevenueCat rows read through MIA; your agent did the arithmetic.",
+ "read_line": "RevenueCat and store rows and the app's repository read through MIA; your agent did the arithmetic.",
  "evidence": [
   {
-   "glyph": "revenue",
-   "label": "Net revenue, EUR",
-   "value": "4,210 to 3,331 (−21%)",
+   "glyph": "trials",
+   "label": "Android trial starts",
+   "value": "141 to 44 (−69%)",
    "from": [
-    "4,210 EUR net in July and 3,331 EUR in September (−21%)"
+    "trial starts fell 69% (141 → 44)"
    ],
-   "value_phone": "4,210 to 3,331"
+   "value_phone": "141 to 44"
   },
   {
-   "glyph": "trials",
-   "label": "Trial starts",
-   "value": "423 to 307 (−27%)",
+   "glyph": "revenue",
+   "label": "Play revenue, EUR",
+   "value": "1,127 to 466",
    "from": [
-    "trial starts fell from 423 to 307 (−27%)"
-   ],
-   "value_phone": "423 to 307"
+    "Google Play revenue fell 59% (€1,127 → €466)"
+   ]
   },
   {
    "glyph": "convert",
-   "label": "Paid trial conversions",
-   "value": "154 to 116",
+   "label": "iOS trial starts a week",
+   "value": "about 60",
    "from": [
-    "paid trial conversions fell from 154 to 116"
+    "kept about 60 trials a week"
    ]
   },
   {
-   "glyph": "refund",
-   "label": "Refunds, EUR",
-   "value": "−136 vs −148",
+   "glyph": "release",
+   "label": "Google Play release",
+   "value": "4.12.0, Aug 21",
    "from": [
-    "refunds barely moved (−136 vs −148 EUR)"
+    "Play release 4.12.0: 20% of users got it Aug 18 and everyone by Aug 21"
    ]
   },
   {
-   "glyph": "market",
-   "label": "Brazil, trial conversions",
-   "value": "33 to 16",
+   "glyph": "code",
+   "label": "Plan preselected on Play",
+   "value": "none",
    "from": [
-    "Brazil, where trial conversions fell from 33 to 16"
+    "On Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected"
    ]
   }
  ],
- "finding": "The problem is fewer people starting trials, not worse conversion.",
- "close": "Data: RevenueCat, last pulled 2026-10-01",
+ "finding": "The cause is PR #212, \"paywall: preselect the annual trial plan\"",
+ "close": "Caveat: the data stops at the Oct 1 pull",
  "server": "your server",
  "builtins": [
   "project memory",
   "FX rates built in"
  ],
  "mcp": "MCP",
- "read_source": "revenuecat"
+ "read_sources": [
+  {
+   "id": "revenuecat",
+   "tables": [
+    "core.revenue_events"
+   ]
+  },
+  {
+   "id": "google_play",
+   "tables": [
+    "hist.app_builds"
+   ]
+  },
+  {
+   "id": "app_store_connect",
+   "tables": [
+    "hist.app_builds"
+   ]
+  }
+ ]
 }

@@ -419,6 +419,31 @@ def test_a_capture_records_the_demo_it_was_recorded_on():
     assert (demo['hash'], demo['truths_version']) == current, demo
 
 
+def test_a_recording_made_on_an_unrecorded_setup_says_so():
+    """P25.12: `record_sessions.py instance` sets an instance up as REC-0 does without recording REC-0 again; a
+    session captured on it names that in its header instead of "the container REC-0 set up"."""
+    import record_sessions as rs
+    media = sr.media()
+    current = (media.demo_hash(sr.REPO), media.truths_version(sr.REPO))
+    for by, says in ((None, 'the container REC-0 set up'), (rs.UNRECORDED_SETUP, 'not recorded'),
+                     ('REC-0', 'the container REC-0 set up')):
+        with tempfile.TemporaryDirectory() as d:
+            keep = rs.RAW
+            rs.RAW = os.path.join(d, 'raw')
+            try:
+                os.makedirs(rs.RAW, exist_ok=True)
+                if by:
+                    rs.write_setup_by(by)
+            finally:
+                rs.RAW = keep
+            _capture_rec1(rs, d, lambda: current)
+            with open(os.path.join(d, sr.RECORDINGS, 'REC-1.json'), encoding='utf-8') as f:
+                head = json.load(f)
+            assert says in head['instance'], (by, head['instance'])
+            assert (by == rs.UNRECORDED_SETUP) == ('not recorded' in head['human_steps'][0]), head['human_steps']
+    assert 'pull request' in rs.PLANS['REC-1'][0], 'J-06: the short session goes down to the pull request'
+
+
 def test_a_capture_on_an_image_with_an_older_demo_is_refused():
     """The session ran on the demo inside the container's image: an image built before the demo changed in the
     work tree must not be captured under the work tree's demo hash (media.py would count it as current)."""

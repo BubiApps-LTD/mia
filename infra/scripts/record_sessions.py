@@ -28,9 +28,12 @@ differ from the work tree's (an image built before the demo changed: rebuild `mi
 
 Order: REC-0 starts a fresh container and sets MIA up with the demo pinned to end on DEMO_END; REC-1, REC-2,
 REC-5, REC-6 and REC-3 (its conversation one first) use that instance with the agent REC-0 allowed; REC-4
-comes last (it writes to the demo's sandbox ad accounts).
+comes last (it writes to the demo's sandbox ad accounts). To record one of them again without recording REC-0
+again, `instance` starts a fresh container and sets it up as REC-0 does, unrecorded (raw `REC-0-setup`); the
+transcript header then says so.
 
 Usage: record_sessions.py record NAME [NAME ...]    record and capture (REC-0 first: it makes the instance)
+       record_sessions.py instance                  a fresh instance set up as in REC-0, not recorded
        record_sessions.py human                     the Elicitation hook (reads the hook's JSON on stdin)
        record_sessions.py stop                      remove the recorder's own container and its volumes
 """
@@ -79,8 +82,10 @@ PLANS = {
               'and send me what I have to do on MIA\'s page; I will tell you when the load is done.',
               'The demo data has loaded. Finish the setup, then tell me which demo app earned the most in '
               'September 2026, in two lines.'],
+    # P25.12 (J-06): the short answer goes down to the release and the pull request, so the hero's finding
+    # (PR #212) is a line of REC-1 itself
     'REC-1': ['Why is Saffron Ladder earning less than my other apps? Compare July with September 2026. '
-              'Answer in at most six short lines.'],
+              'Answer in at most six short lines, down to the release and the pull request behind it.'],
     'REC-2': ['Why is Saffron Ladder earning less than my other apps? Compare July with September 2026 and '
               'walk me through the evidence: revenue, installs, trials, the store release, analytics and the code.'],
     'REC-3a': ['Why did Saffron Ladder\'s revenue drop since August 2026? We decide to hold Android ad spend '
@@ -100,6 +105,9 @@ PLANS = {
               'show what MIA knew before and after.'],
     'REC-6': [f'{sr.WEEKLY_QUESTION} This week is 2026-09-24 to 2026-09-30, for each of my apps.'],
 }
+# who set up the running instance: REC-0 (recorded) or `instance` (the same setup, unrecorded)
+SETUP_BY = 'setup-by'
+UNRECORDED_SETUP = 'REC-0-setup'
 # the steps a human did for each recording beyond typing the prompts (the transcript header)
 HUMAN = {
     'REC-0': ['ran the docker run line', ADMIN_STEP, 'waited for the demo load on MIA\'s setup page'],
@@ -410,6 +418,7 @@ def capture(name, prompts, server_shown, token, events_first=()):
         raise SystemExit(f'record_sessions: {name} ran on the demo in the {IMAGE} image (hash {ran_on[0]}, '
                          f'truths {ran_on[1]}), not on the work tree\'s (hash {demo_hash}, truths {truths}); '
                          f'nothing was written: rebuild {IMAGE} (docker build -t {IMAGE} .) and record again')
+    setup_by = read_setup_by()
     head = {k: t[k] for k in ('format', 'version', 'client', 'model')}
     head.update({
         'name': name,
@@ -421,11 +430,11 @@ def capture(name, prompts, server_shown, token, events_first=()):
                  'hash': demo_hash, 'truths_version': truths},
         'mcp_config': server_shown,
         'token': token,
-        'human_steps': HUMAN.get(name, ['none in this session (the instance and the agent REC-0 set up)']),
+        'human_steps': HUMAN.get(name, [human_default(setup_by)]),
         'instance': ('its own fresh container, set up by the agent as in REC-0 (admin setup page, demo pinned '
                      f'to {DEMO_END}, the token asked with mcp_token_create and made on the reveal page) before '
                      'this session' if name == 'REC-4' else
-                     'fresh container of REC-0' if name == 'REC-0' else 'the container REC-0 set up'),
+                     'fresh container of REC-0' if name == 'REC-0' else instance_text(setup_by)),
         'captured': time.strftime('%Y-%m-%d', time.gmtime()),
         'steps': t['steps'],
     })
@@ -437,6 +446,45 @@ def capture(name, prompts, server_shown, token, events_first=()):
     print(f'wrote {os.path.relpath(path, REPO)}: {len(head["steps"])} steps')
 
 
+def read_setup_by():
+    path = raw('instance', SETUP_BY)
+    if not os.path.exists(path):
+        return 'REC-0'
+    with open(path, encoding='utf-8') as f:
+        return f.read().strip() or 'REC-0'
+
+
+def write_setup_by(by):
+    with open(raw('instance', SETUP_BY), 'w', encoding='utf-8') as f:
+        f.write(by)
+
+
+def human_default(setup_by):
+    if setup_by == UNRECORDED_SETUP:
+        return ('none in this session (the instance and the agent were set up before it as in REC-0, '
+                'not recorded)')
+    return 'none in this session (the instance and the agent REC-0 set up)'
+
+
+def instance_text(setup_by):
+    if setup_by == UNRECORDED_SETUP:
+        return (f'a fresh container set up by the agent as in REC-0 (admin setup page, demo pinned to '
+                f'{DEMO_END}) before this session, not recorded')
+    return 'the container REC-0 set up'
+
+
+def instance():
+    """A fresh container set up as REC-0 sets it up (the agent, the admin setup page, the demo pinned to
+    DEMO_END), not recorded: for recording REC-1, REC-2, REC-3, REC-5 or REC-6 again without REC-0."""
+    os.makedirs(RAW, exist_ok=True)
+    stop()
+    start(UNRECORDED_SETUP)
+    subprocess.run(DOCKER_RUN, capture_output=True, text=True, check=True)
+    wait_healthy()
+    run_turns(UNRECORDED_SETUP, HELPER_SERVER, PLANS['REC-0'], between=wait_for_demo)
+    write_setup_by(UNRECORDED_SETUP)
+
+
 def record(name):
     os.makedirs(RAW, exist_ok=True)
     shown_helper = dict(SHOWN_CONFIG, headersHelper=sr.HELPER)
@@ -444,6 +492,7 @@ def record(name):
     if name == 'REC-0':
         stop()
         start(name)
+        write_setup_by('REC-0')
         r = subprocess.run(DOCKER_RUN, capture_output=True, text=True, check=True)
         shell = {'t': 0.0, 'kind': 'shell', 'cmd': ' '.join(DOCKER_RUN), 'out': [r.stdout.strip()]}
         wait_healthy()
@@ -493,13 +542,16 @@ def record(name):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument('command', choices=['record', 'human', 'stop', 'capture'])
+    ap.add_argument('command', choices=['record', 'human', 'stop', 'capture', 'instance'])
     ap.add_argument('names', nargs='*')
     a = ap.parse_args(argv)
     if a.command == 'human':
         return human_hook()
     if a.command == 'stop':
         stop()
+        return 0
+    if a.command == 'instance':
+        instance()
         return 0
     for name in a.names:
         if name not in sr.RECS:

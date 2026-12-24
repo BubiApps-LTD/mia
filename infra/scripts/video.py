@@ -240,15 +240,15 @@ def story(root):
                 dict(q('REC-1', 'Why is Saffron Ladder earning less than my other apps? Compare July with September '
                                 '2026.'), cls='prompt'),
                 dict(q.tool('REC-1', 'project_overview', width=56), cls='tool'),
-                dict(q.tool('REC-1', 'catalog_describe', 'revenue_events', width=56), cls='tool'),
-                dict(q.tool('REC-1', 'sql_query', 'round(sum', width=56), cls='tool'),
-                dict(q.tool('REC-1', 'sql_query', 'WITH e', width=56), cls='tool'),
-                dict(q('REC-1', 'Saffron Ladder made about 4,210 EUR net in July and 3,331 EUR in September '
-                                '(−21%).'), cls='answer'),
-                dict(q('REC-1', 'What drove the drop: trial starts fell from 423 to 307 (−27%)'), cls='answer'),
+                dict(q.tool('REC-1', 'sql_query', 'fx_r', width=56), cls='tool'),
+                dict(q.tool('REC-1', 'repo_log', width=56), cls='tool'),
+                dict(q.tool('REC-1', 'sql_query', 'app_builds', width=56), cls='tool'),
+                dict(q.tool('REC-1', 'repo_read', 'usePaywallPack', width=56), cls='tool'),
+                dict(q('REC-1', 'Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44).'),
+                     cls='answer'),
+                dict(q('REC-1', 'The cause is PR #212, "paywall: preselect the annual trial plan"'), cls='answer'),
             ],
-            'captions': [dict(q('REC-1', 'Saffron Ladder made about 4,210 EUR net in July and 3,331 EUR in '
-                                         'September (−21%).'), at=0)]}
+            'captions': [dict(q('REC-1', 'The cause is PR #212, "paywall: preselect the annual trial plan"'), at=0)]}
     end = film[-1]['start'] + film[-1]['dur']
     if end != FILM_SECONDS:
         raise SystemExit(f'video.py: the scenes run {end} s, not {FILM_SECONDS} s')

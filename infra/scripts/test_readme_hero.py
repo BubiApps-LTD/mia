@@ -100,7 +100,7 @@ def test_a_label_without_fifteen_percent_headroom_fails():
     assert not rh.fits(box * 1.15, box), 'a label 15 % wider than its box fails'
     assert rh.fits(box / 1.15, box), 'exactly 15 % headroom passes'
     cfg = rh.load(REPO)
-    cfg['copy']['close'] = 'Data: RevenueCat, last pulled 2026-10-01 ' + 'and many more words ' * 6
+    cfg['copy']['close'] = 'Data: RevenueCat, pulled Oct 1 ' + 'and many more words ' * 6
     msg = _raises(lambda: rh.desktop(cfg, 'dark'))
     assert msg and '15 % headroom' in msg, msg
 
@@ -179,18 +179,64 @@ def test_lines_and_numbers_come_only_from_rec1():
         bad[key] = value
         assert rh.copy_source_problems(bad, cfg['said']), key
     bad = copy.deepcopy(cfg['copy'])
-    bad['evidence'][1]['value'] = '423 to 308 (−27%)'
-    assert any('308' in p for p in rh.copy_source_problems(bad, cfg['said']))
+    bad['evidence'][0]['value'] = '141 to 45 (−69%)'
+    assert any('45' in p for p in rh.copy_source_problems(bad, cfg['said']))
     bad = copy.deepcopy(cfg['copy'])
     bad['evidence'][0]['value'] = ''
     assert any('no value' in p for p in rh.copy_source_problems(bad, cfg['said'])), 'J-39: every row has its value'
     for rel, svg in BUILT.items():
         visible = ' '.join(' '.join(media.visible_text(svg)).split())
-        for claim in (cfg['copy']['question'], cfg['copy']['finding'], 'RevenueCat, last pulled 2026-10-01'):
+        for claim in (cfg['copy']['question'], cfg['copy']['finding'], 'the data stops at the Oct 1 pull'):
             assert claim in visible, (rel, claim)
         numbers = set(rh.NUM.findall(cfg['said']))
-        for n in rh.NUM.findall(' '.join(t for t in media.visible_text(svg))):
+        # source names come from the README's groups, not from the transcript ("Firebase / GA4")
+        names = [n for _, ss in rh.sources(cfg) for _, n in ss]
+        shown = ' '.join(t for t in media.visible_text(svg))
+        for name in sorted(names, key=len, reverse=True):
+            shown = shown.replace(name, '')
+        for n in rh.NUM.findall(shown):
             assert n in numbers, (rel, n)
+
+
+def test_the_hero_shows_the_pr_212_finding_from_rec1():
+    """P25.12 (J-06): the hero's finding names the planted pull request as "PR #212", and REC-1 itself says
+    so (the agent read repo_log and repo_read in that session); a hero without it fails."""
+    tr = json.load(open(os.path.join(REPO, 'docs/assets/recordings/REC-1.json'), encoding='utf-8'))
+    tools = [s['name'] for s in tr['steps'] if s['kind'] == 'tool']
+    assert 'repo_log' in tools and 'repo_read' in tools, tools
+    cfg = rh.load(REPO)
+    assert 'PR #212' in cfg['copy']['finding'], cfg['copy']['finding']
+    assert 'PR #212' in ' '.join(rh.MARKUP.sub('', cfg['said']).split()), 'REC-1 itself names PR #212'
+    # the answer's Markdown marks are not wording, but a word the answer does not hold still fails
+    bad = copy.deepcopy(cfg['copy'])
+    bad['finding'] = 'The cause is PR #213, "paywall: preselect the annual trial plan"'
+    assert rh.copy_source_problems(bad, cfg['said']), 'a pull request REC-1 does not name fails'
+    for rel, svg in BUILT.items():
+        assert rh.copy_problems(svg) == [], (rel, rh.copy_problems(svg))
+        assert 'PR #212' in ' '.join(media.visible_text(svg)), rel
+    gone = DESKTOP.replace('PR #212', '#212')
+    assert gone != DESKTOP
+    assert any('PR #212' in p for p in rh.copy_problems(gone)), rh.copy_problems(gone)
+    # the agent read RevenueCat and both stores: each is framed, and a pulse leaves from the stores for the
+    # release query
+    assert cfg['read_ids'] == ['revenuecat', 'google_play', 'app_store_connect'], cfg['read_ids']
+    assert 'google_play' in cfg['read_from'] and cfg['read_from'][0] == 'revenuecat', cfg['read_from']
+    for rel, svg in BUILT.items():
+        assert svg.count('class="lit"') >= 2, rel
+    with tempfile.TemporaryDirectory() as d:
+        for rel in (rh.HERO_JSON,):
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+        planted = copy.deepcopy(json.load(open(os.path.join(REPO, rh.HERO_JSON), encoding='utf-8')))
+        planted['read_sources'][1]['tables'] = ['core.store_installs_daily']
+        with open(os.path.join(d, rh.HERO_JSON), 'w', encoding='utf-8') as f:
+            json.dump(planted, f)
+        msg = _raises(lambda: rh.load(d))
+        assert msg and 'no sql_query' in msg, msg
+        planted['read_sources'][1] = {'id': 'github', 'tables': []}
+        with open(os.path.join(d, rh.HERO_JSON), 'w', encoding='utf-8') as f:
+            json.dump(planted, f)
+        msg = _raises(lambda: rh.load(d))
+        assert msg and "not one of the README's sources" in msg, msg
 
 
 def test_source_groups_are_the_readmes_and_the_phone_names_every_source():
