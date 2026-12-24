@@ -52,15 +52,17 @@ class FakeSystem {
       last_pull_finished_at: "2026-12-22T06:00:00Z",
       on: true,
       refused: [],
+      host_reasons: {},
     },
     {
       source: "revenuecat",
       display_name: "RevenueCat",
-      hosts: ["api.revenuecat.com", "storage.googleapis.com"],
+      hosts: ["*.amazonaws.com", "api.revenuecat.com", "storage.googleapis.com"],
       connections: 1,
       last_pull_finished_at: "2026-12-21T08:00:00Z",
       on: true,
       refused: [],
+      host_reasons: { "*.amazonaws.com": "your own S3 export bucket, read only" },
     },
     {
       source: "update_check",
@@ -71,6 +73,7 @@ class FakeSystem {
       on: false,
       off_reason: "switched_off",
       refused: [],
+      host_reasons: {},
     },
   ];
   switchHistory: WriteSettings["switch_history"] = [];
@@ -409,7 +412,7 @@ describe("Outbound calls (P24.41)", () => {
     expect(card).toHaveAttribute("id", "outbound");
     expect(
       within(card).getByText(
-        "MIA calls only these hosts. Every call goes through the source's allowlist; a call to any other host is blocked.",
+        "MIA calls only these hosts; a host starting with * is any address under that domain, for the reason shown. Every call goes through the source's allowlist; a call to any other host is blocked.",
       ),
     ).toBeInTheDocument();
     const table = within(card).getByRole("table", { name: "Allowed hosts per source" });
@@ -428,6 +431,17 @@ describe("Outbound calls (P24.41)", () => {
     expect(within(update).getByText("None yet")).toBeInTheDocument();
     expect(card.textContent).not.toMatch(/last call/i);
     await expectAccessible(card);
+  });
+
+  it("gives each wildcard host its reason and an exact host none (P24.62)", async () => {
+    renderPage(new FakeSystem());
+    const card = await region("Outbound calls");
+    const rc = card.querySelector('[data-outbound="revenuecat"]') as HTMLElement;
+    const wild = within(rc).getByText("*.amazonaws.com").closest("li") as HTMLElement;
+    expect(within(wild).getByText("your own S3 export bucket, read only")).toBeInTheDocument();
+    const exact = within(rc).getByText("api.revenuecat.com").closest("li") as HTMLElement;
+    expect(exact.textContent).toBe("api.revenuecat.com");
+    expect(rc.querySelectorAll("[data-host-reason]")).toHaveLength(1);
   });
 
   it("names a blocked call and links to its connection", async () => {
@@ -462,6 +476,7 @@ describe("Outbound calls: each Off row says why (P24.55)", () => {
     on: false,
     off_reason: reason,
     refused: [],
+    host_reasons: {},
   });
 
   it("a demo install names the demo rows Off with the reason, never on", async () => {

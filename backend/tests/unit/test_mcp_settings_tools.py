@@ -278,3 +278,24 @@ async def test_settings_get_outbound_says_why_a_demo_row_is_off(site: TestClient
         "meta_ads": (False, "demo"),
         "update_check": (False, "switched_off"),
     }
+
+
+async def test_settings_get_outbound_gives_the_same_host_reasons(site: TestClient) -> None:
+    """P24.62 (U-05): settings_get serves each wildcard host's reason unchanged from GET /api/settings."""
+    engine = _engine(site)
+    projects = ProjectStore(engine)
+    projects.create_project("Kashbok", project_id="prj-k")
+    projects.add_connection(
+        "rc-1",
+        source="revenuecat",
+        level="project",
+        display_name="RC",
+        owner_project_id="prj-k",
+        status="active",
+    )
+    got = await _data(site, ADMIN_ALL, "settings_get", {})
+    assert got["outbound"] == site.get("/api/settings").json()["outbound"]
+    rows = {r["source"]: r for r in got["outbound"]}
+    assert set(rows["revenuecat"]["host_reasons"]) == {"*.amazonaws.com", "*.blob.core.windows.net"}
+    assert "api.revenuecat.com" not in rows["revenuecat"]["host_reasons"]
+    assert rows["update_check"]["host_reasons"] == {}

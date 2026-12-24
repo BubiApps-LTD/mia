@@ -83,6 +83,8 @@ egress_domains:
   # the user's own upload bucket (read only): S3, GCS (S3-compatible XML API)
   - "*.amazonaws.com"
   - storage.googleapis.com
+egress_reasons:
+  "*.amazonaws.com": your own S3 upload bucket for Adjust's cloud storage uploads, read only
 rate_limit:
   # Adjust allows 50 requests a second per source IP with a burst of 100; MIA stays well below it.
   requests_per_second: 5

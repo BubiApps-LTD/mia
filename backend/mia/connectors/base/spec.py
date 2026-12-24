@@ -10,7 +10,7 @@ inconsistent value, and lists every problem with its path, so a bad declaration 
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -210,6 +210,10 @@ class ConnectorSpec:
     rate_limit: RateLimitSpec
     streams: tuple[StreamSpec, ...]
     dispatch: BucketPolicy = CONNECTOR_DISPATCH  # job starts and running jobs per connection (P11.36)
+    egress_reasons: Mapping[str, str] = field(default_factory=dict, hash=False)
+    """Why each ``*.`` egress host is allowed (P24.62, U-05), in plain English; served unchanged to the
+    panel's Outbound calls card and ``settings_get``. Every wildcard host has one; an exact host needs
+    none."""
 
     def stream(self, name: str) -> StreamSpec:
         for stream in self.streams:
@@ -649,10 +653,28 @@ _TOP_REQUIRED = {
 }
 
 
+def _egress_reasons(c: _Checker, raw: object, domains: set[str]) -> dict[str, str]:
+    """P24.62 (U-05): every ``*.`` host states why it is allowed; a reason names only a listed host."""
+    reasons: dict[str, str] = {}
+    if raw is not None:
+        if not isinstance(raw, Mapping):
+            c.fail("egress_reasons", "must be a mapping of host to reason")
+        else:
+            for host, reason in raw.items():
+                path = f"egress_reasons.{host}"
+                if host not in domains:
+                    c.fail(path, "names a host that is not in egress_domains")
+                    continue
+                reasons[str(host)] = c.text(reason, path).strip()
+    for host in sorted(d for d in domains if d.startswith("*.") and d not in reasons):
+        c.fail("egress_reasons", f"{host!r} is a wildcard host without a reason (U-05)")
+    return dict(sorted(reasons.items()))
+
+
 def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | None = None) -> ConnectorSpec:
     """Validate a parsed declaration; ``api_version`` is the connector's T-08 constant to cross-check."""
     c = _Checker()
-    m = c.mapping(raw, "connector", _TOP_REQUIRED, {"dispatch"}) or {}
+    m = c.mapping(raw, "connector", _TOP_REQUIRED, {"dispatch", "egress_reasons"}) or {}
     connector_id = c.text(m.get("id"), "id", _ID)
     if connector_id in {INTERNAL_SOURCE, "base", "registry"}:
         c.fail("id", f"{connector_id!r} is reserved")
@@ -663,6 +685,7 @@ def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | N
     auth = _auth(c, m.get("auth"))
     if not domains and "egress_domains" in m:
         c.fail("egress_domains", "must list at least one domain (U-05)")
+    reasons = _egress_reasons(c, m.get("egress_reasons"), set(domains))
     streams_raw = m.get("streams")
     streams: list[StreamSpec] = []
     if not isinstance(streams_raw, list) or not streams_raw:
@@ -684,6 +707,7 @@ def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | N
         rate_limit=_rate_limit(c, m.get("rate_limit")),
         streams=tuple(streams),
         dispatch=_dispatch(c, m.get("dispatch")),
+        egress_reasons=reasons,
     )
     if c.problems:
         raise SpecError(source, list(dict.fromkeys(c.problems)))

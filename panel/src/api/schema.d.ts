@@ -4630,6 +4630,13 @@ export interface components {
             connections: number;
             /** Display Name */
             display_name: string;
+            /**
+             * Host Reasons
+             * @default {}
+             */
+            host_reasons: {
+                [key: string]: string;
+            };
             /** Hosts */
             hosts: string[];
             /** Last Pull Finished At */

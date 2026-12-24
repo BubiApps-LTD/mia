@@ -335,7 +335,8 @@ class SettingsGetResult(_Out):
         "finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). "
         "A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a "
         "demo install the ECB rates too), not_added (the built-in ECB connection is added when the "
-        "scheduler starts), no_active_connection or switched_off (the update check is off)."
+        "scheduler starts), no_active_connection or switched_off (the update check is off). host_reasons "
+        "gives each wildcard (*.) host's reason from the connector spec, unchanged (P24.62)."
     )
 
 

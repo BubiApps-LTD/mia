@@ -85,6 +85,9 @@ egress_domains:
   - "*.amazonaws.com"
   - storage.googleapis.com
   - "*.blob.core.windows.net"
+egress_reasons:
+  "*.amazonaws.com": your own S3 export bucket, read only
+  "*.blob.core.windows.net": your own Azure Blob export container, read only
 rate_limit:
   # Customer information endpoints allow 480 requests a minute; project configuration 60 a minute.
   requests_per_second: 8

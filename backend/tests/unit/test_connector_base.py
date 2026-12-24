@@ -171,6 +171,44 @@ def test_invalid_declarations_are_rejected(path: tuple[str | int, ...], value: o
     assert any(needle in p for p in found), found
 
 
+def test_every_wildcard_host_declares_its_reason() -> None:
+    """P24.62 (U-05): a '*.' egress host needs a reason in ``egress_reasons``; an exact host needs none."""
+    raw = example()
+    spec = parse_spec(raw, "test.yaml")
+    assert spec.egress_reasons == {"*.reports.example.com": "pre-signed report downloads, read only"}
+
+    no_reason = example()
+    del no_reason["egress_reasons"]
+    found = problems_of(no_reason)
+    assert any("egress_reasons" in p and "*.reports.example.com" in p for p in found), found
+
+    unlisted = example()
+    unlisted["egress_reasons"]["*.other.example.com"] = "not in egress_domains"
+    found = problems_of(unlisted)
+    assert any("egress_reasons.*.other.example.com" in p and "egress_domains" in p for p in found), found
+
+    blank = example()
+    blank["egress_reasons"]["*.reports.example.com"] = "  "
+    assert any("egress_reasons.*.reports.example.com" in p for p in problems_of(blank))
+
+    exact = example()
+    exact["egress_domains"] = ["api.example.com"]
+    del exact["egress_reasons"]
+    assert parse_spec(exact, "test.yaml").egress_reasons == {}
+
+
+def test_shipped_wildcard_hosts_carry_their_reasons() -> None:
+    """P24.62: every shipped connector gives a reason for each '*.' host, and only for its hosts."""
+    from mia.connectors.registry import CONNECTORS
+
+    for factory in CONNECTORS:
+        spec = getattr(factory(), "spec", None)
+        if not isinstance(spec, ConnectorSpec):
+            continue
+        wild = {d for d in spec.egress_domains if d.startswith("*.")}
+        assert set(spec.egress_reasons) == wild, spec.id
+
+
 def test_a_user_oauth_source_names_the_field_its_sign_in_fills() -> None:
     """P13.25: "Needs sign-in" reads whether this credential field is filled; only oauth2_user has one."""
     raw = example()

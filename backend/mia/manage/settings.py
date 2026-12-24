@@ -220,6 +220,9 @@ class OutboundSource(_Body):
     refused: list[OutboundRefusal]
     """Connections whose newest pull that failed because a host was not allowed (``error_kind`` ``egress``)
     has no later done pull."""
+    host_reasons: dict[str, str] = {}
+    """Why each wildcard (``*.``) host is allowed (P24.62, U-05), from the connector's ``egress_reasons``
+    unchanged; an exact host has no entry. ``{}`` for the update check."""
 
 
 class SettingsState(_Body):
@@ -433,6 +436,7 @@ def outbound_sources(
                 on=reason is None,
                 off_reason=reason,
                 refused=refused,
+                host_reasons=dict(spec.egress_reasons),
             )
         )
     check = update_check_settings(engine)
@@ -446,6 +450,7 @@ def outbound_sources(
             on=check.enabled,
             off_reason=None if check.enabled else "switched_off",
             refused=[],
+            host_reasons={},
         )
     )
     return out

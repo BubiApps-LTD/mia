@@ -283,15 +283,17 @@ function offText(row: OutboundSource): string {
   return OFF_TEXT[reason];
 }
 
-/** The U-05 allowlist per source (P24.41): the hosts MIA may call, the newest finished pull and the
- * connections whose newest pull was blocked for a host not allowed. MIA records jobs, not single requests,
+/** The U-05 allowlist per source (P24.41): the hosts MIA may call (each `*.` host with its reason from the
+ * connector spec, P24.62), the newest finished pull and the connections whose newest pull was blocked for
+ * a host not allowed. MIA records jobs, not single requests,
  * so there is no call log here. The egress fix of a connection links to this section (`#outbound`). */
 function OutboundSection({ sources }: { sources: OutboundSource[] }) {
   return (
     <Section title="Outbound calls" id="outbound">
       <p className="text-sm">
-        MIA calls only these hosts. Every call goes through the source&apos;s allowlist; a call to
-        any other host is blocked.
+        MIA calls only these hosts; a host starting with * is any address under that domain, for the
+        reason shown. Every call goes through the source&apos;s allowlist; a call to any other host
+        is blocked.
       </p>
       <Table aria-label="Allowed hosts per source">
         <TableHeader>
@@ -311,11 +313,19 @@ function OutboundSection({ sources }: { sources: OutboundSource[] }) {
               </TableCell>
               <TableCell className="whitespace-normal">
                 <ul className="space-y-0.5">
-                  {row.hosts.map((host) => (
-                    <li key={host} className="font-mono break-all">
-                      {host}
-                    </li>
-                  ))}
+                  {row.hosts.map((host) => {
+                    const reason = row.host_reasons[host];
+                    return (
+                      <li key={host}>
+                        <span className="font-mono break-all">{host}</span>
+                        {reason ? (
+                          <span data-host-reason className="block text-xs text-muted-foreground">
+                            {reason}
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               </TableCell>
               <TableCell>

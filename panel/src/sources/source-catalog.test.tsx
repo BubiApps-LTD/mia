@@ -321,6 +321,7 @@ describe("tile state", () => {
       on: false,
       off_reason: reason ?? null,
       refused: [],
+      host_reasons: {},
     });
     const demo = catalogFake();
     demo.outbound = [ecbRow("demo")];

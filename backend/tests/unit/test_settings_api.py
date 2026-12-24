@@ -474,6 +474,7 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
         "on": False,
         "off_reason": "not_added",
         "refused": [],
+        "host_reasons": {},
     }
     assert rows["update_check"] == {
         "source": "update_check",
@@ -484,6 +485,7 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
         "on": False,
         "off_reason": "switched_off",
         "refused": [],
+        "host_reasons": {},
     }
 
     projects = ProjectStore(engine)
@@ -505,8 +507,13 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
         "on": True,
         "off_reason": None,
         "refused": [],
+        "host_reasons": RevenueCatConnector().spec.egress_reasons,
     }
     assert "api.revenuecat.com" in rows["revenuecat"]["hosts"]
+    # P24.62 (U-05): every wildcard host says why it is allowed; an exact host needs no reason
+    assert set(rows["revenuecat"]["host_reasons"]) == {"*.amazonaws.com", "*.blob.core.windows.net"}
+    assert all(reason.strip() for reason in rows["revenuecat"]["host_reasons"].values())
+    assert rows["update_check"]["host_reasons"] == {}
     assert (
         rows["update_check"]["on"],
         rows["update_check"]["off_reason"],

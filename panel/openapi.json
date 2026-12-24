@@ -6980,6 +6980,14 @@
             "title": "Display Name",
             "type": "string"
           },
+          "host_reasons": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Host Reasons",
+            "type": "object"
+          },
           "hosts": {
             "items": {
               "type": "string"

@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 501,248 bytes, about 167,083 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 501,455 bytes, about 167,152 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -23305,6 +23305,14 @@ Context cost: `tools/list`: 501,248 bytes, about 167,083 tokens (measured 2026-1
             },
             "title": "Refused",
             "type": "array"
+          },
+          "host_reasons": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Host Reasons",
+            "type": "object"
           }
         },
         "required": [
@@ -23522,7 +23530,7 @@ Context cost: `tools/list`: 501,248 bytes, about 167,083 tokens (measured 2026-1
         "description": "Version, license, data folder, state and lake versions."
       },
       "outbound": {
-        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a demo install the ECB rates too), not_added (the built-in ECB connection is added when the scheduler starts), no_active_connection or switched_off (the update check is off).",
+        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a demo install the ECB rates too), not_added (the built-in ECB connection is added when the scheduler starts), no_active_connection or switched_off (the update check is off). host_reasons gives each wildcard (*.) host's reason from the connector spec, unchanged (P24.62).",
         "items": {
           "$ref": "#/$defs/OutboundSource"
         },
