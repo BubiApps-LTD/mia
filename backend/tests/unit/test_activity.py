@@ -278,6 +278,29 @@ def test_walking_the_pages_returns_every_event_once(engine: Engine) -> None:
     assert seen == ["tok-4", "tok-3", "tok-2", "tok-1", "tok-0"]
 
 
+def test_a_session_cleanup_between_pages_repeats_no_sign_in(engine: Engine) -> None:
+    # P24.14: page one ends on the newest of two same-second sign-ins; an older session is cleaned up
+    # (``purge_expired``) before page two; page two starts after that sign-in, never shows it again
+    for session_id, at in (("sess-old", T0), ("sess-a", T0 + timedelta(minutes=1)),
+                           ("sess-b", T0 + timedelta(minutes=1))):  # fmt: skip
+        _put(engine, panel_sessions, session_id=session_id, token_hash=session_id.ljust(64, "h"),
+             created_at=_iso(at), last_seen_at=_iso(at), expires_at=_iso(at))  # fmt: skip
+    first = activity_page(engine, limit=1)
+    assert [e.kind for e in first.events] == ["sign_in"]
+    assert first.next_cursor is not None
+    with engine.begin() as conn:
+        conn.execute(delete(panel_sessions).where(panel_sessions.c.session_id == "sess-old"))
+    rest = activity_page(engine, cursor=first.next_cursor, limit=10)
+    assert [e.kind for e in rest.events] == ["sign_in"]
+    assert rest.events[0].event_id != first.events[0].event_id
+    assert rest.next_cursor is None
+    # the same sign-in keeps its ID whatever happens to the other rows
+    remaining = {e.event_id for e in activity_page(engine, limit=10).events}
+    assert remaining == {first.events[0].event_id, rest.events[0].event_id}
+    for event in activity_page(engine, limit=10).events:
+        assert "sess-" not in event.event_id
+
+
 def test_filters_narrow_the_stream(engine: Engine) -> None:
     _nine_kinds(engine)
     _call(engine, "tok-2", T0 + timedelta(hours=2), project="p2")

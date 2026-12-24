@@ -39,6 +39,7 @@ access events go only to ``admin``.
 import base64
 import binascii
 import csv
+import hashlib
 import io
 import json
 import re
@@ -611,6 +612,15 @@ def _publish_events(engine: Engine) -> list[ActivityEvent]:
     return events
 
 
+def _sign_in_key(session_id: str) -> str:
+    """A sign-in's ID part: a one-way digest of its session row, never the session ID itself (U-08).
+
+    It depends on that row alone, so a session cleaned up between two pages shifts no other sign-in's ID and
+    a cursor never shows a sign-in twice (P24.14); a row number would.
+    """
+    return hashlib.sha256(f"mia-activity-sign-in:{session_id}".encode()).hexdigest()[:16]
+
+
 def _access_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
     events = []
     with engine.connect() as conn:
@@ -653,13 +663,12 @@ def _access_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
                             detail=r.name,
                         )
                     )
-        rows = conn.execute(select(panel_sessions.c.created_at).order_by(panel_sessions.c.created_at)).all()
-        for n, r in enumerate(rows, 1):
+        for r in conn.execute(select(panel_sessions.c.session_id, panel_sessions.c.created_at)):
             at = _norm(r.created_at)
             if at is not None:
                 events.append(
                     ActivityEvent(
-                        event_id=f"sign_in:{at}:{n:06d}",
+                        event_id=f"sign_in:{at}:{_sign_in_key(r.session_id)}",
                         at=at,
                         kind="sign_in",
                         actor_kind="admin",
