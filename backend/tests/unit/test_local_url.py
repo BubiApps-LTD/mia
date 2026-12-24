@@ -108,5 +108,5 @@ def test_the_doctor_names_the_published_port(tmp_path: Path) -> None:
     (net / "tcp6").write_text("  sl  local_address rem_address   st\n", encoding="utf-8")
     text = check_ports(tmp_path, local="http://127.0.0.1:8791").detail
     assert "127.0.0.1:8791" in text
-    assert "8790 bound to 0.0.0.0" in text  # the container port stays 8790
+    assert "the service listens on 0.0.0.0:8790" in text  # the container port stays 8790
     assert "default 127.0.0.1:8790" not in text

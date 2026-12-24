@@ -101,6 +101,8 @@ class DoctorReport(_Body):
 
     version: str
     build: str
+    checked_at: str
+    """When the checks ran, ISO UTC with Z (P24.40)."""
     result: Literal["ok", "fail"]
     checks: list[DoctorCheck]
 

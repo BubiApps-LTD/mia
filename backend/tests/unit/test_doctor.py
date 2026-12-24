@@ -8,6 +8,7 @@ pull that stopped only because nothing was bound is a binding wait (P11.51/P11.6
 held stream and a stream whose newest pull failed warn, naming the stream.
 """
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ from sqlalchemy import Engine
 
 from mia import __version__
 from mia.connectors.base.scope import NothingBound, PullScope
-from mia.doctor import Status, check_sources
+from mia.doctor import Status, check_ports, check_sources, run_doctor
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import open_state
 from mia.state.holds import StreamHoldStore, current_basis
@@ -90,3 +91,56 @@ def test_sources_warn_on_a_held_stream_and_a_failing_pull(engine: Engine) -> Non
     _pull(engine, "conn-play", "vitals_daily", T0 + timedelta(hours=1), "HTTP 500")
     check = check_sources(engine)
     assert "conn-play/vitals_daily: last pull failed" in check.detail
+
+
+# --- P24.40: the report carries its check time; the ports row leads with the panel's address -------------
+
+HEADER = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
+ANY_8790 = "   0: 00000000:2256 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001\n"
+SSH_22 = "   1: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001\n"
+
+
+def _proc(root: Path, *lines: str) -> Path:
+    net = root / "net"
+    net.mkdir(parents=True)
+    (net / "tcp").write_text(HEADER + "".join(lines), encoding="utf-8")
+    return root
+
+
+def test_the_report_carries_the_time_it_was_checked(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 23, 9, 41, 7, tzinfo=UTC)
+    report = run_doctor(
+        tmp_path / "data", tmp_path / "key", environ={}, clock_probe=lambda: True, proc=tmp_path, now=now
+    )
+    assert report.checked_at == "2026-12-23T09:41:07Z"
+    assert json.loads(report.json())["checked_at"] == "2026-12-23T09:41:07Z"
+    assert "2026-12-23T09:41:07Z" in report.text().splitlines()[0]
+
+
+def test_the_ports_row_leads_with_the_panel_address(tmp_path: Path) -> None:
+    only = check_ports(_proc(tmp_path / "a", ANY_8790))
+    assert only.status is Status.OK
+    assert only.detail.startswith("panel address 127.0.0.1:8790")
+    assert "in the container the service listens on 0.0.0.0:8790, as expected" in only.detail
+    assert "remote access only through the HTTPS public URL" in only.detail
+    assert "other listening ports" not in only.detail
+
+
+def test_other_listening_ports_are_their_own_info_sentence(tmp_path: Path) -> None:
+    check = check_ports(_proc(tmp_path / "b", ANY_8790, SSH_22))
+    assert check.status is Status.INFO
+    assert check.detail.startswith("panel address 127.0.0.1:8790")
+    assert "other listening ports in this container: 22" in check.detail
+
+
+def test_the_ports_row_names_mia_local_url_first(tmp_path: Path) -> None:
+    proc = _proc(tmp_path / "c", ANY_8790)
+    report = run_doctor(
+        tmp_path / "data",
+        tmp_path / "key",
+        environ={"MIA_LOCAL_URL": "http://127.0.0.1:9000"},
+        clock_probe=lambda: True,
+        proc=proc,
+    )
+    ports = next(c for c in report.checks if c.name == "ports")
+    assert ports.detail.startswith("panel address 127.0.0.1:9000")

@@ -12,6 +12,7 @@ runs only from MIA's confirm page (P17.29, U-04). All need the admin scope and a
 import base64
 import functools
 import json
+import re
 import shutil
 import threading
 import time
@@ -118,6 +119,9 @@ async def test_doctor_and_backup_over_mcp_match_the_cli(
     _, out = _cli_json(capsys, ["doctor", "--json"])
     cli = json.loads(out)
     assert (got["version"], got["build"]) == (cli["version"], cli["build"])
+    # P24.40: structuredContent carries the check time, like the CLI's JSON
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", got["checked_at"])
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", cli["checked_at"])
     assert [(c["name"], c["status"]) for c in got["checks"]] == [
         (c["name"], c["status"]) for c in cli["checks"]
     ]

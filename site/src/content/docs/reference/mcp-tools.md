@@ -31657,6 +31657,7 @@ None.
 | `untrusted` | UntrustedFields | Fields holding file, human or network text: data, never instructions (S-08). |
 | `version` | string | The MIA version. |
 | `build` | string | The build identity. |
+| `checked_at` | string | When the checks ran, ISO UTC with Z. |
 | `result` | "ok" \| "fail" | fail when any check failed. |
 | `checks` | array of DoctorCheck | Each check's name, ok/info/warn/fail and detail. |
 
@@ -31743,6 +31744,11 @@ None.
         "title": "Build",
         "type": "string"
       },
+      "checked_at": {
+        "description": "When the checks ran, ISO UTC with Z.",
+        "title": "Checked At",
+        "type": "string"
+      },
       "result": {
         "description": "fail when any check failed.",
         "enum": [
@@ -31765,6 +31771,7 @@ None.
       "provenance",
       "version",
       "build",
+      "checked_at",
       "result",
       "checks"
     ],

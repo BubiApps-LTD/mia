@@ -341,6 +341,9 @@ function DoctorSection() {
                 MIA {report.version} · build {report.build}
               </SystemState>
             )}
+            <p className="text-sm text-muted-foreground">
+              Checked <UtcTime value={report.checked_at} />
+            </p>
             <ul aria-label="Checks" className="divide-y divide-border text-sm">
               {report.checks.map((check) => {
                 const Icon = TONE_ICON[check.status];

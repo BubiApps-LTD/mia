@@ -81,13 +81,18 @@ class Report:
     checks: tuple[Check, ...]
     build: str = ""
     """The build identity (``mia.build.build_id``), P14.05."""
+    checked_at: str = ""
+    """When the checks ran, ISO UTC with ``Z`` (P24.40): the clock is read once per report."""
 
     @property
     def failed(self) -> bool:
         return any(c.status is Status.FAIL for c in self.checks)
 
     def text(self) -> str:
-        lines = [f"MIA doctor report (version {self.version}, build {self.build}); secrets redacted"]
+        lines = [
+            f"MIA doctor report (version {self.version}, build {self.build}, checked {self.checked_at});"
+            " secrets redacted"
+        ]
         lines += [f"[{c.status.value:>4}] {c.name}: {c.detail}" for c in self.checks]
         lines.append("result: " + ("FAIL" if self.failed else "OK"))
         return "\n".join(lines)
@@ -96,6 +101,7 @@ class Report:
         body = {
             "version": self.version,
             "build": self.build,
+            "checked_at": self.checked_at,
             "result": "fail" if self.failed else "ok",
             "checks": [{"name": c.name, "status": c.status.value, "detail": c.detail} for c in self.checks],
         }
@@ -416,26 +422,33 @@ def _address(hex_addr: str, width: int) -> str:
     return ":".join(joined[i : i + 2].hex() for i in range(0, 16, 2))
 
 
+def _bind(address: str) -> str:
+    return f"[{address}]:{SERVICE_PORT}" if ":" in address else f"{address}:{SERVICE_PORT}"
+
+
 def check_ports(proc: Path = Path("/proc"), *, local: str = DEFAULT_LOCAL_ORIGIN) -> Check:
-    """What listens on the container port; ``local`` is the host-side address ``MIA_LOCAL_URL`` names."""
+    """What listens in the container, led by the panel's host-side address ``MIA_LOCAL_URL`` names (P24.40).
+
+    The doctor sees only this container's sockets, never the host's publish address, so it states the
+    configured panel address and the in-container bind without claiming a host exposure. OK when 8790 is
+    the only listener; any other listening port is its own INFO sentence.
+    """
     listening = _listening(proc)
     service = sorted(addr for addr, port in listening if port == SERVICE_PORT)
     others = sorted({port for _addr, port in listening if port != SERVICE_PORT})
-    extra = f"; other listening ports: {', '.join(map(str, others))}" if others else ""
-    if not service:
-        return Check(
-            "ports",
-            Status.INFO,
-            f"nothing listens on {SERVICE_PORT} (the service is not running here){extra}",
+    lead = f"panel address {local.removeprefix('http://')} (MIA_LOCAL_URL: loopback only on the host)"
+    if service:
+        binds = ", ".join(_bind(a) for a in service)
+        detail = (
+            f"{lead}; in the container the service listens on {binds}, as expected;"
+            " remote access only through the HTTPS public URL"
         )
-    exposed = [a for a in service if a not in {"127.0.0.1", "::1"}]
-    detail = f"{SERVICE_PORT} bound to {', '.join(service)}{extra}"
-    if exposed:
-        detail += (
-            "; inside the container all addresses are expected, the host publish address decides"
-            f" exposure (this install: {local.removeprefix('http://')}, remote access only over HTTPS)"
-        )
-    return Check("ports", Status.OK, detail)
+    else:
+        idle = f"nothing listens on {SERVICE_PORT} in this container (the service is not running here)"
+        detail = f"{lead}; {idle}"
+    if others:
+        detail += f"; other listening ports in this container: {', '.join(map(str, others))}"
+    return Check("ports", Status.OK if service and not others else Status.INFO, detail)
 
 
 def _local(env: Mapping[str, str]) -> str:
@@ -453,7 +466,9 @@ def run_doctor(
     redactor: Redactor = REDACTOR,
     clock_probe: Callable[[], bool | None] = kernel_clock_synced,
     proc: Path = Path("/proc"),
+    now: datetime | None = None,
 ) -> Report:
+    checked = (now or datetime.now(UTC)).astimezone(UTC)  # read the clock once (P24.40)
     env = os.environ if environ is None else environ
     path = folder / STATE_FILE
     # create_state_engine would create a missing file; the doctor only opens an existing one.
@@ -470,7 +485,7 @@ def run_doctor(
             state,
             check_warehouse(folder),
             check_backups(folder),
-            check_sources(usable),
+            check_sources(usable, checked),
             check_reference_rates(usable),
             check_ports(proc, local=_local(env)),
         )
@@ -478,4 +493,4 @@ def run_doctor(
         if engine is not None:
             engine.dispose()
     redacted = tuple(Check(c.name, c.status, redactor.redact(c.detail)) for c in checks)
-    return Report(__version__, redacted, build_id())
+    return Report(__version__, redacted, build_id(), checked.strftime("%Y-%m-%dT%H:%M:%SZ"))

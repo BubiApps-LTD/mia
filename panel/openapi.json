@@ -3351,6 +3351,10 @@
             "title": "Build",
             "type": "string"
           },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/DoctorCheck"
@@ -3374,6 +3378,7 @@
         "required": [
           "version",
           "build",
+          "checked_at",
           "result",
           "checks"
         ],

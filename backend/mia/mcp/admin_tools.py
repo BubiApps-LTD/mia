@@ -1799,6 +1799,7 @@ nothing."""
 class SystemDoctorResult(_Out):
     version: str = Field(description="The MIA version.")
     build: str = Field(description="The build identity.")
+    checked_at: str = Field(description="When the checks ran, ISO UTC with Z.")
     result: Literal["ok", "fail"] = Field(description="fail when any check failed.")
     checks: list[DoctorCheck] = Field(description="Each check's name, ok/info/warn/fail and detail.")
 
@@ -1938,6 +1939,7 @@ class OpsToolService:
             untrusted=UntrustedFields(fields=list(DOCTOR_UNTRUSTED)),
             version=report.version,
             build=report.build,
+            checked_at=report.checked_at,
             result=report.result,
             checks=[c.model_copy(update={"detail": escape(c.detail)}) for c in report.checks],
         )

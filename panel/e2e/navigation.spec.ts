@@ -95,6 +95,7 @@ const API: Record<string, unknown> = {
   "/api/system/doctor": {
     version: "0.0.0-e2e",
     build: "e2e",
+    checked_at: "2026-12-23T09:41:07Z",
     result: "ok",
     checks: [{ name: "backups", status: "info", detail: "No backup yet" }],
   },

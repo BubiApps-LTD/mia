@@ -63,6 +63,8 @@ async def test_system_doctor_route_matches_mcp_and_has_no_secret(site: TestClien
     panel = answer.json()
     mcp = await _mcp_doctor(site)
     assert (panel["version"], panel["build"]) == (mcp["version"], mcp["build"])
+    # P24.40: the report says when it was checked (ISO UTC with Z)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", panel["checked_at"])
     assert [(c["name"], c["status"]) for c in panel["checks"]] == [
         (c["name"], c["status"]) for c in mcp["checks"]
     ]

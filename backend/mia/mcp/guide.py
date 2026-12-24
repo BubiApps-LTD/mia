@@ -461,8 +461,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "- `actions_undo_propose` (scope `propose`) proposes an applied action's undo as a new proposal the "
         "human approves in the panel; `action_verify_manual` (scope `propose`) reads a manual step back and "
         "marks it applied only when every field holds. Neither sends anything to the ad account.",
-        "- `system_doctor` (scope `admin`, all-projects token) returns the redacted `mia doctor` report, the "
-        "same one the panel's System & security page shows, with the newest local backup; "
+        "- `system_doctor` (scope `admin`, all-projects token) returns the redacted `mia doctor` report with "
+        "the time it was checked (`checked_at`), the same one the panel's System & security page shows, "
+        "with the newest local backup; "
         "`backup_create` queues `mia backup` (a local backup) in MIA's writer process once per generation "
         "(the panel's Back up now runs the same job) and `backups_list` shows the backup files, when the "
         "next automatic one is due and the job's progress. A restore is a shell step "

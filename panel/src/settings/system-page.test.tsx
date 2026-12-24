@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -28,6 +28,7 @@ class FakeSystem {
   doctor: DoctorReport = {
     version: "0.9.0",
     build: "abc123",
+    checked_at: "2026-12-23T09:41:07Z",
     result: "ok",
     checks: [
       {
@@ -316,6 +317,24 @@ describe("System & security page (P24.09)", () => {
       "href",
       "/actions/guardrails",
     );
+  });
+
+  it("says when the installation report was checked, and a new run moves the time (P24.40)", async () => {
+    const server = new FakeSystem();
+    renderPage(server);
+    const report = await region("Installation report");
+    const checked = await within(report).findByText(/^Checked/);
+    expect(checked).toHaveTextContent("Checked 2026-12-23 09:41 UTC");
+    expect(within(checked).getByText("2026-12-23 09:41 UTC")).toHaveAttribute(
+      "dateTime",
+      "2026-12-23T09:41:07Z",
+    );
+    server.doctor = { ...server.doctor, checked_at: "2026-12-23T10:05:00Z" };
+    fireEvent.click(within(report).getByRole("button", { name: "Run the checks again" }));
+    expect(
+      await within(report).findByText("2026-12-23 10:05 UTC", { selector: "time" }),
+    ).toBeInTheDocument();
+    expect(within(report).queryByText("2026-12-23 09:41 UTC")).toBeNull();
   });
 
   it("has no critical or serious axe findings", async () => {

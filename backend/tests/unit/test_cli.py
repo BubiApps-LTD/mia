@@ -194,9 +194,11 @@ def test_ports_check_reads_proc_net(tmp_path: Path) -> None:
         + "   2: 0100007F:2256 0100007F:9C40 01 00000000:00000000 00:00000000 00000000 10001\n"
     )
     check = check_ports(tmp_path)
-    assert check.status is Status.OK
-    assert "8790 bound to 0.0.0.0" in check.detail
-    assert "other listening ports: 5432" in check.detail
+    # P24.40: another listener makes the row INFO, in its own sentence after the panel address
+    assert check.status is Status.INFO
+    assert check.detail.startswith("panel address 127.0.0.1:8790")
+    assert "the service listens on 0.0.0.0:8790" in check.detail
+    assert "other listening ports in this container: 5432" in check.detail
     assert check_ports(tmp_path / "missing").status is Status.INFO
 
 

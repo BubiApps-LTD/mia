@@ -3470,6 +3470,8 @@ export interface components {
         DoctorReport: {
             /** Build */
             build: string;
+            /** Checked At */
+            checked_at: string;
             /** Checks */
             checks: components["schemas"]["DoctorCheck"][];
             /**
