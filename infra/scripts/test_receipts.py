@@ -50,7 +50,8 @@ def test_summary_check_catches_a_checked_task_in_the_leading_open_list():
 
 # Rows with a missing cell stay (append-only) only by name and only while a correction row for them exists
 # P15.28: b517f119 left out the Risk/blocker cell, so the Handoff `P15.29` sits under Risk/blocker
-SHORT_RUNLOG_ROWS = {('P15.28', '2026-12-13T02:16Z')}
+# P19, P16: the phase records 8a4f38f7 (P19) and 142aae4f (P16) of 2026-12-24 left out the Handoff cell
+SHORT_RUNLOG_ROWS = {('P15.28', '2026-12-13T02:16Z'), ('P19', '2026-12-24T06:20Z'), ('P16', '2026-12-24T06:29Z')}
 
 
 def runlog_row_problems(runlog, short=SHORT_RUNLOG_ROWS):
