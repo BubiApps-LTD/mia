@@ -25,6 +25,18 @@ const HOSTILE_AGENT =
 class FakeSettings {
   requests: { method: string; path: string; body: unknown; csrf: string | null }[] = [];
   totp = false;
+  backupRun: { status: number } & Record<string, unknown> = {
+    status: 200,
+    queued: true,
+    generation: 4,
+    job: {
+      status: "queued",
+      generation: 4,
+      requested_by: "panel",
+      queued_at: "2026-10-31T09:00:00Z",
+    },
+    note: "queued in MIA's writer process; backups_list shows its progress",
+  };
   state: SettingsState = {
     public_url: {
       public_url: null,
@@ -38,6 +50,8 @@ class FakeSettings {
       files: [
         { name: "mia-2026-10-30.tar", size_bytes: 2048, modified_at: "2026-10-30T03:00:00Z" },
       ],
+      schedule: "daily",
+      next_after: "2026-10-31T03:00:00Z",
     },
     retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
     security: {
@@ -159,6 +173,10 @@ class FakeSettings {
     if (path === "/api/settings/backups") {
       this.state.backups = { ...this.state.backups, keep: (body as { keep: number }).keep };
       return json(this.state.backups);
+    }
+    if (path === "/api/settings/backups/run" && request.method === "POST") {
+      const { status: code, ...answer } = this.backupRun;
+      return json(answer, code);
     }
     if (path === "/api/settings/retention") {
       this.state.retention = { ...this.state.retention, ...(body as object) };
@@ -504,6 +522,72 @@ describe("settings page", () => {
       path: "/api/settings/retention",
       body: { deep_mode_months: 13, compaction: false },
     });
+  });
+
+  it("tells the real backup schedule and the next backup time (P24.39)", async () => {
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(backups).toHaveTextContent("Next local backup: after 2026-10-31 03:00 UTC");
+    expect(backups).not.toHaveTextContent(/save a schedule/i);
+    expect(backups).not.toHaveTextContent("Automatic backups are off");
+  });
+
+  it("says the first backup runs at the service start, or within the hour (P24.39)", async () => {
+    const server = new FakeSettings();
+    server.state.backups = { ...server.state.backups, files: [], next_after: null };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(backups).toHaveTextContent(
+      "MIA backs up once a day; the first backup runs when the service starts.",
+    );
+    expect(backups).toHaveTextContent("Next local backup: within the hour");
+    expect(backups).not.toHaveTextContent(/save a schedule/i);
+  });
+
+  it("says when automatic backups are off on this server (P24.39)", async () => {
+    const server = new FakeSettings();
+    server.state.backups = { ...server.state.backups, schedule: "off", next_after: null };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(backups).toHaveTextContent("Automatic backups are off on this server");
+    expect(backups).not.toHaveTextContent("Next local backup");
+  });
+
+  it("starts a backup with Back up now and shows the outcome (P24.39)", async () => {
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(await within(backups).findByText("Backup queued")).toBeInTheDocument();
+    expect(server.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/settings/backups/run",
+      csrf: "c",
+    });
+
+    server.backupRun = {
+      status: 200,
+      queued: false,
+      generation: 4,
+      job: {
+        status: "done",
+        generation: 4,
+        requested_by: null,
+        queued_at: null,
+        finished_at: "2026-10-31T09:01:00Z",
+        file: "mia-backup-20261031T090100Z.tar",
+      },
+      note: "the newest local backup holds this generation already; nothing was queued",
+    };
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText("Done: mia-backup-20261031T090100Z.tar"),
+    ).toBeInTheDocument();
+
+    server.backupRun = { status: 503, detail: "the panel is starting" };
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(await within(backups).findByText(/the panel is starting/)).toBeInTheDocument();
   });
 
   it("shows the built-in repo read deny list and saves the owner's patterns", async () => {

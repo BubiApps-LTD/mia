@@ -2013,6 +2013,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/backups/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Backup
+         * @description Back up now: queue a local backup of the current generation in this process, unless one is queued,
+         *     running or already holds it (the job of ``backup_create``).
+         */
+        post: operations["runBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/logs": {
         parameters: {
             query?: never;
@@ -2809,6 +2830,45 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** BackupJob */
+        BackupJob: {
+            /** Error */
+            error?: string | null;
+            /** File */
+            file?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Generation */
+            generation: number | null;
+            /**
+             * Pruned
+             * @default 0
+             */
+            pruned: number;
+            /** Queued At */
+            queued_at: string | null;
+            /** Requested By */
+            requested_by: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed";
+        };
+        /** BackupRequest */
+        BackupRequest: {
+            /** Generation */
+            generation: number | null;
+            job: components["schemas"]["BackupJob"];
+            /** Note */
+            note: string;
+            /** Queued */
+            queued: boolean;
+        };
         /** BackupSettings */
         BackupSettings: {
             /** Directory */
@@ -2819,6 +2879,13 @@ export interface components {
             keep: number;
             /** Max Keep */
             max_keep: number;
+            /** Next After */
+            next_after: string | null;
+            /**
+             * Schedule
+             * @enum {string}
+             */
+            schedule: "daily" | "off";
         };
         /** BackupUpdate */
         BackupUpdate: {
@@ -9142,6 +9209,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRequest"];
                 };
             };
         };

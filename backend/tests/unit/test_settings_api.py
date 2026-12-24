@@ -21,6 +21,8 @@ from fastapi.testclient import TestClient
 
 from mia import __version__
 from mia.app import create_app
+from mia.backup import local_backups
+from mia.manage.settings import backup_settings
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import SqliteRecordStore
 from mia.state.migrations import head_revision
@@ -71,6 +73,7 @@ def test_routes_need_a_session_and_csrf() -> None:
         assert c.get("/api/settings/logs").status_code == 401
         for path in ("public-url", "backups", "retention", "update-check"):
             assert c.put(f"/api/settings/{path}", json={}).status_code == 401, path
+        assert c.post("/api/settings/backups/run").status_code == 401  # P24.39
         assert (
             c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
         )
@@ -90,6 +93,8 @@ def test_defaults(client: TestClient, data_dir: Path, master_key_file: Path) -> 
         "max_keep": 90,
         "directory": str(data_dir / "backups"),
         "files": [],
+        "schedule": "off",  # P24.39: the test app runs no scheduler
+        "next_after": None,
     }
     assert body["retention"] == {"deep_mode_months": 25, "max_deep_mode_months": 120, "compaction": True}
     assert body["update_check"] == _no_answer(False)  # off by default (U-05)
@@ -182,6 +187,54 @@ def test_backups_keep_count_and_the_local_backup_list(client: TestClient, data_d
     for wrong in (0, 91, True, "7"):
         assert _put(client, "backups", {"keep": wrong}).status_code == 422, wrong
     assert backup_keep(_engine(client)) == 14
+
+
+def test_the_next_backup_follows_the_daily_schedule(client: TestClient, data_dir: Path) -> None:
+    """P24.39: next_after is the newest local backup's time plus the daily_backup interval, in UTC."""
+    engine, folder = _engine(client), data_dir / "backups"
+    empty = backup_settings(engine, data_dir, schedule="daily")
+    assert (empty.schedule, empty.next_after) == ("daily", None)  # the first runs when the service starts
+
+    (folder / "mia-backup-20261026T073320Z.tar").write_bytes(b"a")
+    (folder / "mia-backup-20261025T073320Z.tar").write_bytes(b"b")
+    (folder / "notes.txt").write_bytes(b"not a backup")
+    os.utime(folder / "mia-backup-20261026T073320Z.tar", (1_793_000_000, 1_793_000_000))
+    os.utime(folder / "mia-backup-20261025T073320Z.tar", (1_792_913_600, 1_792_913_600))
+    os.utime(folder / "notes.txt", (1_793_500_000, 1_793_500_000))
+    daily = backup_settings(engine, data_dir, schedule="daily")
+    assert (daily.schedule, daily.next_after) == ("daily", "2026-10-27T07:33:20Z")
+
+    off = backup_settings(engine, data_dir, schedule="off")
+    assert (off.schedule, off.next_after) == ("off", None)
+    # create_app(scheduler=False) takes no automatic backup, and the page says so
+    body = client.get("/api/settings").json()["backups"]
+    assert (body["schedule"], body["next_after"]) == ("off", None)
+
+
+def test_back_up_now_queues_one_backup_per_generation(data_dir: Path) -> None:
+    """P24.39: POST /api/settings/backups/run is backup_create's job, with a session and the CSRF token."""
+    with TestClient(create_app()) as c:
+        assert c.post("/api/settings/backups/run").status_code == 401
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        assert c.post("/api/settings/backups/run").status_code == 403
+        assert local_backups(data_dir) == []
+
+        first = c.post("/api/settings/backups/run", headers=_csrf(c))
+        assert first.status_code == 200
+        body = first.json()
+        job = body["job"]
+        assert (body["queued"], job["status"], job["requested_by"]) == (True, "queued", "panel")
+        jobs = c.app.state.backup_jobs  # type: ignore[attr-defined]
+        done = jobs.wait(30)
+        assert done is not None
+        assert done.status == "done"
+        assert [p.name for p in local_backups(data_dir)] == [done.file]
+
+        again = c.post("/api/settings/backups/run", headers=_csrf(c)).json()
+        assert (again["queued"], again["job"]["status"], again["job"]["file"]) == (False, "done", done.file)
+        assert len(local_backups(data_dir)) == 1
 
 
 def test_retention_and_compaction(client: TestClient) -> None:

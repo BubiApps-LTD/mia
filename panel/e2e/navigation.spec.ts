@@ -243,6 +243,8 @@ const API: Record<string, unknown> = {
           modified_at: "2026-11-04T21:15:22Z",
         },
       ],
+      schedule: "daily",
+      next_after: "2026-11-05T21:15:22Z",
     },
     retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
     security: {

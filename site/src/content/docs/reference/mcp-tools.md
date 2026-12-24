@@ -4859,13 +4859,34 @@ None.
             },
             "title": "Files",
             "type": "array"
+          },
+          "schedule": {
+            "enum": [
+              "daily",
+              "off"
+            ],
+            "title": "Schedule",
+            "type": "string"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
           }
         },
         "required": [
           "keep",
           "max_keep",
           "directory",
-          "files"
+          "files",
+          "schedule",
+          "next_after"
         ],
         "title": "BackupSettings",
         "type": "object"
@@ -25300,13 +25321,34 @@ None.
             },
             "title": "Files",
             "type": "array"
+          },
+          "schedule": {
+            "enum": [
+              "daily",
+              "off"
+            ],
+            "title": "Schedule",
+            "type": "string"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
           }
         },
         "required": [
           "keep",
           "max_keep",
           "directory",
-          "files"
+          "files",
+          "schedule",
+          "next_after"
         ],
         "title": "BackupSettings",
         "type": "object"

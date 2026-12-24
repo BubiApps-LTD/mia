@@ -69,7 +69,14 @@ class FakeSystem {
         mcp_endpoint: "http://127.0.0.1:8790/mcp",
         local_url: "http://127.0.0.1:8790",
       },
-      backups: { keep: 7, max_keep: 90, directory: "/data/backups", files: this.backups },
+      backups: {
+        keep: 7,
+        max_keep: 90,
+        directory: "/data/backups",
+        files: this.backups,
+        schedule: "daily",
+        next_after: null,
+      },
       retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
       security: {
         totp_enabled: false,

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
-import type { SettingsState } from "@/api/client";
+import type { BackupRequest, SettingsState } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { Field } from "@/components/form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -12,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { UtcTime } from "@/components/utc-time";
 import { EmptyState } from "@/components/states";
-import { useSetupState } from "@/api/queries";
+import { SETTINGS_QUERY_KEY, useSetupState } from "@/api/queries";
 import { keyState } from "./key-state";
 import { Section, Outcome } from "./shared";
 import { formatBytes, useSettingsUpdate } from "./settings-utils";
@@ -66,13 +67,17 @@ export function BackupsSection({ state }: { state: SettingsState }) {
         <Button type="submit">Save</Button>
       </form>
       <Outcome saved={saved} error={error} />
+      <NextBackup backups={backups} />
+      <BackUpNow />
       {backups.files.length === 0 ? (
         <EmptyState
           compact
           title="No local backup yet"
           ask="Ask your agent to start a backup now and tell you where it went."
-          steps={["Or save a schedule above; the first backup runs at its next time."]}
-        />
+          steps={["Or press Back up now above."]}
+        >
+          MIA backs up once a day; the first backup runs when the service starts.
+        </EmptyState>
       ) : (
         <ul aria-label="Local backups" className="space-y-1 text-sm">
           {backups.files.map((file) => (
@@ -84,6 +89,73 @@ export function BackupsSection({ state }: { state: SettingsState }) {
         </ul>
       )}
     </Section>
+  );
+}
+
+/**
+ * The real schedule (P24.39): the service backs up at start, then once the newest backup is a day old,
+ * checked every hour; a server started without the scheduler takes no automatic backup.
+ */
+function NextBackup({ backups }: { backups: SettingsState["backups"] }) {
+  if (backups.schedule === "off") {
+    return (
+      <p className="text-sm" data-backup-schedule="off">
+        Automatic backups are off on this server. Back up now still takes one.
+      </p>
+    );
+  }
+  return (
+    <p className="text-sm" data-backup-schedule="daily">
+      Next local backup:{" "}
+      {backups.next_after === null ? (
+        "within the hour"
+      ) : (
+        <>
+          after <UtcTime value={backups.next_after} />
+        </>
+      )}
+    </p>
+  );
+}
+
+function backupOutcome(asked: BackupRequest): { saved: string | null; error: string | null } {
+  const job = asked.job;
+  if (job.status === "failed") return { saved: null, error: job.error ?? asked.note };
+  if (job.status === "done" && job.file) return { saved: `Done: ${job.file}`, error: null };
+  if (job.status === "running") return { saved: "Backup running", error: null };
+  return { saved: "Backup queued", error: null };
+}
+
+/** Back up now (P24.39): the same job as the agent's backup_create, one backup per generation. */
+function BackUpNow() {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<{ saved: string | null; error: string | null }>({
+    saved: null,
+    error: null,
+  });
+
+  async function run() {
+    setBusy(true);
+    setOutcome({ saved: null, error: null });
+    const { data, error: failure } = await client.POST("/api/settings/backups/run");
+    setBusy(false);
+    if (data === undefined) {
+      setOutcome({ saved: null, error: errorMessage(failure, "The backup was not started.") });
+      return;
+    }
+    setOutcome(backupOutcome(data));
+    void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
+  }
+
+  return (
+    <div className="space-y-1">
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void run()}>
+        Back up now
+      </Button>
+      <Outcome saved={outcome.saved} error={outcome.error} />
+    </div>
   );
 }
 

@@ -464,7 +464,8 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "- `system_doctor` (scope `admin`, all-projects token) returns the redacted `mia doctor` report, the "
         "same one the panel's System & security page shows, with the newest local backup; "
         "`backup_create` queues `mia backup` (a local backup) in MIA's writer process once per generation "
-        "and `backups_list` shows the backup files and the job's progress. A restore is a shell step "
+        "(the panel's Back up now runs the same job) and `backups_list` shows the backup files, when the "
+        "next automatic one is due and the job's progress. A restore is a shell step "
         "(`mia restore`, service stopped).",
         "- `warehouse_rebuild` and `lake_compact` (scope `admin`, all-projects token) run "
         "`mia rebuild-warehouse` and `mia compact` in MIA's writer process; call again to see the job. "

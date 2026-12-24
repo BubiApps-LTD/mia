@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 491,976 bytes, about 163,992 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 492,326 bytes, about 164,109 tokens (measured 2026-12-24); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -4323,13 +4323,34 @@ Context cost: `tools/list`: 491,976 bytes, about 163,992 tokens (measured 2026-1
             },
             "title": "Files",
             "type": "array"
+          },
+          "schedule": {
+            "enum": [
+              "daily",
+              "off"
+            ],
+            "title": "Schedule",
+            "type": "string"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
           }
         },
         "required": [
           "keep",
           "max_keep",
           "directory",
-          "files"
+          "files",
+          "schedule",
+          "next_after"
         ],
         "title": "BackupSettings",
         "type": "object"
@@ -22830,13 +22851,34 @@ Context cost: `tools/list`: 491,976 bytes, about 163,992 tokens (measured 2026-1
             },
             "title": "Files",
             "type": "array"
+          },
+          "schedule": {
+            "enum": [
+              "daily",
+              "off"
+            ],
+            "title": "Schedule",
+            "type": "string"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
           }
         },
         "required": [
           "keep",
           "max_keep",
           "directory",
-          "files"
+          "files",
+          "schedule",
+          "next_after"
         ],
         "title": "BackupSettings",
         "type": "object"

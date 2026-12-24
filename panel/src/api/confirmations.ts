@@ -128,6 +128,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "DELETE /api/projects/{project_id}/repos/{owner}/{name}": "Repository removed",
   // settings
   "PUT /api/settings/backups": "Backup settings saved",
+  // Back up now shows "Backup queued", "Done: <file>" or the error beside its button (P24.39)
+  "POST /api/settings/backups/run": null,
   "PUT /api/settings/public-url": "Public address saved",
   "PUT /api/settings/retention": "Retention saved",
   "PUT /api/settings/update-check": "Update check saved",

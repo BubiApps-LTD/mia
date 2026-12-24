@@ -51,6 +51,7 @@ from mia.manage.ops import (
 )
 from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
+from mia.manage.settings import BackupSchedule
 from mia.manage.setup import DemoLoader, load_demo
 from mia.manage.write_credentials import store_write_credential
 from mia.mcp.action_tools import ActionToolService
@@ -370,6 +371,10 @@ def create_app(
         return read_deny(engine) if engine is not None else []
 
     run_scheduler = RUN_SCHEDULER if scheduler is None else scheduler
+    # P24.39: the daily local backup runs only with the scheduler; the Settings page and settings_get say so.
+    # The panel's Back up now and backup_create share one BackupJobs: one backup per generation.
+    backup_schedule: BackupSchedule = "daily" if run_scheduler else "off"
+    backup_jobs = BackupJobs()
 
     def plan_repo_syncs(queue: JobQueue, now: datetime) -> int:
         # A failing tick (state busy, unreadable clone folder) is logged; the next tick plans again.
@@ -675,6 +680,7 @@ def create_app(
             data_dir=lambda: _app_attr("data_dir"),
             master_key=lambda: _app_attr("master_key"),
             totp_enabled=lambda: None if (auth := _app_attr("panel_auth")) is None else auth.totp_enabled(),
+            backup_schedule=backup_schedule,
         ),
         # P17.19: the Settings > Logs view and the MCP tab's recent calls, through mia.manage.audit
         audit_tools=AuditToolService(lambda: app_state.get("engine"), logs=lambda: log_buffer),
@@ -695,7 +701,8 @@ def create_app(
             lambda: app_state.get("engine"),
             data_dir=lambda: _app_attr("data_dir"),
             key_path=lambda: key_path,
-            jobs=BackupJobs(),
+            jobs=backup_jobs,
+            backup_schedule=backup_schedule,
             maintenance=maintenance,
             publish=publisher.publish,
             lock=REFRESH_LOCK,
@@ -894,6 +901,8 @@ def create_app(
     # P2.09: the Settings page (backups folder, about, logs).
     app.state.data_dir = folder
     app.state.log_buffer = log_buffer
+    app.state.backup_schedule = backup_schedule  # P24.39
+    app.state.backup_jobs = backup_jobs
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
     # S-06/S-09: behind the TLS reverse proxy the login rate limit keys on the forwarded client address, and

@@ -1341,6 +1341,157 @@
         "title": "BackupFile",
         "type": "object"
       },
+      "BackupJob": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "pruned": {
+            "default": 0,
+            "title": "Pruned",
+            "type": "integer"
+          },
+          "queued_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued At"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "generation",
+          "requested_by",
+          "queued_at"
+        ],
+        "title": "BackupJob",
+        "type": "object"
+      },
+      "BackupRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "job": {
+            "$ref": "#/components/schemas/BackupJob"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "queued",
+          "generation",
+          "job",
+          "note"
+        ],
+        "title": "BackupRequest",
+        "type": "object"
+      },
       "BackupSettings": {
         "additionalProperties": false,
         "properties": {
@@ -1362,13 +1513,34 @@
           "max_keep": {
             "title": "Max Keep",
             "type": "integer"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          },
+          "schedule": {
+            "enum": [
+              "daily",
+              "off"
+            ],
+            "title": "Schedule",
+            "type": "string"
           }
         },
         "required": [
           "keep",
           "max_keep",
           "directory",
-          "files"
+          "files",
+          "schedule",
+          "next_after"
         ],
         "title": "BackupSettings",
         "type": "object"
@@ -15694,6 +15866,29 @@
           }
         },
         "summary": "Put Backups",
+        "tags": [
+          "panel",
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/backups/run": {
+      "post": {
+        "description": "Back up now: queue a local backup of the current generation in this process, unless one is queued,\nrunning or already holds it (the job of ``backup_create``).",
+        "operationId": "runBackup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupRequest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Backup",
         "tags": [
           "panel",
           "settings"

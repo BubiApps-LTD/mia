@@ -11,10 +11,13 @@ need the admin scope and an all-projects token (U-09).
 
 import base64
 import json
+import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
@@ -23,8 +26,10 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
+from mia.backup import local_backups
 from mia.mcp.reader import Caller
 from mia.mcp.tools import TOOL_SCOPES
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.settings import (
     backup_keep,
     compaction_enabled,
@@ -103,6 +108,8 @@ async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> No
     ):
         assert form not in text
     assert "backups.files[].name" in got["untrusted"]["fields"]
+    # P24.39: the schedule and the next backup time are the panel's (no scheduler in this app: off)
+    assert (got["backups"]["schedule"], got["backups"]["next_after"]) == ("off", None)
 
     # a longer retention and more backups apply at once, like the panel's routes
     months, keep = deep_mode_retention_months(engine), backup_keep(engine)
@@ -203,3 +210,42 @@ def test_a_safe_raise_is_checked_again_when_it_is_written(tmp_path: Path) -> Non
         ]
     finally:
         engine.dispose()
+
+
+def _first_backup(data_dir: Path) -> Path:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not local_backups(data_dir):
+        time.sleep(0.05)
+    return local_backups(data_dir)[0]
+
+
+async def test_the_backup_schedule_and_back_up_now_match_the_panel(data_dir: Path) -> None:
+    """P24.39: with the scheduler the service backs up at start; settings_get gives the panel's schedule and
+    next backup time, and the panel's Back up now and backup_create share one job per generation."""
+    with TestClient(create_app(scheduler=True)) as client:
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
+        folder = data_dir / "backups"
+        newest = await anyio.to_thread.run_sync(_first_backup, data_dir)
+        expected = (datetime.fromtimestamp(newest.stat().st_mtime, UTC) + timedelta(hours=24)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        panel = client.get("/api/settings").json()["backups"]
+        assert (panel["schedule"], panel["next_after"]) == ("daily", expected)
+        got = await _data(client, ADMIN_ALL, "settings_get", {})
+        assert (got["backups"]["schedule"], got["backups"]["next_after"]) == ("daily", expected)
+        assert got["backups"] == panel
+
+        # the startup backup holds this generation: neither the panel nor MCP queues another
+        token = client.cookies.get(SESSION_COOKIE)
+        assert token is not None
+        asked = client.post("/api/settings/backups/run", headers={CSRF_HEADER: csrf_token(token)}).json()
+        assert asked["queued"] is False
+        created = await _data(client, ADMIN_ALL, "backup_create", {})
+        assert created["queued"] is False
+        assert [p.name for p in local_backups(data_dir)] == [newest.name]
+        assert folder.is_dir()

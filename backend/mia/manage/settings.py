@@ -13,7 +13,7 @@
   Settings page (a public URL change: the OAuth audience, S-09; the update check on: an outbound call, U-05;
   a lower backup keep or a shorter retention: irreversible deletions; a compaction change: a lake rewrite).
 
-The models keep their names and fields: ``panel/openapi.json`` does not change.
+The models keep their names; P24.39 added the backups' ``schedule`` and ``next_after``.
 """
 
 import os
@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine
 
 from mia import __version__
+from mia.backup import DAILY_BACKUP_INTERVAL, local_backups
 from mia.mcp.tokens import endpoint_url, local_origin
 from mia.runtime import open_file_limit
 from mia.state import SqliteRecordStore
@@ -56,6 +57,7 @@ __all__ = [
     "MAX_DEEP_MODE_MONTHS",
     "AboutInfo",
     "BackupFile",
+    "BackupSchedule",
     "BackupSettings",
     "MasterKeyInfo",
     "PublicUrlSettings",
@@ -79,6 +81,7 @@ BACKUPS_DIR: Final = "backups"
 MAX_BACKUP_FILES: Final = 200
 MAX_DEEP_MODE_MONTHS: Final = 120
 RotationState = Literal["ready", "rotating", "restart_required", "environment"]
+BackupSchedule = Literal["daily", "off"]
 
 
 class _Body(BaseModel):
@@ -108,6 +111,14 @@ class BackupSettings(_Body):
     directory: str
     files: list[BackupFile]
     """The files in the backup folder, newest first."""
+    schedule: BackupSchedule
+    """``daily``: the service takes a local backup when it starts and then once the newest is a day old,
+    checked every hour (``daily_backup``, P10.05); ``off``: this process runs no scheduler
+    (``create_app(scheduler=False)``) and takes no automatic backup (P24.39)."""
+    next_after: str | None
+    """The newest local backup's time plus the daily interval (UTC ``Z``): the next automatic backup runs at
+    the first hourly check after it. ``None`` with no backup yet (the next check takes one) or with the
+    schedule off."""
 
 
 class RetentionSettings(_Body):
@@ -235,13 +246,25 @@ def public_url_settings(engine: Engine) -> PublicUrlSettings:
     )
 
 
-def backup_settings(engine: Engine, folder: Path) -> BackupSettings:
-    """The answer of ``PUT /api/settings/backups`` and the ``backups`` part of the page."""
+def _next_after(folder: Path, schedule: BackupSchedule) -> str | None:
+    if schedule == "off":
+        return None
+    newest = local_backups(folder)
+    if not newest:
+        return None
+    return _iso(datetime.fromtimestamp(newest[0].stat().st_mtime, UTC) + DAILY_BACKUP_INTERVAL)
+
+
+def backup_settings(engine: Engine, folder: Path, *, schedule: BackupSchedule) -> BackupSettings:
+    """The answer of ``PUT /api/settings/backups`` and the ``backups`` part of the page; ``schedule`` is
+    whether this process runs the daily backup (``app.state.backup_schedule``)."""
     return BackupSettings(
         keep=backup_keep(engine),
         max_keep=MAX_BACKUP_KEEP,
         directory=str(folder / BACKUPS_DIR),
         files=_backups(folder),
+        schedule=schedule,
+        next_after=_next_after(folder, schedule),
     )
 
 
@@ -283,14 +306,19 @@ def _last_upgrade(engine: Engine) -> str | None:
 
 
 def settings_state(
-    engine: Engine, folder: Path, *, totp_enabled: bool, loaded: LoadedMasterKey
+    engine: Engine,
+    folder: Path,
+    *,
+    totp_enabled: bool,
+    loaded: LoadedMasterKey,
+    backup_schedule: BackupSchedule,
 ) -> SettingsState:
     """``GET /api/settings`` (``getSettings``) and ``settings_get``: every setting, no key material."""
     generation = GenerationStore(engine).current()
     nofile = open_file_limit()
     return SettingsState(
         public_url=public_url_settings(engine),
-        backups=backup_settings(engine, folder),
+        backups=backup_settings(engine, folder, schedule=backup_schedule),
         retention=retention_settings(engine),
         security=SecuritySettings(totp_enabled=totp_enabled, master_key=_master_key(engine, loaded, folder)),
         update_check=update_check_settings(engine),

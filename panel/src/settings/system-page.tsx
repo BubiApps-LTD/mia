@@ -132,7 +132,7 @@ function BackupsSummary({ state }: { state: SettingsState }) {
     <Section title="Backups">
       {newest === undefined ? (
         <SystemState tone="info" word="No backup yet">
-          MIA takes a local backup every night; the first one appears here.
+          MIA takes a local backup once a day; the first runs when the service starts.
         </SystemState>
       ) : (
         <SystemState tone={check?.status === "fail" ? "fail" : "ok"} word="Backed up">

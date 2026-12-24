@@ -166,6 +166,7 @@ from mia.manage.settings import (
     HUMAN_STEP,
     MAX_DEEP_MODE_MONTHS,
     AboutInfo,
+    BackupSchedule,
     BackupSettings,
     PublicUrlSettings,
     RetentionSettings,
@@ -397,11 +398,13 @@ class SettingsToolService:
         data_dir: Callable[[], Path | None],
         master_key: Callable[[], LoadedMasterKey | None],
         totp_enabled: Callable[[], bool | None],
+        backup_schedule: BackupSchedule,
     ) -> None:
         self._engine = engine
         self._data_dir = data_dir
         self._master_key = master_key
         self._totp = totp_enabled
+        self._backup_schedule: BackupSchedule = backup_schedule
 
     def _checked(self, caller: Caller, tool: str) -> Engine:
         caller.require(ADMIN_SCOPE, tool=tool)
@@ -426,7 +429,11 @@ class SettingsToolService:
         loaded, totp = self._master_key(), self._totp()
         if not isinstance(loaded, LoadedMasterKey) or totp is None:
             raise ReadError("MIA is starting; try again in a moment")
-        state = _safe(settings_state(engine, folder, totp_enabled=totp, loaded=loaded))
+        state = _safe(
+            settings_state(
+                engine, folder, totp_enabled=totp, loaded=loaded, backup_schedule=self._backup_schedule
+            )
+        )
         return SettingsGetResult(
             provenance=PROVENANCE,
             untrusted=UntrustedFields(fields=list(UNTRUSTED)),
@@ -489,7 +496,7 @@ class SettingsToolService:
                 mcp_endpoint=escape(url.mcp_endpoint),
                 local_url=url.local_url,
             ),
-            backups_keep=backup_settings(engine, folder).keep,
+            backups_keep=backup_settings(engine, folder, schedule=self._backup_schedule).keep,
             retention=retention_settings(engine),
             update_check=update_check_settings(engine).enabled,
         )
@@ -1893,6 +1900,7 @@ class OpsToolService:
         data_dir: Callable[[], Path | None],
         key_path: Callable[[], Path | None],
         jobs: BackupJobs,
+        backup_schedule: BackupSchedule,
         maintenance: MaintenanceJobs | None = None,
         publish: Publish | None = None,
         lock: AbstractContextManager[Any] | None = None,
@@ -1902,6 +1910,7 @@ class OpsToolService:
         self._data_dir = data_dir
         self._key_path = key_path
         self.jobs = jobs
+        self._backup_schedule: BackupSchedule = backup_schedule
         self.maintenance = maintenance if maintenance is not None else MaintenanceJobs()
         self._publish = publish
         self._lock = lock
@@ -1949,7 +1958,7 @@ class OpsToolService:
     def list(self, caller: Caller) -> BackupsListResult:
         """The Settings page's backups part, the generation and the newest job."""
         engine, folder = self._checked(caller, BACKUPS_LIST)
-        state = backup_list(engine, folder, self.jobs)
+        state = backup_list(engine, folder, self.jobs, schedule=self._backup_schedule)
         files = [f.model_copy(update={"name": escape(f.name)}) for f in state.backups.files]
         return BackupsListResult(
             provenance=BACKUPS_PROVENANCE,

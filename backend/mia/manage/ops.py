@@ -48,7 +48,7 @@ from mia.lake.erasure import purge_user_in_service
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR
 from mia.lake.suppression import id_hash
 from mia.manage.confirm import ConfirmedOperation, ConfirmRun
-from mia.manage.settings import BackupSettings, backup_settings
+from mia.manage.settings import BackupSchedule, BackupSettings, backup_settings
 from mia.state.generations import GenerationStore
 from mia.state.settings import backup_keep
 from mia.vault import REDACTOR
@@ -266,11 +266,11 @@ class BackupJobs:
         return self.job
 
 
-def backup_list(engine: Engine, folder: Path, jobs: BackupJobs) -> BackupsState:
+def backup_list(engine: Engine, folder: Path, jobs: BackupJobs, *, schedule: BackupSchedule) -> BackupsState:
     """The Settings page's backups part, the current generation and the newest backup job."""
     return BackupsState(
         generation=current_generation(engine),
-        backups=backup_settings(engine, folder),
+        backups=backup_settings(engine, folder, schedule=schedule),
         job=jobs.job,
     )
 
