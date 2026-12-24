@@ -203,6 +203,10 @@ async function captureInboxStates(page: Page): Promise<void> {
       },
     });
   });
+  // one capture per state, named approvals-<state name>: approvals-pending, approvals-blocked-stale (a stale
+  // refusal with its staleness read-back), approvals-blocked-guardrail (a guardrail refusal, P24.49),
+  // approvals-expired, approvals-applied, approvals-apply-failed, approvals-read-back-mismatch,
+  // approvals-unknown, approvals-partially-applied and approvals-rejected
   for (const state of INBOX_STATES) {
     await visit(page, `/actions?view=history&kind=ad&item=${state.id}`, `approvals-${state.name}`);
   }
