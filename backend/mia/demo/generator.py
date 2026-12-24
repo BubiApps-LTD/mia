@@ -71,6 +71,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from functools import cache
 from pathlib import Path
 from typing import Any, Final
 
@@ -419,6 +420,7 @@ def _product_base(app: DemoApp) -> str:
         return app.name.lower().replace(" ", "_")
 
 
+@cache
 def _rc_product_id(store: str, product: str) -> str:
     """RevenueCat's own product id of a store product in the demo (stable per store and identifier)."""
     return f"prod_{uuid.uuid5(_NAMESPACE, f'{store}:{product}').hex[:12]}"
@@ -1299,14 +1301,24 @@ class _World:
             "redownloads": again,
         }
 
+    def _events_by_project(self) -> dict[str, list[dict[str, Any]]]:
+        """The revenue events grouped by project, each group in the order of ``self.events``."""
+        grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for e in self.events:
+            grouped[e["_project_id"]].append(e)
+        return grouped
+
     def _event_pulls(self) -> None:
         moments = [(last + timedelta(days=1), first, last) for first, last in self.months] + self._weekly()
+        by_project = self._events_by_project()
+        # each event's source columns, stripped of the generator's own "_" keys once; every pull copies them
+        public = {id(e): {k: v for k, v in e.items() if not k.startswith("_")} for e in self.events}
         for pulled, first, last in moments:
             for n, project in enumerate(self.identity.projects):
                 rows = [
-                    {k: v for k, v in e.items() if not k.startswith("_")}
-                    for e in self.events
-                    if e["_project_id"] == project.project_id and first <= e["source_date"] <= last
+                    dict(public[id(e)])
+                    for e in by_project.get(project.project_id, ())
+                    if first <= e["source_date"] <= last
                 ]
                 rows.sort(key=lambda r: (r["occurred_at"], r["event_id"]))
                 self._add(
@@ -1335,9 +1347,10 @@ class _World:
         # its own random stream for the attributes, so adding the scan changed none of the other demo data
         rng = random.Random(f"mia-demo-rc:{self.identity.seed}")  # noqa: S311 - synthetic data
         scanned = self.end + timedelta(days=1)
+        by_project = self._events_by_project()
         for n, project in enumerate(self.identity.projects):
             events = sorted(
-                (e for e in self.events if e["_project_id"] == project.project_id and e["app_user_id"]),
+                (e for e in by_project.get(project.project_id, ()) if e["app_user_id"]),
                 key=lambda e: (e["occurred_at"], e["event_id"]),
             )
             customers: dict[str, dict[str, Any]] = {}
@@ -1352,7 +1365,8 @@ class _World:
                 item = self.catalog.get((store, product)) or _Product(
                     project.project_id, store, product, "P1M", None
                 )
-                products.setdefault((store, product), self._product_row(item))
+                if (store, product) not in products:
+                    products[(store, product)] = self._product_row(item)
                 c = customers.setdefault(user, {"customer_id": user, "first_seen_at": e["first_seen_at"]})
                 c.update(
                     last_seen_at=e["occurred_at"],
@@ -1361,9 +1375,9 @@ class _World:
                     last_seen_platform="iOS" if store == "app_store" else "Android",
                     last_seen_platform_version=None,
                 )
-                sub = subscriptions.setdefault(
-                    (user, store, product),
-                    {
+                sub = subscriptions.get((user, store, product))
+                if sub is None:
+                    sub = subscriptions[(user, store, product)] = {
                         "subscription_id": "sub_"
                         + uuid.uuid5(_NAMESPACE, f"{user}:{store}:{product}").hex[:12],
                         "customer_id": user,
@@ -1381,8 +1395,7 @@ class _World:
                         },
                         "total_revenue_currency": None,
                         "_refunded": False,
-                    },
-                )
+                    }
                 kind = e["event_type"]
                 if kind == "refund":
                     sub["_refunded"] = True

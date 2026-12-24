@@ -532,10 +532,13 @@ def test_default_end_is_yesterday_in_utc(now: datetime, end: date) -> None:
 
 
 def test_build_world_stays_within_its_budgets() -> None:
-    """public-readiness-demo-brand-tasks.md#story-dates: <= 5 s, <= 450 pulls, <= 250,000 rows."""
-    started = time.perf_counter()
+    """public-readiness-demo-brand-tasks.md#story-dates: <= 5 s, <= 450 pulls, <= 250,000 rows.
+
+    The 5 s is the generator's own CPU time (process time): in the parallel K2 batch on a loaded dev box the
+    wall clock measured other processes (P24 review r1: 5.86 s and 7.99 s wall for about 3.5 s of CPU)."""
+    started = time.process_time()
     world = build_world(end=date(2026, 9, 30))
-    elapsed = time.perf_counter() - started
+    elapsed = time.process_time() - started
     assert elapsed <= 5.0, elapsed
     assert len(world.pulls) <= 450
     assert sum(len(p.rows) for p in world.pulls) <= 250_000
