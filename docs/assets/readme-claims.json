@@ -1,7 +1,7 @@
 {
  "format": "mia-claims",
  "version": 1,
- "_doc": "P25.05, README.md since P25.06 (readme:truth, infra/scripts/readme_truth.py): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page.",
+ "_doc": "P25.05, README.md since P25.06, docs/product/launch-kit.md since P25.09 (readme:truth, infra/scripts/readme_truth.py): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page.",
  "claims": [
   {
    "page": "docs/quickstart.md",
@@ -199,6 +199,119 @@
    ],
    "source": "file:docs/research/public-readiness-2026-12/alternatives.md:4",
    "note": "the research date of the comparison: December 2026"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "350"
+   ],
+   "source": "constant:infra/scripts/test_launch_kit.py:DESCRIPTION_LIMIT",
+   "note": "the repository description limit the test enforces (the commonly reported GitHub limit, discoverability)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "100"
+   ],
+   "source": "constant:infra/scripts/server_json.py:MAX_DESCRIPTION",
+   "note": "the registry description limit of server.json"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "20"
+   ],
+   "source": "constant:infra/scripts/test_launch_kit.py:TOPIC_COUNT",
+   "note": "the number of repository topics"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "1280",
+    "640",
+    "1"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:217",
+   "note": "the social preview: 1280 x 640 PNG under 1 MB"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "1160",
+    "560"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:218",
+   "note": "the social preview safe area"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "69",
+    "99"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:335",
+   "note": "mcp.so paid listing, one-time"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "4"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:336",
+   "note": "awesome-selfhosted: the first release at least 4 months old"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "2",
+    "10"
+   ],
+   "source": "file:docs/operations/deployment.md:82",
+   "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "16"
+   ],
+   "source": "count:sources",
+   "note": "the registry's connectors without reference data (ECB exchange rates)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "7"
+   ],
+   "source": "count:sources-account",
+   "note": "sources whose connector.yaml says verification: account"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "9"
+   ],
+   "source": "count:sources-docs",
+   "note": "sources whose connector.yaml says verification: docs"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "501,953",
+    "167,318",
+    "2026-12-24"
+   ],
+   "source": "file:docs/mcp/tool-schemas.md:7",
+   "note": "the measured tools/list size (P21.06)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "40",
+    "60",
+    "500"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/launch-playbook.md:129",
+   "note": "Product Hunt name, tagline and description limits"
   }
  ]
 }

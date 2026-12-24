@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-12-23 — P24.22 (ADR-0064); 2026-12-23 — P24.17 (ADR-0063); 2026-12-23 — P25.05 (linked public pages); 2026-12-23 — P23.04 (brand guidelines page); 2026-12-22 — P21.09 (ADR-0062 rewritten); 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — public-readiness plan (ADR range 0001–0061; P20–P25 specs, research pack, TODO status notes); 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
+> Last updated: 2026-12-24 — P25.09 (launch kit); 2026-12-23 — P24.22 (ADR-0064); 2026-12-23 — P24.17 (ADR-0063); 2026-12-23 — P25.05 (linked public pages); 2026-12-23 — P23.04 (brand guidelines page); 2026-12-22 — P21.09 (ADR-0062 rewritten); 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — public-readiness plan (ADR range 0001–0061; P20–P25 specs, research pack, TODO status notes); 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -26,6 +26,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
+| What does the owner set, submit and post at launch (description, topics, social preview, directories, fact skeletons, objection answers; nothing sent)? | [product/launch-kit.md](product/launch-kit.md) |
 | How do I use the name, the nameplate, the colours, the voice and the source marks? | [product/brand.md](product/brand.md) |
 | The public pages the README links (sourced; every number in [assets/readme-claims.json](assets/readme-claims.json)) | [quickstart.md](quickstart.md), [questions.md](questions.md), [memory.md](memory.md), [alternatives.md](alternatives.md), [security-model.md](security-model.md), [faq.md](faq.md), [use-cases/why-revenue-dropped.md](use-cases/why-revenue-dropped.md) |
 
