@@ -660,6 +660,34 @@ def test_an_answer_whose_table_has_no_data_rows_still_gets_its_reduced_motion_fr
                               'data': 'd'}, 'dark', layout)
 
 
+def test_rec3_runs_conversation_one_again_on_a_fresh_instance():
+    """P25.18: `record REC-3` skipped conversation one whenever a raw REC-3a.jsonl existed, so after `instance`
+    (or a new REC-0) the fresh container had no note for turn two to approve. Conversation one is reused only
+    when it was served by the container running now; otherwise it runs again on it."""
+    import record_sessions as rs
+    keep = (rs.subprocess.run, rs.run_turns, rs.approve_notes, rs.capture, rs.RAW)
+    try:
+        for bound, now, reruns in (('0ld0c0nta1ner', 'fre5hc0nta1n', True), (None, 'fre5hc0nta1n', True),
+                                   ('fre5hc0nta1n', 'fre5hc0nta1n', False)):
+            with tempfile.TemporaryDirectory() as d:
+                rs.RAW = d
+                with open(rs.raw('REC-3a', 'jsonl'), 'w', encoding='utf-8') as f:
+                    f.write('{"t": 1.0, "e": {}}\n')
+                if bound:
+                    with open(rs.raw('REC-3a', rs.SERVED_BY), 'w', encoding='utf-8') as f:
+                        f.write(bound)
+                ran = []
+                _, rs.subprocess.run = _docker({rs.OWNER_LABEL: rs.OWNER_VALUE}, cid=now)
+                rs.run_turns = lambda name, server, prompts, between=None: ran.append(name)
+                rs.approve_notes = lambda name, project: ran.append('approve')
+                rs.capture = lambda name, *a, **kw: ran.append('capture')
+                rs.record('REC-3')
+                want = (['REC-3a'] if reruns else []) + ['approve', 'REC-3', 'capture']
+                assert ran == want, (bound, now, ran)
+    finally:
+        rs.subprocess.run, rs.run_turns, rs.approve_notes, rs.capture, rs.RAW = keep
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

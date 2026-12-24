@@ -31,8 +31,8 @@ image built before the demo changed: rebuild `mia:dev`), and when the binding ch
 recording in the raw folder).
 
 Order: REC-0 starts a fresh container and sets MIA up with the demo pinned to end on DEMO_END; REC-1, REC-2,
-REC-5, REC-6 and REC-3 (its conversation one first) use that instance with the agent REC-0 allowed; REC-4
-comes last (it writes to the demo's sandbox ad accounts). To record one of them again without recording REC-0
+REC-5, REC-6 and REC-3 (its conversation one first, run again unless the running container served it) use
+that instance with the agent REC-0 allowed; REC-4 comes last (it writes to the demo's sandbox ad accounts). To record one of them again without recording REC-0
 again, `instance` starts a fresh container and sets it up as REC-0 does, unrecorded (raw `REC-0-setup`); the
 transcript header then says so.
 
@@ -307,11 +307,7 @@ def bind_container(name):
     path = raw(name, SERVED_BY)
     if os.path.exists(path):
         os.remove(path)
-    r = subprocess.run(['docker', 'inspect', '--type', 'container', CONTAINER], capture_output=True, text=True)
-    try:
-        cid = ((json.loads(r.stdout or 'null') or [{}])[0].get('Id') or '') if not r.returncode else ''
-    except (ValueError, IndexError, AttributeError, TypeError):
-        cid = ''
+    cid = running_container()
     if not cid:
         raise SystemExit(f'record_sessions: no container named {CONTAINER!r} to run {name} on: record REC-0 or '
                          'run `record_sessions.py instance` first')
@@ -554,6 +550,25 @@ def instance():
     write_setup_by(UNRECORDED_SETUP)
 
 
+def running_container():
+    r = subprocess.run(['docker', 'inspect', '--type', 'container', CONTAINER], capture_output=True, text=True)
+    try:
+        return ((json.loads(r.stdout or 'null') or [{}])[0].get('Id') or '') if not r.returncode else ''
+    except (ValueError, IndexError, AttributeError, TypeError):
+        return ''
+
+
+def conversation_one_on_this_instance():
+    """REC-3's conversation one is reused only when the container running now served it: its note lives in
+    that container. A part file left from an earlier instance (before `instance` or a new REC-0) has no note
+    on this one for conversation two to approve, so conversation one runs again."""
+    if not os.path.exists(raw('REC-3a', 'jsonl')) or not os.path.exists(raw('REC-3a', SERVED_BY)):
+        return False
+    with open(raw('REC-3a', SERVED_BY), encoding='utf-8') as f:
+        bound = f.read().strip()
+    return bool(bound) and bound == running_container()
+
+
 def record(name):
     os.makedirs(RAW, exist_ok=True)
     shown_helper = dict(SHOWN_CONFIG, headersHelper=sr.HELPER)
@@ -570,7 +585,7 @@ def record(name):
                 dict(helper_token, scopes=['setup token while setup is open', 'then the setup-preset grant']),
                 [shell])
         return
-    if name == 'REC-3' and not os.path.exists(raw('REC-3a', 'jsonl')):
+    if name == 'REC-3' and not conversation_one_on_this_instance():
         start('REC-3a')
         run_turns('REC-3a', HELPER_SERVER, PLANS['REC-3a'])
     start(name)
