@@ -133,7 +133,7 @@ export function RejectForm({
         >
           Reject this change
         </Button>
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
       </div>

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type SyntheticEvent, useState } from "react";
 
 import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
-import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
-import { BrandLogo } from "@/components/brand-logo";
+import { useAuthStatus } from "@/api/queries";
 import { CopySnippet } from "@/components/copy-snippet";
 import { ErrorText, Field } from "@/components/form";
 import {
@@ -18,8 +17,7 @@ import {
   useSessionEnded,
   useSessionEndedQuery,
 } from "@/components/human-link";
-import { LinkGone } from "@/components/human-page";
-import { LoginForm } from "@/components/login-form";
+import { HumanNotSetUp, HumanPage, HumanSignIn, LinkGone } from "@/components/human-page";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -33,7 +31,6 @@ import {
   PERMISSION_NAMES,
   tableAccessText,
 } from "@/mcp/clients";
-import { useResolvedTheme } from "@/theme/theme";
 
 type RevealForm = components["schemas"]["RevealForm"];
 type Issued = components["schemas"]["McpIssuedToken"];
@@ -70,38 +67,24 @@ const SNIPPET_LABELS: Record<string, string> = {
  * permissions and projects; the token is then shown here once and never reaches the agent's chat.
  */
 export function RevealPage({ linkId }: { linkId: string }) {
-  const queryClient = useQueryClient();
   const auth = useAuthStatus();
-  const theme = useResolvedTheme();
 
   if (auth.data === undefined) return <QueryFallback query={auth} label="the sign-in state" />;
   if (auth.data.setup_required) {
     return (
-      <section className="mx-auto mt-8 max-w-[480px] space-y-2">
-        <h1 className="text-xl font-semibold">MIA is not set up yet</h1>
-        <p>Set the admin password first, then ask your agent for a new link.</p>
-      </section>
+      <HumanNotSetUp
+        headingId="reveal-not-set-up"
+        text="Set the admin password first, then ask your agent for a new link."
+      />
     );
   }
   if (!auth.data.authenticated) {
     return (
-      <section
-        aria-labelledby="reveal-sign-in"
-        className="mx-auto mt-8 w-full max-w-[400px] space-y-6 rounded-xl border border-border bg-card p-8 text-card-foreground shadow-sm"
-      >
-        <div className="flex flex-col items-center gap-4">
-          <BrandLogo variant="plate" ground={theme} decorative className="h-10" />
-          <h1 id="reveal-sign-in" className="text-xl font-semibold">
-            Sign in to create the token
-          </h1>
-        </div>
-        <LoginForm
-          totp={auth.data.totp_enabled}
-          onSignedIn={() => {
-            void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
-          }}
-        />
-      </section>
+      <HumanSignIn
+        headingId="reveal-sign-in"
+        title="Sign in to create the token"
+        totp={auth.data.totp_enabled}
+      />
     );
   }
   return <RevealRequest linkId={linkId} />;
@@ -212,10 +195,7 @@ function RevealChoice({
   }
 
   return (
-    <section
-      className="mx-auto mt-8 w-full max-w-[560px] space-y-4"
-      aria-labelledby="reveal-heading"
-    >
+    <HumanPage labelledBy="reveal-heading">
       <h1 id="reveal-heading" className="text-xl font-semibold">
         Create agent token
       </h1>
@@ -331,16 +311,13 @@ function RevealChoice({
           Create and show the token
         </Button>
       </form>
-    </section>
+    </HumanPage>
   );
 }
 
 function ShownOnce({ issued }: { issued: Issued }) {
   return (
-    <section
-      className="mx-auto mt-8 w-full max-w-[640px] space-y-4"
-      aria-labelledby="shown-heading"
-    >
+    <HumanPage labelledBy="shown-heading" wide>
       <h1 id="shown-heading" className="text-xl font-semibold">
         Copy this token now
       </h1>
@@ -357,6 +334,6 @@ function ShownOnce({ issued }: { issued: Issued }) {
           text={text}
         />
       ))}
-    </section>
+    </HumanPage>
   );
 }

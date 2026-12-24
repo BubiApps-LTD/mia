@@ -7,6 +7,17 @@ import { createApiClient } from "@/api/client";
 import { App } from "@/app";
 import { createAppRouter } from "@/router";
 
+/** The single-use page frame (P24.65): one M.I.A nameplate and the way back, around the page's heading. */
+function expectFramed(heading: HTMLElement) {
+  const frame = heading.closest("[data-human-page]");
+  expect(frame).not.toBeNull();
+  const plates = screen.getAllByRole("img", { name: "M.I.A" });
+  expect(plates).toHaveLength(1);
+  expect(frame).toContainElement(plates[0] ?? null);
+  expect(screen.getByRole("link", { name: "Back to the panel" })).toHaveAttribute("href", "/");
+  expect(screen.queryByRole("img", { name: "MIA" })).toBeNull();
+}
+
 const LINK = "link-0123456789abcdef";
 const TOKEN = "mia_" + "t".repeat(43);
 const FORM = {
@@ -46,6 +57,7 @@ function panel(
   posted: unknown[] = [],
   form: object = FORM,
   gone: { get?: boolean; post?: boolean } = {},
+  setupRequired = false,
 ) {
   return createApiClient({
     baseUrl: "http://panel.test",
@@ -55,7 +67,12 @@ function panel(
       let body: unknown;
       let status = 200;
       if (path === "/api/auth/status") {
-        body = { setup_required: false, authenticated, totp_enabled: false, csrf_token: "t" };
+        body = {
+          setup_required: setupRequired,
+          authenticated,
+          totp_enabled: false,
+          csrf_token: "t",
+        };
       } else if (path === `/api/reveal/${LINK}` && !authenticated) {
         status = 401;
         body = { detail: "login required" };
@@ -159,6 +176,36 @@ describe("single-use token reveal page (P17.21)", () => {
 
     fireEvent.click(screen.getByLabelText("Read data"));
     expect(access).toHaveTextContent("Every table");
+  });
+});
+
+describe("the single-use frame on every reveal state (P24.65, XF-09)", () => {
+  it("frames the signed-out sign-in", async () => {
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(false)} />);
+    expectFramed(
+      await screen.findByRole("heading", { level: 1, name: "Sign in to create the token" }),
+    );
+  });
+
+  it("frames the request form and the token shown once", async () => {
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true)} />);
+    expectFramed(await screen.findByRole("heading", { level: 1, name: "Create agent token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create and show the token" }));
+    const shown = await screen.findByRole("heading", { level: 1, name: "Copy this token now" });
+    expectFramed(shown);
+    // U-08: the token is shown once, only here
+    expect(screen.getAllByText(new RegExp(TOKEN)).length).toBeGreaterThan(0);
+  });
+
+  it("frames the not-set-up state", async () => {
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(false, [], FORM, {}, true)} />);
+    expectFramed(await screen.findByRole("heading", { level: 1, name: "MIA is not set up yet" }));
+    expect(
+      screen.getByText("Set the admin password first, then ask your agent for a new link."),
+    ).toBeInTheDocument();
   });
 });
 

@@ -812,6 +812,11 @@ describe("Approvals page", () => {
     renderPanel(server, "/actions/prop_1");
     fireEvent.click(await screen.findByRole("button", { name: "Reject action 2" }));
     expect(server.requests).toEqual([]); // opening the form posts nothing
+    // P24.65 (XF-06): the inline form's Cancel is the same outline button as every other Cancel
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute(
+      "data-variant",
+      "outline",
+    );
     fireEvent.change(screen.getByLabelText("Why reject it?"), { target: { value: "too_large" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm rejecting action 2" }));
     expect(await screen.findByText("Rejected")).toBeInTheDocument();
@@ -1608,6 +1613,12 @@ describe("Approvals inbox (P24.04)", () => {
     const detail = await screen.findByRole("region", { name: "Selected item" });
     fireEvent.click(await within(detail).findByRole("button", { name: /^Reject/ }));
     const sheet = await screen.findByRole("dialog", { name: "Reject this change" });
+    // P24.65 (XF-06): the sheet fills a phone screen, and its Cancel is the one outline Cancel
+    expect(sheet).toHaveClass("w-full", "sm:max-w-md");
+    expect(within(sheet).getByRole("button", { name: "Cancel" })).toHaveAttribute(
+      "data-variant",
+      "outline",
+    );
     for (const word of [
       "The change is too large",
       "Wrong campaign or ad set",

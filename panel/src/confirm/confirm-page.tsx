@@ -203,9 +203,9 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
           <Button type="submit" variant="destructive" disabled={busy}>
             Yes, run it
           </Button>
-          <Link to="/" className="text-sm font-medium underline underline-offset-4">
-            Don&apos;t run it
-          </Link>
+          <Button asChild variant="outline">
+            <Link to="/">Don&apos;t run it</Link>
+          </Button>
         </div>
         <p className="text-sm text-muted-foreground">
           This link works until <UtcTime value={detail.expires_at} />. If you leave, nothing runs.

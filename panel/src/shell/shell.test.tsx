@@ -790,6 +790,30 @@ describe("redirects and the frame outside the shell (P13.04)", () => {
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
   });
 
+  it("leaves the square mark out where the page draws the plate itself (P24.65, XF-09)", async () => {
+    for (const [path, heading] of [
+      ["/reveal/x", "Sign in to create the token"],
+      ["/review/x", /^Sign in/],
+      ["/login", "Sign in to MIA"],
+    ] as const) {
+      const panel = new FakePanel();
+      panel.signedIn = false;
+      const { unmount } = render(
+        <App router={createAppRouter({ initialPath: path })} client={panel.client()} />,
+      );
+      await screen.findByRole("heading", { level: 1, name: heading });
+      expect(screen.queryByRole("img", { name: "MIA" })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Switch to (dark|light) theme$/ })).toBeVisible();
+      unmount();
+    }
+    const fresh = new FakePanel();
+    fresh.signedIn = false;
+    fresh.setupRequired = true;
+    renderAt(fresh, "/setup");
+    await screen.findByRole("heading", { level: 1, name: "Welcome" });
+    expect(screen.getAllByRole("img", { name: "MIA" })).toHaveLength(1);
+  });
+
   it("sends a signed-out browser from a shell page to the sign-in page", async () => {
     const panel = new FakePanel();
     panel.signedIn = false;

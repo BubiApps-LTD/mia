@@ -195,3 +195,14 @@ export function releaseVersion(version: string | undefined): string | undefined 
   if (version === undefined || version === "" || /^0\.0\.0(\b|$)/.test(version)) return undefined;
   return version;
 }
+
+/**
+ * The single-use pages that draw the `M.I.A` plate themselves (P24.65, XF-09): the outer frame leaves out
+ * its square mark there, so each page shows one nameplate. /login draws its card plate.
+ */
+export const PLATE_PAGES = ["/connect/", "/confirm/", "/reveal/", "/review/", "/admin-setup/"];
+
+/** Whether the page at `pathname` draws the plate itself (the sign-in page or a single-use page). */
+export function drawsPlate(pathname: string): boolean {
+  return pathname === "/login" || PLATE_PAGES.some((prefix) => pathname.startsWith(prefix));
+}

@@ -198,7 +198,45 @@ interface Scenario {
   check?: (page: Page) => Promise<void>;
 }
 
+// P24.65: the token reveal page, the fifth single-use page, in the same frame
+const REVEAL_TOKEN = "mia_" + "t".repeat(43);
+const REVEAL_FORM = {
+  name: `${NAME} laptop agent`,
+  scopes: ["read", "configure"],
+  projects: null,
+  project_choices: [
+    { project_id: "prj-a", name: "Проект 東京" },
+    { project_id: "prj-b", name: "Bravo" },
+  ],
+  tables: null,
+  user_level_tables: true,
+  setup_token: false,
+  untrusted: ["name"],
+  expires_at: LATER,
+  expires_in_days: 90,
+};
+const REVEAL_ISSUED = {
+  info: {
+    token_id: "tok_1",
+    name: REVEAL_FORM.name,
+    scopes: ["read", "configure"],
+    projects: null,
+    tables: null,
+    user_level_tables: true,
+    created_at: "2026-12-21T09:00:00Z",
+    revoked_at: null,
+    active: true,
+  },
+  token: REVEAL_TOKEN,
+  endpoint: "https://mia.example/mcp",
+  public_url: "https://mia.example",
+  snippets: {
+    claude_code: `claude mcp add --transport http mia https://mia.example/mcp --header "Authorization: Bearer ${REVEAL_TOKEN}"`,
+  },
+};
+
 const connect = `/connect/${LINK}`;
+const reveal = `/reveal/${LINK}`;
 const confirm = `/confirm/${LINK}`;
 const review = `/review/${LINK}`;
 const adminSetup = `/admin-setup/${LINK}`;
@@ -404,6 +442,11 @@ const SCENARIOS: Scenario[] = [
     },
     heading: /Reject this change/,
     modal: true,
+    // P24.65 (XF-06): below 640 px the reject sheet covers the full width
+    check: async (page) => {
+      const box = await page.getByRole("dialog", { name: "Reject this change" }).boundingBox();
+      expect(box?.width).toBe(page.viewportSize()?.width);
+    },
   },
   {
     name: "review-applied",
@@ -485,6 +528,40 @@ const SCENARIOS: Scenario[] = [
     path: review,
     auth: SIGNED_IN,
     routes: { [`GET /api/review/${LINK}`]: GONE },
+    heading: /expired/,
+  },
+  {
+    name: "reveal-sign-in",
+    path: reveal,
+    auth: SIGNED_OUT,
+    routes: {},
+    heading: /Sign in to create the token/,
+  },
+  {
+    name: "reveal-form",
+    path: reveal,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/reveal/${LINK}`]: { json: REVEAL_FORM } },
+    heading: /Create agent token/,
+  },
+  {
+    name: "reveal-shown-once",
+    path: reveal,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/reveal/${LINK}`]: { json: REVEAL_FORM },
+      [`POST /api/reveal/${LINK}`]: { json: REVEAL_ISSUED },
+    },
+    act: async (page) => {
+      await page.getByRole("button", { name: "Create and show the token" }).click();
+    },
+    heading: /Copy this token now/,
+  },
+  {
+    name: "reveal-expired",
+    path: reveal,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/reveal/${LINK}`]: GONE },
     heading: /expired/,
   },
   {
@@ -602,6 +679,8 @@ for (const viewport of VIEWPORTS) {
           if (scenario.modal !== true) {
             await expect(page.getByRole("img", { name: "M.I.A" })).toBeVisible();
             await expect(page.getByRole("link", { name: "Back to the panel" })).toBeVisible();
+            // P24.65 (XF-09): one nameplate, no second square mark from the outer frame
+            await expect(page.locator('img[src*="/brand/"]')).toHaveCount(1);
           }
           expect(await blockingFindings(page), `axe on ${scenario.name}`).toEqual([]);
 

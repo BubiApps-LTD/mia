@@ -73,6 +73,7 @@ import {
   activeNav,
   type Crumb,
   crumbsFor,
+  drawsPlate,
   NAV_GROUPS,
   type NavItem,
   type NavKey,
@@ -104,10 +105,14 @@ const ICONS: Record<NavKey, LucideIcon> = {
  * reachable here.
  */
 export function OuterFrame({ children }: { children: ReactNode }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const plate = drawsPlate(pathname);
   return (
     <div className="min-h-screen">
-      <header className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 pt-4">
-        <BrandLogo variant="mark" />
+      <header
+        className={`mx-auto flex max-w-5xl items-center gap-4 px-6 pt-4 ${plate ? "justify-end" : "justify-between"}`}
+      >
+        {plate ? null : <BrandLogo variant="mark" />}
         <div className="flex items-center gap-4">
           <ThemeToggle />
           <SignOutButton />

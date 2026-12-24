@@ -121,6 +121,11 @@ describe("single-use confirm page (P16.22)", () => {
     expect(screen.getByText(/Asked by/)).toHaveTextContent("Asked by ops agent.");
     expect(screen.getByRole("button", { name: "Yes, run it" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Don't run it" })).toHaveAttribute("href", "/");
+    // P24.65 (XF-06): the way out is the outline button every Cancel uses, still a link to /
+    expect(screen.getByRole("link", { name: "Don't run it" })).toHaveAttribute(
+      "data-variant",
+      "outline",
+    );
     expect(screen.queryByRole("button", { name: "Confirm and run" })).not.toBeInTheDocument();
   });
 
