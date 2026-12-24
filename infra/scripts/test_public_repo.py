@@ -60,13 +60,17 @@ def test_readme():
     assert 'mia-keys:/keys' not in compose['services']['mia']['volumes'], 'compose mounts the key volume'
     assert 'head -c 32 /dev/urandom > mia_master_key' in install, 'install section does not make the key file'
     assert '/keys/mia_master_key' in install and 'mia-keys' in install, 'install section lacks the key backup line'
-    for needle in ('mia_master_key', 'docker compose up', '127.0.0.1:8790', 'claude mcp add --transport http mia'):
+    # P25.06: the client line holds no token; Claude Code runs the header helper (`claude mcp add-json` with
+    # `headersHelper`), which replaced the bearer-token `claude mcp add --transport http` line of the old README
+    for needle in ('mia_master_key', 'docker compose up', '127.0.0.1:8790', 'claude mcp add-json mia',
+                   'docker exec mia agent-header'):
         assert needle in install, f'install section lacks {needle!r}'
     # P20.03: MIA_PORT moves the host port; its default is the 8790 the README documents
     assert '127.0.0.1:${MIA_PORT:-8790}:8790' in compose['services']['mia']['ports'], \
         'compose port moved; update the README'
     tokens = read('backend/mia/mcp/tokens.py')
-    assert 'claude mcp add --transport http mia' in tokens, 'the client snippet changed; update the README'
+    assert 'claude mcp add-json mia' in tokens and '"headersHelper"' in tokens, \
+        'the client snippet changed; update the README'
     for rel in ('CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CHANGELOG.md', 'LICENSE'):
         assert rel in text, f'README does not link {rel}'
     assert 'does not compute metrics' in text.lower(), 'README lost the core promise'

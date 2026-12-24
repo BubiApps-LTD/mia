@@ -7,77 +7,225 @@
 
 # MIA (Mobile Intelligence Agent)
 
-**All your app growth data. One MCP. Your server.**
+**Talk to your app data.** MIA is an open-source, self-hosted MCP server for mobile apps. It keeps your ads, subscriptions, store, analytics and code data in one place on your own machine, with a memory for each project, and serves it to the AI agent you already use.
+
+<a href="docs/use-cases/why-revenue-dropped.md">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark-static.svg">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/hero-light-static.svg">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-phone-dark.svg">
+    <source media="(max-width: 600px)" srcset="docs/assets/readme/hero-phone-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.svg">
+    <img src="docs/assets/readme/hero-light.svg" width="838" alt="MIA's app data sources feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, Claude Code read RevenueCat and store rows and the app's repository through MIA: Android trial starts 141 to 44 from July to September 2026, Google Play revenue 1,127 to 466 EUR, Google Play release 4.12.0 on Aug 21, no plan preselected on Play. The cause is PR #212, which preselects the annual trial plan by a product ID that Google Play writes differently. Revenue counts only events with an exchange rate.">
+  </picture>
+</a>
+
+<sub>A recorded session on fictional demo apps with a planted cause, so you can check the answer. MIA serves the rows; your agent does the math. [The full session](docs/use-cases/why-revenue-dropped.md).</sub>
+
+**Status: pre-release.** No release image is published yet, so today you build MIA from source. 7 of 16 sources are checked on a real account, the other 9 only against the vendors' API documentation. No change has been sent to a real ad account yet.
+
+## Who is it for?
+
+Mobile developers and small studios, from one app to a few dozen, who already work with an AI agent (Claude Code, Codex, Cursor, Gemini CLI, VS Code or any other MCP client) and still open several consoles to answer one question. In a studio, the growth lead can ask while a developer runs the server.
+
+**Not for you if** you want dashboards or a daily KPI email without an agent (MIA computes no metric), you will not run any machine, you want an agent to run campaigns on its own, you already have a warehouse with a semantic layer, you need team roles or SSO, or your company cannot use AGPL software.
+
+## What can I ask?
+
+Questions that cross sources. Your agent pulls the rows it needs from MIA, joins them, does the math and says where each number came from. **MIA does not compute metrics**: values a source computed itself, such as an MMP's LTV, are kept and labelled as the vendor's.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-install-static.svg">
-  <img src="docs/assets/readme-install.svg" alt="MIA install in three steps: master key, docker compose up, connect your agent">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/recordings/REC-6-light-static.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/recordings/REC-6-dark.svg">
+  <img src="docs/assets/recordings/REC-6-light.svg" width="838" alt="The weekly question: how much is left this week after ad spend and refunds, per demo app, computed by the agent from MIA's rows.">
 </picture>
 
-MIA is a self-hosted, open-source data layer for mobile app developers. It pulls data from these sources into a local, versioned DuckDB + Parquet store on your own server:
+- *How much is left this week after ad spend and refunds?*
+- *Why is one of my apps earning less than the others?*
+- *What did we decide last time?*
+- *Which campaign should I pause?*
+- *What changed last week, and what did MIA know at the time?*
 
-- **Ads:** Google Ads, Meta, Apple Ads, TikTok
-- **Revenue:** RevenueCat, Adapty, Superwall
-- **Stores:** App Store Connect, Google Play
-- **Analytics:** Firebase / GA4
-- **Ad revenue:** AdMob, AppLovin MAX
-- **Attribution (MMPs):** AppsFlyer, Adjust, Tenjin
-
-Docs-verified (checked against the official API documentation, not yet on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery). The others are checked on a real account in the internal pilot.
-
-Each project is linked to its GitHub repositories. Any AI agent (Claude, ChatGPT, Cursor, Codex…) reaches all of this through a single MCP server.
-
-- **MIA does not compute metrics.** Your agent does the analysis. MIA delivers complete, historical, provenance-tagged data.
-- **Human-approved writes.** Your agent can propose ad changes (pause, budget, bid, keywords, countries). MIA applies them only after you approve each one in the panel, within guardrails, and verifies the result.
-- **Project isolation.** Ask about "my Twitter video downloader app" and the agent only sees that project's data.
-- **Your data stays with you.** No telemetry; every outbound call goes only to the source's own API domains.
-
-> Status: pre-release. The repository becomes public after the launch preparation (P12) is accepted. Until the first release image is published, step 2 builds the image from this checkout.
+Each has a recorded answer on the demo data: [what to ask](docs/questions.md). Revenue per campaign needs attribution from an MMP or your subscription SDK; without it your agent answers by country and platform.
 
 ## Install
 
-You need Docker with Compose v2 (Linux, macOS with Docker Desktop or OrbStack, Windows with WSL2) and 2 vCPU, 2 GB RAM and 10 GB disk. The demo data needs no account and no credential.
+You need Docker with Compose v2 (Linux, macOS with Docker Desktop or OrbStack, Windows with WSL2) and 2 vCPU, 2 GB RAM and 10 GB disk. MIA listens on `127.0.0.1:8790` only.
 
-**Shortcut:** [`deploy/install.sh`](deploy/install.sh) does steps 1 and 2 in one go once the release image is published: it checks Docker, creates `~/mia` with the master key file `mia_master_key`, fetches the compose file, starts the pinned image and prints MIA's first-start banner with the panel URL. It is short; read it before you run it (`curl -fsSL https://raw.githubusercontent.com/BubiApps-LTD/mia/main/deploy/install.sh | sh`). The manual steps:
+### 1. Start MIA
 
-### 1. Get MIA
+**Build from source (today).** No release image is published yet:
 
 ```bash
 git clone https://github.com/BubiApps-LTD/mia.git && cd mia/deploy
 head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
 sudo chown 10001:10001 mia_master_key   # the container reads it as uid 10001
-```
-
-The master key encrypts every saved credential; `deploy/compose.yaml` mounts this file as the Docker secret `mia_master_key`. Back up `mia_master_key` somewhere other than this server: without it the saved credentials cannot be opened ([secrets](docs/security/secrets.md)).
-
-### 2. Start it
-
-```bash
 docker compose up -d --build --wait
 ```
 
-One container (`mia`), one data volume (`mia-data`) and the key file as a Docker secret. The one-line `docker run` of the [deployment guide](docs/operations/deployment.md) needs no key file: MIA creates the key in the volume `mia-keys` on its first start; back that key up apart from the data with `(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)` (the umask and the `chmod` keep the copy readable by you only, also when you refresh an older copy) ([secrets](docs/security/secrets.md)). The panel and the MCP server listen on `127.0.0.1:8790` only.
+The master key encrypts every saved credential. Back up `mia_master_key` somewhere other than this machine: without it, saved keys cannot be opened ([secrets](docs/security/secrets.md)).
 
-### 3. Set up in the panel and connect your agent
+#### One line (After the first release)
 
-Open <http://127.0.0.1:8790> (on a remote server: `ssh -L 8790:127.0.0.1:8790 <server>` first). The setup wizard asks for an admin password, an encryption key backup and your first project, then offers **Try with demo data** (3 synthetic projects, 12 months) or **Connect a source**. Its "Connect your agent" step creates an MCP token and shows the command for your client; for Claude Code:
+Two named volumes: `mia-data` for the data, `mia-keys` for the key MIA creates on its first start.
 
 ```bash
-claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header "Authorization: Bearer mia_…"
+docker run -d --name mia --restart unless-stopped \
+  -p 127.0.0.1:8790:8790 \
+  -v mia-data:/data -v mia-keys:/keys \
+  ghcr.io/bubiapps-ltd/mia:0.0.0
 ```
 
-Or connect your agent first: run `docker exec mia mia setup-token`, put the printed setup token in place of `mia_…` in the line above, and ask the agent to set MIA up. It reads `mia://guide/setup` and sends you to MIA's own pages for the password, the keys and your agent token; no secret goes through the chat.
+Back up that key apart from the data:
 
-Then ask your agent about your apps. Cursor, Codex and Gemini CLI snippets are on the same page; claude.ai and ChatGPT need a public HTTPS address ([remote access](docs/operations/remote-access.md)).
+```bash
+(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup \
+  && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)
+```
 
-More: [deployment](docs/operations/deployment.md) · [backup and restore](docs/operations/backup-restore.md) · [upgrade and `mia doctor`](docs/operations/upgrade-diagnostics.md) · [MCP tools](docs/mcp/tools.md) · [source catalog](docs/connectors/README.md).
+#### Hardened compose (After the first release)
+
+`deploy/compose.yaml` runs MIA as a non-root user with a read-only root, no capabilities and the key as a file secret. In a folder holding that file and the key file `mia_master_key`:
+
+```bash
+docker compose up -d --wait
+```
+
+[`deploy/install.sh`](deploy/install.sh) does this path in one command; read it before you run it. Other ports, upgrades and the failure cases: [deployment](docs/operations/deployment.md).
+
+### 2. Connect your agent
+
+The client line holds no token. Each time your client connects it runs `docker exec mia agent-header`, which prints a short-lived token for that session. For Claude Code:
+
+```bash
+claude mcp add-json mia '{"type": "http", "url": "http://127.0.0.1:8790/mcp",
+  "headersHelper": "docker exec mia agent-header"}'
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.mia]
+url = "http://127.0.0.1:8790/mcp"
+http_headers_helper = "docker exec mia agent-header"
+```
+
+Cursor, Gemini CLI and VS Code: `docker exec mia mia setup-token` prints a setup token and the filled-in line for each of them ([quick start](docs/quickstart.md#connect-your-agent)). In a browser, with claude.ai or ChatGPT and no terminal: [ask without a terminal](docs/quickstart.md#ask-without-a-terminal).
+
+**Trust boundary.** An agent with Docker access is an administrator: a shell that can run `docker` on the MIA host can mint tokens and reset the password, and the helper relies on that. With ad writes on, or MIA on another machine, give the agent a scoped token instead ([threat model](docs/security/threat-model.md#trust-boundary)).
+
+**Context cost.** MIA's `tools/list` is 501,953 bytes, about 167,318 tokens (measured 2026-12-24). A client that puts every tool definition into the model's context pays that on each turn. Which clients do so, Codex, Cursor, Gemini CLI or VS Code among them, is not tested yet: [context cost](docs/mcp/server.md#context-cost).
+
+### 3. Ask
+
+Tell your agent *"Set up MIA with my apps."* It creates the project, adds the apps, connects and tests each source, links your repositories and starts the first sync. You do the three things an agent should not, each on MIA's own page: set the admin password and save the key backup, type each source key, and approve ad changes.
+
+#### Throwaway demo (After the first release)
+
+Try the demo data without touching an install; Ctrl-C removes the container and its data:
+
+```bash
+docker run --rm --name mia-demo -p 127.0.0.1:8790:8790 \
+  -v /data -v /keys -e MIA_TRY=demo \
+  ghcr.io/bubiapps-ltd/mia:0.0.0
+```
+
+Use `mia-demo` in place of `mia` in the helper line, then tell your agent *"Set up MIA with the demo data."* Demo data loaded into a real install stays there.
+
+## Can my agent change my ads?
+
+Only after you approve that one change. Your agent can propose a pause, a budget, a bid, keywords or countries on Google Ads, Meta Ads, Apple Ads or TikTok Ads. MIA checks it against your guardrails and shows it on its own review page. After you approve with your password, MIA re-reads the campaign, sends the change only if nothing moved in between, and reads the result back. No MCP tool can approve, and writes stay off until you turn them on.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/recordings/REC-4-light-static.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/recordings/REC-4-dark.svg">
+  <img src="docs/assets/recordings/REC-4-light.svg" width="838" alt="Claude Code finds the Mossy Riddle campaign to pause, proposes it, and the session ends on MIA's review card, where the owner approves with the password again.">
+</picture>
+
+How it is enforced: [approval engine](docs/writes/approval-engine.md) · [guardrails](docs/writes/guardrails.md).
+
+## Does it remember what we found?
+
+Yes. Each project has a memory in Markdown that your agent writes and reads: what the app is for, data quirks, your conventions and dated decisions with their reasons. The next conversation starts with a short brief, so your agent picks up where you stopped. Notes hold findings, not figures; every edit is a revision you can compare and revert; a project's memory exports as an Obsidian vault. [Project memory](docs/memory.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/memory-dark.svg">
+  <img src="docs/assets/readme/memory.svg" width="400" alt="Project memory: a decision saved as a note in one conversation, approved on MIA's Memory page, read back by the agent in the next conversation.">
+</picture>
+
+## What does it connect to?
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/sources-dark.svg">
+  <img src="docs/assets/readme/sources.svg" width="400" alt="The sources MIA reads, grouped as ads, revenue, stores, analytics, ad revenue and attribution; ECB exchange rates are built in.">
+</picture>
+
+- **Ads:** Google Ads, Meta Ads, Apple Ads, TikTok Ads
+- **Revenue:** RevenueCat, Adapty, Superwall
+- **Stores:** App Store Connect, Google Play
+- **Analytics:** GA4 (Firebase Analytics), Firebase raw events (BigQuery)
+- **Ad revenue:** AdMob, AppLovin MAX
+- **Attribution (MMPs):** AppsFlyer, Adjust, Tenjin
+
+Checked on a real account: RevenueCat, App Store Connect, Google Play, GA4 (Firebase Analytics), Google Ads, Apple Ads, AppLovin MAX.
+
+Docs-verified (built against each vendor's API documentation, not yet run on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery).
+
+Plus ECB exchange rates for currency conversion, and your GitHub repositories, read-only: file tree, search, file contents and commit log. Setup and limits per source: [source catalog](docs/connectors/README.md).
+
+## How does it work?
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.svg">
+  <img src="docs/assets/readme/how-it-works.svg" width="400" alt="How MIA works: your sources, MIA on your server, one MCP server, your agent, and you approving each ad change on MIA's own page.">
+</picture>
+
+- **MIA collects.** Connectors pull each source on its schedule. Every pull is kept as a write-once file, and a versioned DuckDB + Parquet store keeps the history, so "as it was last Tuesday" is one query. Apps, subscriptions and campaigns are linked only by IDs the sources report.
+- **Your agent analyzes.** One MCP server gives it read-only SQL in a sandbox, a catalog of what each table means, your repositories and the project memory. Every result names its tables and when each source was last pulled.
+- **You decide.** Nothing changes in an ad account until you approve it.
+
+Details: [architecture](docs/architecture/overview.md) · [storage](docs/data/storage.md) · [MCP tools](docs/mcp/tools.md).
+
+## Where does my data go?
+
+- **Two volumes on your machine:** `mia-data` for everything MIA collects, `mia-keys` for the key that encrypts your saved keys (with compose, the key file `mia_master_key`).
+- **No telemetry.** Each connector reaches only its own source's API domains. One update check to `api.github.com` is opt-in and off by default.
+- **Repositories:** MIA only reads the repository, never pushes, with a fine-grained GitHub token that can read contents.
+- **Keys** are typed on MIA's own page, encrypted at rest and never shown again.
+- **Memory history:** the retention rule keeps every revision of the last 365 days and the newest 50 of each note; no job applies it yet, so today every revision stays.
+- **Your agent's model provider sees what your agent reads**, as with any tool you connect.
+
+The full list: [security model](docs/security-model.md#where-does-my-data-go).
+
+## Alternatives
+
+*As of December 2026. Sources and corrections: [MIA and its alternatives](docs/alternatives.md).*
+
+| | Runs on your server | Store, revenue and ads in one SQL query | Keeps its own history ("as of") | Reads your repo | Per-project agent memory |
+|---|---|---|---|---|---|
+| **MIA** | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Vendor MCP servers | partial | — one source each | — | — | — |
+| Hosted marketing-data MCPs | — | partial | not stated | — | — |
+| Hosted app-data MCPs | — | partial, no SQL | partial | — | — |
+| PostHog Cloud warehouse + MCP | — | ✓ | partial | — | — |
+
+We found no other tool that combines these five:
+
+- Runs on your server
+- Store, revenue and ads in one SQL query
+- Keeps its own history ("as of")
+- Reads your repo
+- Per-project agent memory
+
+Where MIA is weaker: setup is a container, not a URL; data syncs on each source's schedule, not live; per-vendor actions are shallow; one owner, no team roles.
+
+## FAQ
+
+Licence, the demo data, why two sources report different numbers and more: [FAQ](docs/faq.md).
 
 ## Contributing
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) (the connector guide is there) and the [Code of Conduct](CODE_OF_CONDUCT.md). Contributions require signing a CLA.
-- Security issues: never in a public issue, see [SECURITY.md](SECURITY.md).
-- Changes per release: [CHANGELOG.md](CHANGELOG.md).
-- Agents and maintainers start with [AGENTS.md](AGENTS.md); the documentation map is [docs/README.md](docs/README.md). Plan and status: [TODO.md](TODO.md); log: [RUNLOG.md](RUNLOG.md). Every gate runs through `infra/scripts/gate <command>` ([commands](docs/development/commands.md)).
+Read [CONTRIBUTING.md](CONTRIBUTING.md), which holds the connector guide and the project's plan and log, and the [Code of Conduct](CODE_OF_CONDUCT.md). Contributions need a signed CLA. Report security issues privately: [SECURITY.md](SECURITY.md). Changes per release: [CHANGELOG.md](CHANGELOG.md). Documentation map: [docs/README.md](docs/README.md).
 
 ## License
 

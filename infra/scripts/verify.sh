@@ -38,7 +38,7 @@ q_name=(); q_cmd=(); q_lane=()
 lane_of() {
   case $1 in
     lang:check|spdx:check|docs:check|blueprint:check|invariants:check|metrics:guard|catalog:check|instructions:lint|\
-    deprecations:check|container:check|media:check) echo static ;;  # cheap read-only checks: one lane
+    deprecations:check|container:check|media:check|readme:truth) echo static ;;  # cheap read-only checks: one lane
     secrets:test|image:size) echo docker ;;            # gitleaks may run as a container; image:size builds one
     "panel "*|deps:check) echo panel ;;                # panel/node_modules (installed first) and panel/dist
     *) echo "${1//[^a-zA-Z0-9]/_}" ;;
@@ -211,6 +211,9 @@ case "$mode" in
     # P25.01 (ADR-0061): README and landing media, their generators, the brand tokens, the panel and the demo.
     changed_has '^(docs/assets/|README\.md|site/src/content/docs/index\.mdx|site/(public/)?recordings/|infra/scripts/(session_recording|readme_hero|readme_figures|video|media|brand_build|forbidden_names)\.py|infra/scripts/forbidden-names|panel/src/|backend/mia/demo/)' \
       && run "media:check" $G media:check
+    # P25.06 (ADR-0061 G-TRUTH): the README, its claims file and the sources its rules count or read.
+    changed_has '^(README\.md|CHANGELOG\.md|docs/assets/(readme-claims|media)\.json|docs/assets/brand/trademarks\.md|docs/assets/recordings/REC-[0-9]+\.json|docs/mcp/tool-schemas\.md|docs/research/public-readiness-2026-12/readme-draft\.md|backend/pyproject\.toml|backend/mia/memory/budget\.py|backend/mia/connectors/(registry\.py|[^/]+/connector\.yaml)|infra/scripts/(readme_truth|doc_claims|test_install_paths)\.py)' \
+      && run "readme:truth" $G readme:truth
     # P22 root cause: a test or fixture that spells a demo app name passed K1 (the task's own tests only) and turned
     # K2 red; a change under the name guard's caller roots, or to the name constants, runs that guard in K1.
     [ -f backend/pyproject.toml ] && changed_has '^(backend/(tests/|mia/demo/identity\.py)|panel/(src|e2e)/|infra/smoke/)' \
@@ -264,6 +267,7 @@ case "$mode" in
     else skip "panel (not present yet)"; fi
     run "site:check" $G site:check
     run "media:check" $G media:check --strict
+    run "readme:truth" $G readme:truth
     run "deps:check" $G deps:check
     run_queue
     if [ -f backend/pyproject.toml ]; then

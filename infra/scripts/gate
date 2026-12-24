@@ -69,6 +69,7 @@ case "$name" in
   image:size)       exec python3 infra/scripts/image_size.py "$@" ;;
   site:check)       exec python3 infra/scripts/site_check.py "$@" ;;
   media:check)      exec python3 infra/scripts/media.py --check "$@" ;;
+  readme:truth)     exec python3 infra/scripts/readme_truth.py "$@" ;;
   gates:test)       fail=0
                     for t in infra/scripts/test_*.py; do python3 "$t" || fail=1; done
                     exit $fail ;;

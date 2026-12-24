@@ -1,7 +1,7 @@
 {
  "format": "mia-claims",
  "version": 1,
- "_doc": "P25.05 (P25.06 adds README.md): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page.",
+ "_doc": "P25.05, README.md since P25.06 (readme:truth, infra/scripts/readme_truth.py): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page.",
  "claims": [
   {
    "page": "docs/quickstart.md",
@@ -132,6 +132,73 @@
    ],
    "source": "file:LICENSE:540",
    "note": "AGPL-3.0 section 13, Remote Network Interaction"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "16"
+   ],
+   "source": "count:sources",
+   "note": "the registry's connectors without reference data (ECB exchange rates)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "7"
+   ],
+   "source": "count:sources-account",
+   "note": "sources whose connector.yaml says verification: account"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "9"
+   ],
+   "source": "count:sources-docs",
+   "note": "sources whose connector.yaml says verification: docs"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2",
+    "10"
+   ],
+   "source": "file:docs/operations/deployment.md:82",
+   "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "501,953",
+    "167,318",
+    "2026-12-24"
+   ],
+   "source": "file:docs/mcp/tool-schemas.md:7",
+   "note": "the measured tools/list size (P21.06), kept equal to the live list by mcp:parity"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "365"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_DAYS",
+   "note": "revisions of the last 365 days are kept"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "50"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_NEWEST",
+   "note": "the newest 50 revisions per note are kept"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2026"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/alternatives.md:4",
+   "note": "the research date of the comparison: December 2026"
   }
  ]
 }

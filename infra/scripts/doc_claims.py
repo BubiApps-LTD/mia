@@ -12,9 +12,12 @@ Sources (each value must be found in its source, or the claim is stale):
   recording:<ID>               a session recording of docs/assets/media.json; the value appears in its transcript
   file:<path>[:<a>[-<b>]]      a file (or its lines a..b, 1-based); the value appears there
   test:<path>[:<a>[-<b>]]      the same, for a test that pins the value
+  count:<name>                 a count of the code (P25.06): `sources` (the connectors of the registry without
+                               reference data), `sources-account` and `sources-docs` (their verification split in
+                               connector.yaml), counted by readme_truth.connector_counts
 
 A "number" is a run of digits (with `,` or `.` groups) or an ISO date, in prose: fenced code, code spans, HTML
-comments and tags, link targets, ordered-list markers and the `> Last updated` / `> Source` header lines are not prose; a run glued to
+comments and tags, link targets, ordered-list markers, the step number of a heading (`### 2. Connect`) and the `> Last updated` / `> Source` header lines are not prose; a run glued to
 a letter, `-`, `.` or `/` on either side (`REC-2`, `GA4`, `P25.05`, `AGPL-3.0`) is a name, not a number.
 Every number of a checked page must be a value of a claim for that page, and every claim value must appear on
 its page. Usage: doc_claims.py [--root .]   Exit: 0 clean · 1 problem
@@ -40,6 +43,7 @@ def prose(text):
     text = re.sub(r'`[^`\n]*`', '', text)
     text = re.sub(r'\]\([^)\s]*(?:\s+"[^"]*")?\)', ']', text)
     text = re.sub(r'^([>\s]*)\d+\.(?=\s)', r'\1', text, flags=re.M)  # ordered-list markers
+    text = re.sub(r'^(#{1,6} )\d+\.(?=\s)', r'\1', text, flags=re.M)  # step numbers of headings
     return re.sub(r'<[^>\n]+>', '', text)
 
 
@@ -136,7 +140,15 @@ def source_problems(root, claim):
             lines = lines[int(a) - 1:int(b or a)]
         text = '\n'.join(lines)
         return [f'{where}: {v} is not in {ref}' for v in values if not _present(v, text)]
-    return [f'{where}: unknown source kind {kind!r} (constant, recording, file, test)']
+    if kind == 'count':
+        import readme_truth
+        counts = readme_truth.connector_counts(root)
+        key = {'sources': 'sources', 'sources-account': 'account', 'sources-docs': 'docs'}.get(ref)
+        if key is None:
+            return [f'{where}: unknown count {ref!r} (sources, sources-account, sources-docs)']
+        return [f'{where}: {v} is not the count {ref} = {counts[key]}' for v in values
+                if not v.isdigit() or int(v) != counts[key]]
+    return [f'{where}: unknown source kind {kind!r} (constant, recording, file, test, count)']
 
 
 def load(root):
