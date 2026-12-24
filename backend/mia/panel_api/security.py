@@ -18,6 +18,7 @@
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import struct
 import threading
@@ -69,6 +70,10 @@ PASSWORD_LENGTH_RECORD: Final = "panel.password.length"  # noqa: S105 - a vault 
 """The admin password's length (P24.13), so a rejection note is checked against the hash only at spans of
 that length. A labelled value, never a bare number: every vault value is also matched by the redactor."""
 _LENGTH_LABEL: Final = "mia-panel-password-length:"
+UNKNOWN_LENGTH_WINDOWS: Final = 96
+"""The most word windows a note is checked at while the password's length is unknown (P24.44): each costs
+one Argon2id check, so a note with more is refused (:class:`PasswordCheckTooLongError`) until the next sign-in
+stores the length."""
 _CSRF_CONTEXT: Final = b"mia-panel-csrf"
 _SEEN_RESOLUTION: Final = timedelta(minutes=1)  # last_seen_at is written at most once a minute
 _USER_AGENT_MAX: Final = 200
@@ -79,6 +84,11 @@ _HASHER: Final = PasswordHasher()
 
 class AuthError(ValueError):
     """A refused auth request; the message is safe to show (it never echoes a password or code)."""
+
+
+class PasswordCheckTooLongError(ValueError):
+    """A note has more word windows than :data:`UNKNOWN_LENGTH_WINDOWS` while the password's length is
+    unknown (P24.44), so it cannot be checked for the panel password in reasonable time."""
 
 
 def _iso(moment: datetime) -> str:
@@ -113,24 +123,41 @@ def _bounded(text: str, start: int, end: int) -> bool:
     )
 
 
+def _trimmed(span: str) -> str:
+    """``span`` without the punctuation and symbols at either end ("staple," -> "staple")."""
+    start, end = 0, len(span)
+    while start < end and not span[start].isalnum():
+        start += 1
+    while end > start and not span[end - 1].isalnum():
+        end -= 1
+    return span[start:end]
+
+
 def password_candidates(text: str, length: int | None) -> list[str]:
     """The spans of ``text`` a pasted password could be (P24.13), each once, in order.
 
     With the password's ``length`` known: every word-bounded span of exactly that length, so a word-based
     password inside a sentence ("my password is correct horse battery staple, sorry") is one candidate.
-    Without it (a password set before P24.13 and not checked since): the whole text, each line and each
-    word. Spans outside the password policy's lengths are left out."""
+    Without it (a password set before P24.13 and not checked since): every window of whole
+    whitespace-separated words as typed (P24.44), which covers the whole text and each line, and each
+    window again without the punctuation at its ends. Spans outside the password policy's lengths are
+    left out."""
     found: dict[str, None] = {}
     if length is not None:
         if PASSWORD_MIN <= length <= PASSWORD_MAX:
             for start in range(len(text) - length + 1):
                 if _bounded(text, start, start + length):
                     found.setdefault(text[start : start + length])
-    else:
-        for span in (text, *text.split("\n"), *text.split()):
-            span = span.strip()
-            if PASSWORD_MIN <= len(span) <= PASSWORD_MAX:
-                found.setdefault(span)
+        return list(found)
+    words = [(match.start(), match.end()) for match in re.finditer(r"\S+", text)]
+    for first, (start, _) in enumerate(words):
+        for _, end in words[first:]:
+            span = text[start:end]
+            if len(span) > PASSWORD_MAX:
+                break
+            for candidate in (span, _trimmed(span)):
+                if PASSWORD_MIN <= len(candidate) <= PASSWORD_MAX:
+                    found.setdefault(candidate)
     return list(found)
 
 
@@ -398,12 +425,19 @@ class PanelAuth:
     def text_holds_password(self, text: str) -> bool:
         """Whether ``text`` holds the admin password (P24.13): its candidate spans are checked against the
         Argon2id hash. The password matches no credential shape, so a rejection note that ``actions_get``
-        returns to read tokens is refused this way. Never logs or returns the span."""
+        returns to read tokens is refused this way. Never logs or returns the span.
+
+        Raises :class:`PasswordCheckTooLongError` when the length is unknown and the note has more than
+        :data:`UNKNOWN_LENGTH_WINDOWS` word windows (P24.44)."""
         admin = self._admin()
         if admin is None or not text:
             return False
         stored = str(admin["password_hash"])
-        for candidate in password_candidates(text, self._password_length()):
+        length = self._password_length()
+        candidates = password_candidates(text, length)
+        if length is None and len(candidates) > UNKNOWN_LENGTH_WINDOWS:
+            raise PasswordCheckTooLongError("too many word windows to check while the length is unknown")
+        for candidate in candidates:
             try:
                 if _HASHER.verify(stored, candidate):
                     return True

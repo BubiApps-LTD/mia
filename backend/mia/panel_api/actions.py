@@ -46,7 +46,7 @@ from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalServic
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.manage.guardrails import WriteSettings, write_settings
 from mia.panel_api.auth import reauthenticate, require_session
-from mia.panel_api.security import PASSWORD_MAX, PanelAuth, PanelSession
+from mia.panel_api.security import PASSWORD_MAX, PanelAuth, PanelSession, PasswordCheckTooLongError
 from mia.state.demo import demo_connections
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import action_proposals, mcp_tokens, oauth_clients, oauth_grants
@@ -54,6 +54,7 @@ from mia.warehouse.catalog import table_title
 
 __all__ = [
     "APPROVE_ALL_MAX",
+    "REJECT_TEXT_UNCHECKED",
     "ActionEvent",
     "ActionOutcome",
     "ActionReview",
@@ -65,6 +66,12 @@ __all__ = [
 ]
 
 APPROVE_ALL_MAX: Final = 10
+REJECT_TEXT_UNCHECKED: Final = (
+    "this rejection text is too long to check for the panel password in this session: "
+    "shorten it to a few words, or sign out, sign in again and reject"
+)
+"""P24.44: a session from before the password length was kept checks every word window of the note
+against the hash, so a long note is refused until the next sign-in stores the length."""
 """Approve all covers at most this many actions (docs/writes/approval-engine.md)."""
 PANEL_TOKEN: Final = "panel"  # noqa: S105 - a proposer ID, not a secret
 """The proposer of undo proposals: not an MCP token, so no agent can replay or cancel them."""
@@ -356,7 +363,13 @@ def refuse_panel_password(request: Request, reason: str | None) -> None:
     the note to read tokens. Checked before anything changes or a single-use link is spent."""
     auth = getattr(request.app.state, "panel_auth", None)
     text = reason.strip() if isinstance(reason, str) else ""
-    if isinstance(auth, PanelAuth) and text and auth.text_holds_password(text):
+    if not isinstance(auth, PanelAuth) or not text:
+        return
+    try:
+        holds = auth.text_holds_password(text)
+    except PasswordCheckTooLongError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, REJECT_TEXT_UNCHECKED) from None
+    if holds:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, REJECT_TEXT_REFUSED)
 
 

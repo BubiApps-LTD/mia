@@ -4,8 +4,9 @@
 
 The password is stored only as an Argon2id hash and matches no credential shape, so ``PanelAuth`` checks
 the note's word-bounded spans against the hash: only spans of the password's length (kept in the vault on
-every set, change and successful check), or, before the length is known, the whole note, each line and
-each word.
+every set, change and successful check), or, before the length is known, every window of whole words
+(P24.44), each also without the punctuation at its ends; a note with more windows than
+``UNKNOWN_LENGTH_WINDOWS`` is refused with ``PasswordCheckTooLongError`` until the next sign-in.
 """
 
 from pathlib import Path
@@ -13,7 +14,14 @@ from pathlib import Path
 import pytest
 
 from mia import cli
-from mia.panel_api.security import PASSWORD_LENGTH_RECORD, PanelAuth, reset_admin_password
+from mia.panel_api.security import (
+    PASSWORD_LENGTH_RECORD,
+    UNKNOWN_LENGTH_WINDOWS,
+    PanelAuth,
+    PasswordCheckTooLongError,
+    password_candidates,
+    reset_admin_password,
+)
 from mia.state import open_state, state_path
 from mia.vault import load_master_key
 
@@ -97,3 +105,62 @@ def test_the_length_record_never_holds_the_password(auth: PanelAuth) -> None:
     stored = auth._vault.get(PASSWORD_LENGTH_RECORD).reveal()
     assert WORDS not in stored
     assert stored.endswith(str(len(WORDS)))
+
+
+# --- P24.44: before the length is known, every word window is checked -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        f"oops, my password is {WORDS}, sorry",
+        f"pw: {WORDS}.",
+        f"first line {WORDS}\nlast line",
+        f"(\u201c{WORDS}\u201d) Budget zu hoch \u2014 \u4fa1\u683c",
+        f"Kampagne\n{WORDS}! stays",
+    ],
+)
+def test_without_a_known_length_a_multi_word_password_inside_the_note_is_found(
+    auth: PanelAuth, note: str
+) -> None:
+    """A session from before P24.13: the length record is missing, so the note's word windows are checked."""
+    auth.set_initial_password(WORDS)
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    assert auth.text_holds_password(note)
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Budget too high this week",
+        "too high: correct horse battery",
+        "correct horse battery staples now",
+        "Xcorrect horse battery staple",
+    ],
+)
+def test_without_a_known_length_a_note_without_the_password_passes(auth: PanelAuth, note: str) -> None:
+    auth.set_initial_password(WORDS)
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    assert not auth.text_holds_password(note)
+
+
+def test_the_word_windows_keep_the_note_s_own_spacing_and_stay_inside_the_policy() -> None:
+    found = password_candidates("pw: a  bc\tdefgh, ok", None)
+    assert "a  bc\tdefgh" in found  # the text between the words as typed
+    assert "a  bc\tdefgh," in found
+    assert "pw: a  bc\tdefgh, ok" in found
+    assert all(8 <= len(span) <= 1024 for span in found)
+    assert len(found) == len(set(found))
+
+
+def test_without_a_known_length_a_note_with_too_many_windows_is_refused(auth: PanelAuth) -> None:
+    """Every window costs one Argon2id check, so a long note waits for the next sign-in (which stores the
+    length) instead of being saved unchecked."""
+    auth.set_initial_password(WORDS)
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    long_note = " ".join(f"word{i}" for i in range(40))
+    assert len(password_candidates(long_note, None)) > UNKNOWN_LENGTH_WINDOWS
+    with pytest.raises(PasswordCheckTooLongError):
+        auth.text_holds_password(long_note)
+    assert auth.check_password(WORDS) is not None  # a sign-in stores the length again
+    assert not auth.text_holds_password(long_note)

@@ -32,7 +32,13 @@ from mia.actions.store import ProposalStore
 from mia.app import create_app
 from mia.manage import guardrails as manage_guardrails
 from mia.panel_api import actions as panel_actions
-from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
+from mia.panel_api.security import (
+    CSRF_HEADER,
+    PASSWORD_LENGTH_RECORD,
+    SESSION_COOKIE,
+    csrf_token,
+    totp_code,
+)
 from mia.state.human_links import HumanLinkStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
@@ -953,6 +959,32 @@ async def test_the_reject_route_refuses_the_panel_password_in_the_note(panel: Pa
     assert (
         panel.post(path, {"reason_code": "other", "reason": "correct horse, wrong budget"}).status_code == 200
     )
+
+
+async def test_a_session_from_before_the_length_record_refuses_a_multi_word_password(panel: Panel) -> None:
+    """P24.44: with no stored password length (a session from before P24.13), every word window of the
+    note is checked, so a password inside a sentence is refused; a note with too many windows to check is
+    refused too (REJECT_TEXT_UNCHECKED), and a short plain note still rejects."""
+    auth = panel.client.app.state.panel_auth  # type: ignore[attr-defined]
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    proposal = await panel.propose(PAUSE_C1)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    path = f"/api/actions/{action_id}/reject"
+    refused = panel.post(path, {"reason_code": "other", "reason": f"oops, my password is {PASSWORD}, sorry"})
+    assert refused.status_code == 422
+    assert PASSWORD not in refused.text
+    long_note = " ".join(f"word{i}" for i in range(40))
+    unchecked = panel.post(path, {"reason_code": "other", "reason": long_note})
+    assert unchecked.status_code == 422
+    assert unchecked.json()["detail"] == panel_actions.REJECT_TEXT_UNCHECKED
+    assert panel.status(action_id) == "pending_approval"
+    with panel.engine.connect() as conn:
+        trail = conn.execute(
+            select(action_events.c.detail).where(action_events.c.action_id == action_id)
+        ).all()
+    assert all(PASSWORD not in (row.detail or "") for row in trail)
+    plain = {"reason_code": "other", "reason": "correct horse, wrong budget"}
+    assert panel.post(path, plain).status_code == 200
 
 
 # --- P24.49: per-field outcomes and the outcome kind -------------------------------------------------------
