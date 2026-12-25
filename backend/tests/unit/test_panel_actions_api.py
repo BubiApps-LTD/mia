@@ -987,6 +987,21 @@ async def test_a_session_from_before_the_length_record_refuses_a_multi_word_pass
     assert panel.post(path, plain).status_code == 200
 
 
+async def test_a_session_from_before_the_length_record_rejects_an_ordinary_punctuated_note(
+    panel: Panel,
+) -> None:
+    """P24.92: the P24.71 end-trimmed variants no longer push an ordinary note over the window limit, so
+    an eleven-word note with brackets, quotes and ``?!`` rejects instead of answering
+    REJECT_TEXT_UNCHECKED."""
+    auth = panel.client.app.state.panel_auth  # type: ignore[attr-defined]
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    proposal = await panel.propose(PAUSE_C1)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    note = 'Too costly; ROAS fell (week 3) - "pause" it now, ok?!'
+    answer = panel.post(f"/api/actions/{action_id}/reject", {"reason_code": "other", "reason": note})
+    assert answer.status_code == 200, answer.text
+
+
 # --- P24.49: per-field outcomes and the outcome kind -------------------------------------------------------
 
 

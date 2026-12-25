@@ -44,13 +44,17 @@ __all__ = [
     "SESSION_COOKIE",
     "SESSION_IDLE",
     "SESSION_LIFETIME",
+    "UNKNOWN_LENGTH_CANDIDATES",
+    "UNKNOWN_LENGTH_WINDOWS",
     "AuthError",
     "LoginRateLimiter",
     "PanelAuth",
     "PanelSession",
     "csrf_token",
+    "password_candidates",
     "reset_admin_password",
     "totp_code",
+    "word_window_count",
 ]
 
 SESSION_COOKIE: Final = "mia_session"
@@ -71,9 +75,13 @@ PASSWORD_LENGTH_RECORD: Final = "panel.password.length"  # noqa: S105 - a vault 
 that length. A labelled value, never a bare number: every vault value is also matched by the redactor."""
 _LENGTH_LABEL: Final = "mia-panel-password-length:"
 UNKNOWN_LENGTH_WINDOWS: Final = 96
-"""The most word windows a note is checked at while the password's length is unknown (P24.44): each costs
-one Argon2id check, so a note with more is refused (:class:`PasswordCheckTooLongError`) until the next sign-in
-stores the length."""
+"""The most word windows a note is checked at while the password's length is unknown (P24.44): each window,
+counted as typed (:func:`word_window_count`), costs at least one Argon2id check, so a note with more is
+refused (:class:`PasswordCheckTooLongError`) until the next sign-in stores the length. The P24.71 end-trimmed
+variants do not count here (P24.92), so they never push an ordinary note over it."""
+UNKNOWN_LENGTH_CANDIDATES: Final = 2 * UNKNOWN_LENGTH_WINDOWS
+"""The most spans, end-trimmed variants included, a note is checked at while the length is unknown (P24.92):
+a bound on the Argon2id work for notes with long punctuation runs at the ends of their words."""
 _CSRF_CONTEXT: Final = b"mia-panel-csrf"
 _SEEN_RESOLUTION: Final = timedelta(minutes=1)  # last_seen_at is written at most once a minute
 _USER_AGENT_MAX: Final = 200
@@ -123,19 +131,47 @@ def _bounded(text: str, start: int, end: int) -> bool:
     )
 
 
+def _cuttable(char: str) -> bool:
+    return not char.isalnum() and not char.isspace()
+
+
 def _end_variants(span: str) -> list[str]:
     """``span`` with any part of the punctuation and symbols at either end cut off ("staple!," -> "staple!,",
     "staple!", "staple"), so a password that itself ends (or starts) in punctuation is still a variant when
-    the note adds more after it (P24.71)."""
+    the note adds more after it (P24.71). A cut stops at whitespace (P24.92): a word window as typed never
+    starts or ends with a space, so a variant that does ("(week 3) -" -> "(week 3) ") is never it."""
     lead = 0
-    while lead < len(span) and not span[lead].isalnum():
+    while lead < len(span) and _cuttable(span[lead]):
         lead += 1
     if lead == len(span):
         return [span]
     tail = len(span)
-    while not span[tail - 1].isalnum():
+    while _cuttable(span[tail - 1]):
         tail -= 1
-    return [span[start:end] for start in range(lead + 1) for end in range(len(span), tail - 1, -1)]
+    if span[lead].isspace():  # the first word is all punctuation: keep it
+        lead = 0
+    if span[tail - 1].isspace():  # so is the last word
+        tail = len(span)
+    starts, ends = range(lead + 1), range(len(span), tail - 1, -1)
+    return [span[start:end] for start in starts for end in ends]
+
+
+def _words(text: str) -> list[tuple[int, int]]:
+    return [(match.start(), match.end()) for match in re.finditer(r"\S+", text)]
+
+
+def word_window_count(text: str) -> int:
+    """How many distinct windows of whole whitespace-separated words, as typed and inside the password
+    policy's lengths, ``text`` has (P24.44): what :data:`UNKNOWN_LENGTH_WINDOWS` limits (P24.92)."""
+    words = _words(text)
+    found: set[str] = set()
+    for first, (start, _) in enumerate(words):
+        for _, end in words[first:]:
+            if end - start > PASSWORD_MAX:
+                break
+            if end - start >= PASSWORD_MIN:
+                found.add(text[start:end])
+    return len(found)
 
 
 def password_candidates(text: str, length: int | None) -> list[str]:
@@ -154,7 +190,7 @@ def password_candidates(text: str, length: int | None) -> list[str]:
                 if _bounded(text, start, start + length):
                     found.setdefault(text[start : start + length])
         return list(found)
-    words = [(match.start(), match.end()) for match in re.finditer(r"\S+", text)]
+    words = _words(text)
     for first, (start, _) in enumerate(words):
         for _, end in words[first:]:
             span = text[start:end]
@@ -433,14 +469,17 @@ class PanelAuth:
         returns to read tokens is refused this way. Never logs or returns the span.
 
         Raises :class:`PasswordCheckTooLongError` when the length is unknown and the note has more than
-        :data:`UNKNOWN_LENGTH_WINDOWS` word windows (P24.44)."""
+        :data:`UNKNOWN_LENGTH_WINDOWS` word windows (P24.44) or more than
+        :data:`UNKNOWN_LENGTH_CANDIDATES` spans with their end-trimmed variants (P24.92)."""
         admin = self._admin()
         if admin is None or not text:
             return False
         stored = str(admin["password_hash"])
         length = self._password_length()
         candidates = password_candidates(text, length)
-        if length is None and len(candidates) > UNKNOWN_LENGTH_WINDOWS:
+        if length is None and (
+            word_window_count(text) > UNKNOWN_LENGTH_WINDOWS or len(candidates) > UNKNOWN_LENGTH_CANDIDATES
+        ):
             raise PasswordCheckTooLongError("too many word windows to check while the length is unknown")
         for candidate in candidates:
             try:

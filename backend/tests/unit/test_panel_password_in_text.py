@@ -16,11 +16,13 @@ import pytest
 from mia import cli
 from mia.panel_api.security import (
     PASSWORD_LENGTH_RECORD,
+    UNKNOWN_LENGTH_CANDIDATES,
     UNKNOWN_LENGTH_WINDOWS,
     PanelAuth,
     PasswordCheckTooLongError,
     password_candidates,
     reset_admin_password,
+    word_window_count,
 )
 from mia.state import open_state, state_path
 from mia.vault import load_master_key
@@ -159,7 +161,7 @@ def test_without_a_known_length_a_note_with_too_many_windows_is_refused(auth: Pa
     auth.set_initial_password(WORDS)
     assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
     long_note = " ".join(f"word{i}" for i in range(40))
-    assert len(password_candidates(long_note, None)) > UNKNOWN_LENGTH_WINDOWS
+    assert word_window_count(long_note) > UNKNOWN_LENGTH_WINDOWS
     with pytest.raises(PasswordCheckTooLongError):
         auth.text_holds_password(long_note)
     assert auth.check_password(WORDS) is not None  # a sign-in stores the length again
@@ -199,3 +201,47 @@ def test_without_a_known_length_the_bang_password_is_not_found_where_it_is_not()
     assert WORDS in found
     assert len(found) == len(set(found))
     assert BANG not in password_candidates(f"{WORDS}, sorry", None)
+
+
+# --- P24.92: the end-trimmed variants do not push an ordinary note over the window limit -------------------
+
+ORDINARY = 'Too costly; ROAS fell (week 3) - "pause" it now, ok?!'
+
+
+def test_without_a_known_length_an_ordinary_punctuated_note_is_checked_not_refused(auth: PanelAuth) -> None:
+    """The limit counts word windows (each window as typed), not the P24.71 end-trimmed variants, so an
+    ordinary eleven-word note with brackets, quotes and ``?!`` is checked instead of refused."""
+    auth.set_initial_password(BANG)
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    assert word_window_count(ORDINARY) <= UNKNOWN_LENGTH_WINDOWS
+    assert not auth.text_holds_password(ORDINARY)
+    assert auth.text_holds_password(f"ROAS fell (week 3) - {BANG}, ok?!")
+
+
+def test_the_p24_71_variants_of_an_ordinary_note_are_kept() -> None:
+    found = password_candidates(ORDINARY, None)
+    assert "it now, ok?" in found  # the note's "!" cut, its "?" kept
+    assert '(week 3) - "pause' in found
+    assert 'week 3) - "pause"' in found
+    assert len(found) <= UNKNOWN_LENGTH_CANDIDATES
+
+
+def test_no_variant_starts_or_ends_with_whitespace() -> None:
+    """Cutting punctuation stops at a space: a window as typed never has one at its ends, so a trimmed
+    variant that does (" \"pause\"", "week 3) ") cannot be the password and only costs a check."""
+    found = password_candidates(ORDINARY, None)
+    assert all(span == span.strip() for span in found)
+    assert ' "pause"' not in found
+    assert "(week 3) " not in found
+
+
+def test_without_a_known_length_a_note_with_too_many_variants_is_refused(auth: PanelAuth) -> None:
+    """Few windows but long punctuation runs at their ends: the variants are capped too, so the Argon2id
+    work stays bounded."""
+    auth.set_initial_password(WORDS)
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    note = "(" * 20 + "budget" + "!" * 20
+    assert word_window_count(note) <= UNKNOWN_LENGTH_WINDOWS
+    assert len(password_candidates(note, None)) > UNKNOWN_LENGTH_CANDIDATES
+    with pytest.raises(PasswordCheckTooLongError):
+        auth.text_holds_password(note)
