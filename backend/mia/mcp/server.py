@@ -131,7 +131,7 @@ from mia.mcp.connection_tools import ConnectionToolService, register_connection_
 from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.guide import register_guide
-from mia.mcp.human_tools import HumanStepService, no_propose_refusal, register_human_tools
+from mia.mcp.human_tools import HumanStepService, no_propose_refusal, page_origin, register_human_tools
 from mia.mcp.memory_tools import MemoryToolService, register_memory_tools
 from mia.mcp.memory_write_tools import MemoryWriteToolService, register_memory_write_tools
 from mia.mcp.project_tools import ProjectToolService, register_project_tools
@@ -152,7 +152,6 @@ from mia.mcp.tokens import (
     MiaAccessToken,
     endpoint_url,
     local_endpoint,
-    local_origin,
 )
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
@@ -283,7 +282,7 @@ class MiaMCPServer(MCPServer):
         elif token is not None and name in TOOL_SCOPES and not Caller.of(token).may_call(name):
             # P25.22: a tool the token is not listed answers the scope refusal before its arguments are read,
             # the same text as the step-up 403 (ScopeStepUp) and the tool's own check
-            denied = scope_refusal(self, Caller.of(token), name)
+            denied = await anyio.to_thread.run_sync(scope_refusal, self, Caller.of(token), name)
             await self._audit(name, audited, token_id, started, None, denied)
             raise ToolError(denied)
         tool = self._tool_manager.get_tool(name)
@@ -640,10 +639,12 @@ def step_up_body(needed: str, message: str) -> dict[str, Any]:
 
 def scope_refusal(server: MCPServer, caller: Caller, tool: str) -> str:
     """The refusal text of a call ``caller`` may not make (P25.22): the propose tools' human-page refusal
-    for a token without propose (P24.79), else ``Caller.require``'s text naming the missing scope."""
+    for a token without propose (P24.79), else ``Caller.require``'s text naming the missing scope. It reads
+    the public URL from ``state.sqlite`` (``page_origin``), so an async caller runs it in a thread."""
     needed = TOOL_SCOPES[tool]
     if needed == PROPOSE_SCOPE and not caller.bootstrap and not caller.has(needed):
-        return no_propose_refusal(tool, allowed_public_url(server) or local_origin())
+        source = server.state_engine if isinstance(server, MiaMCPServer) else None
+        return no_propose_refusal(tool, page_origin(source() if source is not None else None))
     try:
         caller.require(needed, tool=tool)
     except ReadError as exc:
@@ -706,7 +707,8 @@ class ScopeStepUp:
             return None
         # P24.79: a token without propose gets the human-page refusal the tool gives (public URL, else
         # loopback); any other the text naming the missing scope (P25.22: the same decision as tools/list)
-        return tool, needed, scope_refusal(self._server, caller, tool), user
+        message = await anyio.to_thread.run_sync(scope_refusal, self._server, caller, tool)
+        return tool, needed, message, user
 
 
 def mount_app(server: MCPServer, public_url: str | None = None) -> ASGIApp:

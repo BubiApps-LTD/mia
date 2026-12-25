@@ -91,7 +91,6 @@ from mia.mcp.human_tools import STEP_PAGES, no_propose_refusal, page_origin
 from mia.mcp.provenance import TableProvenance
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
-from mia.mcp.tokens import local_origin
 from mia.mcp.untrusted import escape, field_mark
 from mia.state.demo import demo_connections
 from mia.state.human_links import HumanLinkStore, LinkState
@@ -778,8 +777,7 @@ class ActionToolService:
 
     def _origin(self) -> str:
         """The panel origin the human pages of a refusal start on (``page_origin``; loopback before start)."""
-        engine = self._engine() if self._engine is not None else None
-        return page_origin(engine) if engine is not None else local_origin().rstrip("/")
+        return page_origin(self._engine() if self._engine is not None else None)
 
     def _proposer(self, caller: Caller, scope: str, tool: str | None = None) -> Proposer:
         if scope == PROPOSE_SCOPE and tool is not None and not caller.bootstrap and not caller.has(scope):

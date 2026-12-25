@@ -79,11 +79,13 @@ REQUESTS_UNTRUSTED: Final = (
 READ_SCOPE: Final = "read"
 
 
-def page_origin(engine: Engine) -> str:
+def page_origin(engine: Engine | None) -> str:
     """The origin every human-page link starts with: the public URL in Settings, else the loopback address
     ``MIA_LOCAL_URL`` names (ADR-0043: "public URL over HTTPS, or loopback"; S-09: plain http only on
-    loopback). Never a trailing slash (P20.02, P20.03)."""
-    return (public_url(engine) or local_origin()).rstrip("/")
+    loopback). ``None`` (the state is not open yet) gives the loopback address. Never a trailing slash
+    (P20.02, P20.03)."""
+    configured = public_url(engine) if engine is not None else None
+    return (configured or local_origin()).rstrip("/")
 
 
 NO_PROPOSE: Final = (

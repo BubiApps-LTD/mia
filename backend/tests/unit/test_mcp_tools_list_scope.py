@@ -37,6 +37,7 @@ from mia.mcp.tokens import (
 )
 from mia.mcp.tools import TOOL_SCOPES
 from mia.state import open_state, state_path
+from mia.state.settings import set_public_url
 
 ANALYST = preset_scopes("analyst")
 SETUP = preset_scopes("setup")
@@ -222,6 +223,31 @@ def test_an_unlisted_tool_answers_the_scope_refusal_never_unknown_tool(client: T
         text = anyio.run(_call_text, server, access, tool)
         assert f"this token has no {scope} scope" in text, (tool, text)
         assert "unknown tool" not in text.lower(), (tool, text)
+
+
+def test_the_propose_refusal_starts_at_the_page_origin_like_every_human_page(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P20.02: the step-up 403 and the tool error of a token without propose link the human pages on
+    ``page_origin``, the public URL in Settings, else the loopback address, not on the request allowlist."""
+    monkeypatch.delenv("MIA_LOCAL_URL", raising=False)
+    token = _token(client, ("read",))
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    server = client.app.state.mcp_server  # type: ignore[attr-defined]
+    access = anyio.run(StateTokenVerifier(lambda: engine).verify_token, token)
+    assert isinstance(access, MiaAccessToken)
+    for public in (None, "https://mia.example.test"):
+        set_public_url(engine, public)
+        origin = public or "http://127.0.0.1:8790"
+        call = {"name": "actions_propose", "arguments": {}}
+        stepped = _post(client, token, "tools/call", call, name="actions_propose")
+        assert stepped.status_code == 403, stepped.text
+        for text in (
+            stepped.json()["error"]["message"],
+            anyio.run(_call_text, server, access, "actions_propose"),
+        ):
+            assert f"{origin}/agents?section=connect&permissions=propose" in text, text
+            assert f"{origin}/actions/guardrails" in text, text
 
 
 async def _call_text(server: Any, access: MiaAccessToken, tool: str) -> str:
