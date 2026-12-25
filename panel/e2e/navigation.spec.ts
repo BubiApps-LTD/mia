@@ -261,6 +261,8 @@ const API: Record<string, unknown> = {
       },
     },
     update_check: { enabled: false },
+    // P24.85: the connection page reads a built-in source's off reason from the Outbound calls rows
+    outbound: [],
     about: {
       name: "MIA",
       version: "0.0.0-e2e",
