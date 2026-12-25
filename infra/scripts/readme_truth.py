@@ -21,7 +21,12 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
     with WSL2 are not tested yet, with a text claim backed by the "Not tested yet" line of
     docs/operations/deployment.md, and one line "Each source needs its own credential" that links the source
     catalog docs/connectors/README.md (P25.26);
-  - carries the trust-boundary sentence and its link (J-27), the `tools/list` size of docs/mcp/tool-schemas.md
+  - carries the trust-boundary sentence and its link (J-27) in a paragraph that names both halves of the fix, a
+    scoped token and a shell kept from the Docker socket (P25.27); in "Can my agent change my ads?" the paragraph
+    of "Only after you approve" states its condition (an agent shell that cannot run `docker` on the MIA host),
+    links the trust boundary and holds the engine's re-authentication sentence (reauthentication_sentence of
+    backend/mia/actions/guardrails.py, read without importing the backend), and "with your password" appears
+    nowhere (P25.27); the `tools/list` size of docs/mcp/tool-schemas.md
     and its `analyst` row (what that token hands a model, P25.22) in the paragraph that names a client other
     than Claude Code (J-28), the client line
     `docker exec mia agent-header` and never `docker exec mia mia agent-header` (J-33);
@@ -44,6 +49,7 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
 Usage: readme_truth.py [--root .]   Exit: 0 clean · 1 problem
 """
 import argparse
+import ast
 import json
 import os
 import re
@@ -167,12 +173,60 @@ def length_problems(text, draft_words=DRAFT_WORDS):
     return []
 
 
+TRUST_FIXES = ('scoped token', 'Docker socket')   # both halves of the fix (P25.27)
+
+
 def trust_problems(text):
     p = []
     if TRUST_SENTENCE not in _flat(text).lower():
         p.append(f'{README}: the trust-boundary sentence "{TRUST_SENTENCE}" is missing')
     if f'({TRUST_LINK})' not in text:
         p.append(f'{README}: must link the trust boundary ({TRUST_LINK})')
+    para = next((_flat(x) for x in _paragraphs(text) if TRUST_SENTENCE in _flat(x).lower()), None)
+    for fix in TRUST_FIXES if para is not None else ():
+        if fix not in para:
+            p.append(f'{README}: the trust-boundary paragraph must name "{fix}" (both halves of the fix, P25.27)')
+    return p
+
+
+GUARDRAILS = 'backend/mia/actions/guardrails.py'
+APPROVE = 'Only after you approve'
+CONDITION = 'cannot run `docker` on the MIA host'
+OLD_REAUTH = 'with your password'
+
+
+def reauthentication_sentence(root=REPO):
+    """The engine's sentence for when MIA asks again: REAUTH_RULES and reauthentication_sentence() taken out of
+    guardrails.py with ast and run on their own, so the backend's imports are not needed (P25.27)."""
+    tree = ast.parse(read(root, GUARDRAILS) or '\n')
+    keep = [n for n in tree.body
+            if (isinstance(n, ast.AnnAssign) and getattr(n.target, 'id', '') == 'REAUTH_RULES')
+            or (isinstance(n, ast.Assign) and any(getattr(t, 'id', '') == 'REAUTH_RULES' for t in n.targets))
+            or (isinstance(n, ast.FunctionDef) and n.name == 'reauthentication_sentence')]
+    env = {'Final': object}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), GUARDRAILS, 'exec'), env)  # noqa: S102 (repo file)
+    fn = env.get('reauthentication_sentence')
+    return fn() if fn else ''
+
+
+def approval_problems(text, sentence):
+    """P25.27: the ad-change promise holds for the setup the README recommends. In "Can my agent change my ads?"
+    the paragraph of APPROVE also states its condition and links the trust boundary, and holds the engine's
+    re-authentication sentence; the old "with your password" wording appears nowhere."""
+    p = []
+    if OLD_REAUTH in _flat(text):
+        p.append(f'{README}: says "{OLD_REAUTH}"; write the engine\'s re-authentication sentence instead (P25.27)')
+    sec = _section(text, WRITES_SECTION)
+    para = next((_flat(x) for x in _paragraphs(sec or '') if APPROVE in x), None)
+    if para is None:
+        return p + [f'{README}: "{WRITES_SECTION}" has no paragraph with "{APPROVE}"']
+    if CONDITION not in para:
+        p.append(f'{README}: "{APPROVE}" must state its condition: "{CONDITION}" (P25.27)')
+    if f'({TRUST_LINK})' not in para:
+        p.append(f'{README}: the "{APPROVE}" paragraph must link the trust boundary ({TRUST_LINK})')
+    if not sentence or sentence not in para:
+        p.append(f'{README}: the "{APPROVE}" paragraph must hold the engine\'s re-authentication sentence '
+                 f'({GUARDRAILS}): "{sentence}"')
     return p
 
 
@@ -592,7 +646,7 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += doc_claims.check(root, [README], claims, {README: text})
     p += count_problems(text, connector_counts(root))
     p += order_problems(text) + length_problems(text, draft_words) + trust_problems(text)
-    p += requirements_problems(text, claims)
+    p += requirements_problems(text, claims) + approval_problems(text, reauthentication_sentence(root))
     p += context_problems(text, read(root, TOOL_SCHEMAS)) + client_problems(text)
     p += install_problems(text, install.project_version(root), install.released(root))
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)

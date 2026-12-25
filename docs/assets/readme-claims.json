@@ -488,6 +488,75 @@
    ],
    "source": "file:docs/research/public-readiness-2026-12/launch-playbook.md:129",
    "note": "Product Hunt name, tagline and description limits"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends."
+   ],
+   "source": "test:panel/src/review/review-page.test.tsx:63-65",
+   "note": "the engine's re-authentication sentence (WriteSettings.reauthentication, guardrails.reauthentication_sentence); readme:truth also builds it from REAUTH_RULES (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "it can reset the password, and re-authentication does not stop it"
+   ],
+   "evidence": [
+    "reset the password",
+    "approval re-authentication does not stop it"
+   ],
+   "source": "file:docs/security/threat-model.md:13",
+   "note": "the token-less helper's shell is an administrator (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "mint tokens, reset the password and read the data folder"
+   ],
+   "source": "file:docs/security/threat-model.md:13",
+   "note": "what a shell with Docker on the MIA host can do (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "keep its shell from reaching the Docker socket"
+   ],
+   "evidence": [
+    "Docker socket of the MIA host"
+   ],
+   "source": "file:docs/security/threat-model.md:21",
+   "note": "the second half of the trust-boundary fix (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "The access your agent gets in setup cannot suggest ad changes."
+   ],
+   "evidence": [
+    "``propose`` and ``admin`` are never offered"
+   ],
+   "source": "file:backend/mia/mcp/tokens.py:50-51",
+   "note": "the local agent grant holds no propose scope (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Suggest ad changes"
+   ],
+   "evidence": [
+    "propose: \"Suggest ad changes\""
+   ],
+   "source": "file:panel/src/mcp/clients.ts:337",
+   "note": "the propose scope's label on Agents & access (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Allow ad account changes"
+   ],
+   "source": "file:panel/src/actions/write-settings.tsx:122",
+   "note": "the master switch's label on Guardrails (P25.27)"
   }
  ]
 }

@@ -442,6 +442,49 @@ def changed_text(old, new):
     assert old in text, old
     return text.replace(old, new, 1)
 
+
+# --- P25.27: the ad-change promise states its Docker condition and the engine's re-authentication rule -----
+
+def test_the_reauthentication_sentence_is_the_engines():
+    """The sentence comes from REAUTH_RULES and reauthentication_sentence() of guardrails.py, read without
+    importing the backend, and the panel's review-page test pins the same words."""
+    sentence = rt.reauthentication_sentence(REPO)
+    assert sentence.startswith('MIA asks for your password again') and 'adding countries' in sentence, sentence
+    panel = open(os.path.join(REPO, 'panel/src/review/review-page.test.tsx'), encoding='utf-8').read()
+    assert sentence in ' '.join(panel.split()), 'the panel review-page test no longer pins the engine sentence'
+
+
+def test_the_approval_paragraph_carries_its_condition():
+    text = readme()
+    sentence = rt.reauthentication_sentence(REPO)
+    assert rt.approval_problems(text, sentence) == []
+    found = changed('Only after you approve that one change, as long as your agent\'s shell cannot run `docker` on '
+                    'the MIA host.', 'Only after you approve that one change.')
+    assert has(found, 'cannot run `docker` on the MIA host'), found
+    assert has(rt.approval_problems(text.replace('(docs/security/threat-model.md#trust-boundary)).\n\n<picture>',
+                                                 '(docs/security/threat-model.md)).\n\n<picture>', 1), sentence),
+               'link the trust boundary')
+    # a change to REAUTH_RULES turns the gate red: the README no longer holds the engine's sentence
+    other = sentence.replace('adding countries', 'adding countries, a new keyword')
+    assert has(rt.approval_problems(text, other), 'the engine\'s re-authentication sentence')
+    assert has(changed('MIA asks for your password again, and', 'MIA asks with your password again, and'),
+               're-authentication sentence')
+    assert has(rt.approval_problems(text + '\nAfter you approve with your password, done.\n', sentence),
+               '"with your password"')
+    assert has(changed('Only after you approve that one change', 'After you agree'), 'no paragraph')
+
+
+def test_the_trust_paragraph_names_both_fixes():
+    assert rt.trust_problems(readme()) == []
+    assert has(changed('give the agent a scoped token, and keep its shell from reaching the Docker socket of the MIA '
+                       'host', 'give the agent a scoped token'), 'Docker socket')
+    assert has(changed('give the agent a scoped token, and keep', 'give the agent a token, and keep'), 'scoped token')
+
+
+def test_step_three_says_how_an_agent_gets_to_suggest_ad_changes():
+    found = changed('The access your agent gets in setup cannot suggest ad changes.', 'Later you can allow more.')
+    assert has(found, 'in setup cannot suggest ad change'), found  # the claim of tokens.py turns stale
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

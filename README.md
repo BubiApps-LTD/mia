@@ -120,13 +120,15 @@ http_headers_helper = "docker exec mia agent-header"
 
 Cursor, Gemini CLI and VS Code: `docker exec mia mia setup-token` prints a setup token and the filled-in line for each of them ([quick start](docs/quickstart.md#connect-your-agent)). In a browser, with claude.ai or ChatGPT and no terminal: [ask without a terminal](docs/quickstart.md#ask-without-a-terminal).
 
-**Trust boundary.** An agent with Docker access is an administrator: a shell that can run `docker` on the MIA host can mint tokens and reset the password, and the helper relies on that. With ad writes on, or MIA on another machine, give the agent a scoped token instead ([threat model](docs/security/threat-model.md#trust-boundary)).
+**Trust boundary.** An agent with Docker access is an administrator: a shell that can run `docker` on the MIA host can mint tokens, reset the password and read the data folder, and the helper relies on that. With ad writes on, or MIA on another machine, do both: give the agent a scoped token, and keep its shell from reaching the Docker socket of the MIA host ([threat model](docs/security/threat-model.md#trust-boundary)).
 
 **Context cost.** `tools/list` holds only the tools a token can call. For an analyst token (read, sync, memory) a client hands the model 50 tools: 54,451 bytes, about 18,151 tokens. The full result for a token with every scope, output schemas included, is 506,347 bytes, about 168,783 tokens (measured 2026-12-25). A client that puts every tool definition into the model's context pays the first figure on each turn. Which clients do so, Codex, Cursor, Gemini CLI or VS Code among them, is not tested yet: [context cost](docs/mcp/server.md#context-cost).
 
 ### 3. Ask
 
-Tell your agent *"Set up MIA with my apps."* It creates the project, adds the apps, connects and tests each source, links your repositories and starts the first sync. You do the three things an agent should not, each on MIA's own page: set the admin password and save the key backup, type each source key, and approve ad changes.
+Tell your agent *"Set up MIA with my apps."* It creates the project, adds the apps, connects and tests each source, links your repositories and starts the first sync. You do three things an agent should not, each on a MIA page your agent sends you as a link: set the admin password and save the key backup, type each source key, and approve ad changes.
+
+The access your agent gets in setup cannot suggest ad changes. To allow it: on MIA's **Agents & access** page create a token with *Read data* and *Suggest ad changes* and use the client line MIA shows with it in place of the helper line; on **Guardrails** turn on *Allow ad account changes* and each action type you allow. Your agent then proposes, and you approve each change on its review page.
 
 **Try the demo first (works on today's build).** A throwaway container beside your install, on port 8791; Ctrl-C removes it and its data:
 
@@ -140,7 +142,7 @@ Connect your agent with the lines this container prints, with `mia-demo` in plac
 
 ## Can my agent change my ads?
 
-Only after you approve that one change. Your agent can propose a pause, a budget, a bid, keywords or countries on Google Ads or Apple Ads, the ad platforms you can connect today. The demo also shows Meta Ads and TikTok Ads, on a sandbox where nothing is sent. MIA checks it against your guardrails and shows it on its own review page. After you approve with your password, MIA re-reads the campaign, sends the change only if nothing moved in between, and reads the result back. No MCP tool can approve, and writes stay off until you turn them on.
+Only after you approve that one change, as long as your agent's shell cannot run `docker` on the MIA host. Your agent can propose a pause, a budget, a bid, keywords or countries on Google Ads or Apple Ads, the ad platforms you can connect today. The demo also shows Meta Ads and TikTok Ads, on a sandbox where nothing is sent. MIA checks it against your guardrails and shows it on its own review page; your agent sends you the link. MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends. After you approve, MIA re-reads the campaign, sends the change only if nothing moved in between, and reads the result back. No MCP tool can approve, and writes stay off until you turn them on. With the token-less helper of step 2 your agent's shell is an administrator of MIA: it can reset the password, and re-authentication does not stop it. Before you turn writes on, give the agent a scoped token and a shell that cannot reach the Docker socket ([trust boundary](docs/security/threat-model.md#trust-boundary)).
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/recordings/REC-4-light-static.svg">

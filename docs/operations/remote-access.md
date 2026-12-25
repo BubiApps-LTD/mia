@@ -1,10 +1,10 @@
 # Remote access
 
-> Last updated: 2026-12-22 — P21.07 (SSH tunnel and helper first, claude.ai and ChatGPT sections, trust boundary); 2026-10-31 — P10.04 · Source: blueprint §7.5, §15.2 S-09 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-25 — P25.27 (the trust boundary names both fixes); 2026-12-22 — P21.07 (SSH tunnel and helper first, claude.ai and ChatGPT sections, trust boundary); 2026-10-31 — P10.04 · Source: blueprint §7.5, §15.2 S-09 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 MIA listens on `127.0.0.1:8790` only. Local clients (Claude Code, Cursor, Codex, Gemini CLI) need nothing more. An agent on another machine of yours reaches it through an SSH tunnel with no public exposure. Agents that connect from the internet (claude.ai and Claude Desktop custom connectors, ChatGPT developer mode) need one HTTPS address in front of that port. MIA itself never opens a public port.
 
-**Trust boundary:** an agent whose shell can run `docker` on the MIA host is an administrator of MIA; with ad writes on or a remote MIA, give the agent a scoped token instead ([threat model](../security/threat-model.md#trust-boundary)).
+**Trust boundary:** an agent whose shell can run `docker` on the MIA host is an administrator of MIA; with ad writes on or a remote MIA, do both: give the agent a scoped token, and keep its shell from reaching the Docker socket of the MIA host ([threat model](../security/threat-model.md#trust-boundary)).
 
 | Path | Public exposure | For |
 |---|---|---|

@@ -104,7 +104,9 @@ Each source has a [credential guide](/sources/). How MIA differs from vendor MCP
   </Card>
   <Card title="Approved writes only" icon="approve-check-circle">
     Your agent can propose ad changes. MIA applies each one only after you approve it in the panel,
-    within your guardrails, and reads the result back. The master switch is off by default.
+    within your guardrails, and reads the result back. The master switch is off by default. This holds
+    while your agent's shell cannot run docker on the MIA host; see the
+    [trust boundary](https://github.com/BubiApps-LTD/mia/blob/main/docs/security/threat-model.md#trust-boundary).
   </Card>
   <Card title="Project isolation" icon="setting">
     Ask about one app and the agent sees only that project's data, errors and proposals.

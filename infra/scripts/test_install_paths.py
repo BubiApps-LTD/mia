@@ -13,7 +13,9 @@ run the image built from the checkout, `mia:local` as its last token, when `dock
 a code block above it and the line is not under "After the first release"; after a release the page shows the
 published image. A `-p` host port other than 8790 carries `-e MIA_LOCAL_URL=http://127.0.0.1:<that port>`.
 docs/security/threat-model.md holds the trust-boundary paragraph under `## Trust boundary`, and deployment.md
-and remote-access.md link it. remote-access.md names the SSH tunnel and the helper over SSH.
+links it. P25.27: the **Trust boundary** paragraph of remote-access.md and quickstart.md names both halves of the
+fix, a scoped token and a shell kept from the Docker socket of the MIA host, and links that paragraph.
+remote-access.md names the SSH tunnel and the helper over SSH.
 The checker runs on the repo and, red first, on synthetic docs that break each rule. Run: python3 this file"""
 import os
 import re
@@ -153,6 +155,21 @@ def check_run(lines, heading, inline, *, version, is_released, local_built=False
     return p
 
 
+def trust_paragraph_problems(rel, text):
+    """P25.27: the page's **Trust boundary** paragraph names both halves of the fix (a scoped token, and a shell
+    kept from the Docker socket of the MIA host) and links the threat model's trust boundary."""
+    para = next((x for x in re.split(r'\n\s*\n', text) if x.lstrip().startswith('**Trust boundary')), None)
+    if para is None:
+        return [f'{rel}: no **Trust boundary** paragraph']
+    flat, p = ' '.join(para.split()), []
+    for needle, what in (('scoped token', 'a scoped token'), ('Docker socket', 'the Docker socket')):
+        if needle not in flat:
+            p.append(f'{rel}: the trust paragraph must name {what} (both halves of the fix, P25.27)')
+    if TRUST_LINK + ')' not in flat:
+        p.append(f'{rel}: must link the trust boundary ({TRUST_LINK})')
+    return p
+
+
 def check(root):
     version = project_version(root)
     if not version:
@@ -179,9 +196,10 @@ def check(root):
     threat = ' '.join(read(root, 'docs/security/threat-model.md').split())
     if '## Trust boundary' not in threat or TRUST_BOUNDARY not in threat:
         p.append('docs/security/threat-model.md: the trust-boundary paragraph under `## Trust boundary` is missing')
-    for rel in ('docs/operations/deployment.md', 'docs/operations/remote-access.md'):
-        if f'../{TRUST_LINK}' not in read(root, rel):
-            p.append(f'{rel}: must link the trust boundary (../{TRUST_LINK})')
+    if f'../{TRUST_LINK}' not in deploy:
+        p.append(f'docs/operations/deployment.md: must link the trust boundary (../{TRUST_LINK})')
+    for rel in ('docs/operations/remote-access.md', 'docs/quickstart.md'):
+        p += trust_paragraph_problems(rel, read(root, rel))
     remote = read(root, 'docs/operations/remote-access.md')
     for needle in ('ssh -L 8790:127.0.0.1:8790 <server>', 'ssh -o BatchMode=yes <server> docker exec mia agent-header'):
         if needle not in remote:
@@ -218,13 +236,20 @@ docker run --rm --name mia-demo -p 127.0.0.1:8790:8790 \\
   -v /data -v /keys -e MIA_TRY=demo ghcr.io/bubiapps-ltd/mia:1.2.3
 ```
 """
-GOOD_REMOTE = ('[boundary](../security/threat-model.md#trust-boundary) `ssh -L 8790:127.0.0.1:8790 <server>` '
+GOOD_REMOTE = ('**Trust boundary:** with ad writes on, give the agent a scoped token, and keep its shell from '
+               'reaching the Docker socket of the MIA host '
+               '([boundary](../security/threat-model.md#trust-boundary)).\n\n`ssh -L 8790:127.0.0.1:8790 <server>` '
                '`ssh -o BatchMode=yes <server> docker exec mia agent-header`\n')
 GOOD_THREAT = '# Threat model\n\n## Trust boundary\n\n' + TRUST_BOUNDARY + '\n'
+GOOD_QUICK = ('# Quick start\n\n**Trust boundary.** An agent whose shell can run `docker` on the MIA host is an '
+              'administrator of MIA. With ad writes on, or MIA on another machine, do both: give the agent a scoped '
+              'token, and keep its shell from reaching the Docker socket of the MIA host '
+              '([threat model](security/threat-model.md#trust-boundary)).\n')
 
 
-def _root(tmp, deploy=GOOD_DEPLOY, remote=GOOD_REMOTE, threat=GOOD_THREAT, changelog='## [Unreleased]\n'):
-    files = {'backend/pyproject.toml': '[project]\nversion = "1.2.3"\n', 'CHANGELOG.md': changelog,
+def _root(tmp, deploy=GOOD_DEPLOY, remote=GOOD_REMOTE, threat=GOOD_THREAT, changelog='## [Unreleased]\n',
+          quick=GOOD_QUICK):
+    files = {'docs/quickstart.md': quick, 'backend/pyproject.toml': '[project]\nversion = "1.2.3"\n', 'CHANGELOG.md': changelog,
              'docs/operations/deployment.md': deploy, 'docs/operations/remote-access.md': remote,
              'docs/security/threat-model.md': threat}
     for rel, text in files.items():
@@ -306,6 +331,15 @@ def test_each_rule_fails_on_its_own():
         'trust-boundary paragraph ': {'threat': GOOD_THREAT.replace('## Trust boundary', '## Trust')},
         'remote-access.md: must link': {'remote': GOOD_REMOTE.replace('#trust-boundary', '')},
         'BatchMode': {'remote': GOOD_REMOTE.replace('-o BatchMode=yes ', '')},
+        # P25.27: the trust paragraph of remote-access.md and quickstart.md names both halves of the fix
+        'remote-access.md: the trust paragraph must name the Docker socket': {
+            'remote': GOOD_REMOTE.replace(', and keep its shell from reaching the Docker socket of the MIA host', '')},
+        'quickstart.md: the trust paragraph must name a scoped token': {
+            'quick': GOOD_QUICK.replace('a scoped token', 'a token')},
+        'quickstart.md: the trust paragraph must name the Docker socket': {
+            'quick': GOOD_QUICK.replace('Docker socket', 'Docker')},
+        'quickstart.md: must link the trust boundary': {'quick': GOOD_QUICK.replace('#trust-boundary', '')},
+        'quickstart.md: no **Trust boundary** paragraph': {'quick': '# Quick start\n'},
         'pinned one-liner and the throwaway': {'deploy': GOOD_DEPLOY.split('### Throwaway')[0]},
     }.items():
         with tempfile.TemporaryDirectory() as tmp:
