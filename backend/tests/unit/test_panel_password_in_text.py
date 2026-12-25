@@ -164,3 +164,38 @@ def test_without_a_known_length_a_note_with_too_many_windows_is_refused(auth: Pa
         auth.text_holds_password(long_note)
     assert auth.check_password(WORDS) is not None  # a sign-in stores the length again
     assert not auth.text_holds_password(long_note)
+
+
+# --- P24.71: a password ending in punctuation, followed by more punctuation ---------------------------------
+
+BANG = WORDS + "!"
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        f"{BANG},",
+        f"{BANG}.",
+        f"oops, my password is {BANG}, sorry",
+        f"pw: ({BANG})",
+        f"Kampagne \u201c{BANG}\u201d, \u4fa1\u683c",
+        f"{BANG}!!",
+    ],
+)
+def test_without_a_known_length_a_password_ending_in_punctuation_is_found_before_a_comma(
+    auth: PanelAuth, note: str
+) -> None:
+    """A session from before P24.13: the note's window ``<password>,`` is checked as typed, without the
+    trailing comma (keeping the password's own ``!``) and fully trimmed, so the password is found."""
+    auth.set_initial_password(BANG)
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    assert auth.text_holds_password(note)
+
+
+def test_without_a_known_length_the_bang_password_is_not_found_where_it_is_not() -> None:
+    found = password_candidates(f"{BANG},", None)
+    assert BANG in found
+    assert f"{BANG}," in found
+    assert WORDS in found
+    assert len(found) == len(set(found))
+    assert BANG not in password_candidates(f"{WORDS}, sorry", None)

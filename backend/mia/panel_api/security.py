@@ -123,14 +123,19 @@ def _bounded(text: str, start: int, end: int) -> bool:
     )
 
 
-def _trimmed(span: str) -> str:
-    """``span`` without the punctuation and symbols at either end ("staple," -> "staple")."""
-    start, end = 0, len(span)
-    while start < end and not span[start].isalnum():
-        start += 1
-    while end > start and not span[end - 1].isalnum():
-        end -= 1
-    return span[start:end]
+def _end_variants(span: str) -> list[str]:
+    """``span`` with any part of the punctuation and symbols at either end cut off ("staple!," -> "staple!,",
+    "staple!", "staple"), so a password that itself ends (or starts) in punctuation is still a variant when
+    the note adds more after it (P24.71)."""
+    lead = 0
+    while lead < len(span) and not span[lead].isalnum():
+        lead += 1
+    if lead == len(span):
+        return [span]
+    tail = len(span)
+    while not span[tail - 1].isalnum():
+        tail -= 1
+    return [span[start:end] for start in range(lead + 1) for end in range(len(span), tail - 1, -1)]
 
 
 def password_candidates(text: str, length: int | None) -> list[str]:
@@ -140,8 +145,8 @@ def password_candidates(text: str, length: int | None) -> list[str]:
     password inside a sentence ("my password is correct horse battery staple, sorry") is one candidate.
     Without it (a password set before P24.13 and not checked since): every window of whole
     whitespace-separated words as typed (P24.44), which covers the whole text and each line, and each
-    window again without the punctuation at its ends. Spans outside the password policy's lengths are
-    left out."""
+    window again with any part of the punctuation at its ends cut off (P24.71). Spans outside the password
+    policy's lengths are left out."""
     found: dict[str, None] = {}
     if length is not None:
         if PASSWORD_MIN <= length <= PASSWORD_MAX:
@@ -155,7 +160,7 @@ def password_candidates(text: str, length: int | None) -> list[str]:
             span = text[start:end]
             if len(span) > PASSWORD_MAX:
                 break
-            for candidate in (span, _trimmed(span)):
+            for candidate in _end_variants(span):
                 if PASSWORD_MIN <= len(candidate) <= PASSWORD_MAX:
                     found.setdefault(candidate)
     return list(found)
