@@ -106,8 +106,9 @@ ONLY_FOR_SETUP: Final = (
     "the MIA panel (Settings > Password & sign-in)."
 )
 ADMIN_ALREADY_SET: Final = (
-    "the admin password is already set; the human signs in to the MIA panel and finishes TOTP and the key "
-    "backup there (setup_status shows what is open)"
+    "the admin password is already set; the browser that set it keeps the setup page they opened (a reload "
+    "or a second tab goes on where they left) until setup completes, or the human signs in to the MIA panel "
+    "and finishes TOTP and the key backup there (setup_status shows what is open)"
 )
 AdminSetupOutcome = Literal["pending", "done", "expired"]
 

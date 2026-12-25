@@ -52,9 +52,8 @@ from pathlib import Path
 from typing import Final
 
 from sqlalchemy import Engine, select
-from sqlalchemy.exc import SQLAlchemyError
 
-from mia import sitegen
+from mia import agent_header, sitegen
 from mia.backup import BackupError, check_backup, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.readonly import skipped_streams
@@ -90,13 +89,11 @@ from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tokens import (
     TOKEN_PRESETS,
-    HelperRefusedError,
     SetupTokenStore,
     TokenError,
     TokenStore,
     client_snippets,
     endpoint_url,
-    issue_helper_token,
     preset_scopes,
 )
 from mia.memory.export import vault, vault_zip
@@ -561,35 +558,10 @@ def setup_client_snippets(url: str, token: str) -> dict[str, str]:
     return {key: shared[key] for key in ("cursor", "gemini_cli", "vscode")}
 
 
-AGENT_HEADER_NOT_READY: Final = "MIA is starting or its data folder is missing"
-
-
 def _agent_header(args: argparse.Namespace) -> int:
-    """The client's header helper (P21.03, J-33, ADR-0058): one JSON object on stdout, nothing else.
-
-    ``{"Authorization": "Bearer <token>"}`` with a new ``HELPER_TOKEN_TTL`` token; host authority (whoever
-    can ``docker exec``) is the proof, as for ``mia mcp-token create``. Errors only on stderr: exit 1 when
-    setup is complete and no agent is approved, exit 2 when the data folder or ``state.sqlite`` is not there
-    (yet). The token is never logged and never written anywhere else: only its SHA-256 is stored."""
-    path = state_path(_folder(args))
-    if not path.is_file():
-        print(AGENT_HEADER_NOT_READY, file=sys.stderr)
-        return 2
-    try:
-        engine = open_state(path)
-    except (MigrationError, OSError, SQLAlchemyError):
-        print(AGENT_HEADER_NOT_READY, file=sys.stderr)
-        return 2
-    try:
-        issued = issue_helper_token(engine)
-    except HelperRefusedError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    finally:
-        engine.dispose()
-    sys.stdout.write(json.dumps({"Authorization": f"Bearer {issued.token}"}) + "\n")
-    sys.stdout.flush()
-    return 0
+    """The client's header helper (P21.03, J-33, ADR-0058): ``mia.agent_header.run``, the light entry point
+    the image's ``agent-header`` shim runs directly (P24.95); one JSON object on stdout, nothing else."""
+    return agent_header.run(_folder(args))
 
 
 def _mcp_calls(args: argparse.Namespace) -> int:

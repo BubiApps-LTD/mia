@@ -90,10 +90,13 @@ function Stepper({
   demo,
   passedOver,
   hidden,
+  keyOpen,
 }: {
   step: StepNumber;
   furthest: StepNumber;
   demo: boolean;
+  /** P24.95: the key backup is not confirmed yet (`downloaded_at`), so step 3 never shows a tick. */
+  keyOpen: boolean;
   /** Steps the owner went past without doing them (no source, no repository): a dash, never a check. */
   passedOver: readonly StepNumber[];
   /** Human steps already done before this wizard opened (the admin setup page, P16.15): not listed. */
@@ -121,6 +124,7 @@ function Stepper({
                   furthest={furthest}
                   skipped={demo && DEMO_SKIPPED_STEPS.includes(number)}
                   passedOver={passedOver.includes(number)}
+                  open={number === 3 && keyOpen}
                 />
               ))}
           </ol>
@@ -172,16 +176,19 @@ function StepperItem({
   furthest,
   skipped,
   passedOver,
+  open,
 }: {
   number: StepNumber;
   step: StepNumber;
   furthest: StepNumber;
   skipped: boolean;
   passedOver: boolean;
+  /** Its work is not done on the server yet (the key backup, P24.95): reachable, never ticked. */
+  open: boolean;
 }) {
   const name = STEPS[number - 1];
   // a tick only after the owner left the step (V-24): the shown step is a number in an accent ring
-  const completed = !skipped && !passedOver && number < furthest && number !== step;
+  const completed = !skipped && !passedOver && !open && number < furthest && number !== step;
   const dash = passedOver && number < furthest && number !== step;
   const place = stepLabel(number);
   const marker = (
@@ -1520,6 +1527,7 @@ export function SetupWizard({
             demo={demo}
             passedOver={passedOver}
             hidden={hidden}
+            keyOpen={setup !== null && !keyClosed(setup)}
           />
         </CompactStepper>
         {signedIn && setup !== null && !setup.completed ? <FinishLater step={step} /> : null}

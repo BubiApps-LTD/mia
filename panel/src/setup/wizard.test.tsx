@@ -575,6 +575,7 @@ const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve()
 beforeEach(() => {
   setCsrfToken(null);
   window.sessionStorage.clear();
+  window.localStorage.clear(); // the key download is remembered per browser (P24.95)
   forgetFinishLater(); // the page view's own "Finish later" step outlives a cleared storage
   saved = [];
   URL.createObjectURL = vi.fn((blob: Blob) => {
@@ -979,6 +980,45 @@ describe("setup wizard", () => {
     });
     expect(saved).toHaveLength(2);
     expect(panel.keyRequests).toEqual([null, { password: "wrong" }, { password: PASSWORD }]);
+  });
+
+  it("marks the key step done only once the backup is confirmed (P24.95)", async () => {
+    // the agent chose the mode before the human downloaded the key: the wizard opens past step 3
+    const panel = signedInPanel();
+    panel.mode = "connect";
+    renderPanel(panel);
+    const progress = await screen.findByRole("navigation", { name: "Setup progress" });
+    const keyLink = await within(progress).findByRole("link", { name: /^Encryption key/ });
+    // red before P24.95: "Encryption key (completed)" with a tick before any download
+    expect(keyLink).not.toHaveTextContent("(completed)");
+    expect(keyLink.querySelector("[data-step-marker] svg")).toBeNull();
+    fireEvent.click(keyLink);
+    await step("Encryption key");
+    expect(button("Download key file")).toBeInTheDocument();
+  });
+
+  it("keeps a download across a reload or a second tab of this browser (P24.95)", async () => {
+    const panel = signedInPanel();
+    const first = renderPanel(panel);
+    await step("Encryption key");
+    click("Download key file");
+    await screen.findByText(/to your browser as a download\. Keep it somewhere safe/);
+    expect(first.state.location.search).toEqual({ step: 3 });
+    cleanup();
+    window.sessionStorage.clear(); // a second tab starts with its own session storage
+
+    renderPanel(panel, "/setup?step=3");
+    await step("Encryption key");
+    // red before P24.95: the download was forgotten and the box stayed disabled until a second download
+    await screen.findByText(/to your browser as a download\. Keep it somewhere safe/);
+    const box = screen.getByLabelText(KEY_BOX);
+    expect(box).toBeEnabled();
+    fireEvent.click(box);
+    click("Continue");
+    await waitFor(() => {
+      expect(panel.keyConfirmed).toBe(true);
+    });
+    expect(panel.keyRequests).toEqual([null]); // one download, no password-protected second one
   });
 
   it("asks before continuing without a backup; Cancel stays on the key step", async () => {

@@ -15,7 +15,10 @@ and only until the admin password exists:
   ``index.html`` (a plain notice when the panel is not built). It carries nothing of the link.
 - ``GET /api/admin-setup/{link_id}``: public. The link's state for the page: open while the link is unused
   and unexpired, the setup token that made it is still the live one (not expired, not replaced, setup not
-  complete) and no admin password exists. It is checked, not used up.
+  complete) and no admin password exists. It is checked, not used up. P24.95: once the page has set the
+  password, the browser it signed in keeps the page (a reload, a second tab) until the setup wizard is
+  complete: the used link answers ``password_set: true`` to a request with a live panel session, so the page
+  goes on with the steps the session may run anyway. The link alone, without the session, stays a 404.
 - ``POST /api/admin-setup/{link_id}``: public, same-origin. Sets the admin password
   (``PanelAuth.set_initial_password``: a refused password is a 422 that keeps the link), then uses the link up
   by a compare-and-set and signs the browser in (the session cookie, as ``POST /api/auth/setup``).
@@ -51,8 +54,9 @@ from mia.panel_api.auth import (
 )
 from mia.panel_api.connect_page import CONNECT_HEADERS, connect_shell
 from mia.panel_api.connections import panel_now, state_engine
-from mia.panel_api.security import PASSWORD_MAX, AuthError
+from mia.panel_api.security import PASSWORD_MAX, SESSION_COOKIE, AuthError
 from mia.state.human_links import HumanLinkStore
+from mia.state.setup import setup_completed
 from mia.vault import REDACTOR
 
 __all__ = ["ADMIN_SETUP_HEADERS", "router", "shell_router"]
@@ -72,9 +76,10 @@ class AdminSetupForm(_Body):
     """What the page needs before the password exists: nothing of the link, nothing secret."""
 
     password_set: bool
-    """Always false while the link opens (the link alone never opens anything after the password exists)."""
+    """False while the link opens the password step; true only for the signed-in browser that used the link,
+    which keeps the page until the setup wizard is complete (P24.95)."""
     expires_at: str
-    """When the link stops working, UTC."""
+    """When the link stops working, UTC (for a used link: when it would have)."""
 
 
 class AdminPassword(_Body):
@@ -88,6 +93,7 @@ shell_router = APIRouter(tags=["admin-setup"])
 async def admin_setup_shell(link_id: LinkId, request: Request) -> StarletteResponse:
     """The page shell: the panel SPA, which asks the API whether the link still opens."""
     await anyio.to_thread.run_sync(_unlogged, request, link_id)
+    await anyio.to_thread.run_sync(_kept, request, link_id)  # a reload of a kept page (P24.95): unlogged too
     return await connect_shell(link_id, request)
 
 
@@ -119,12 +125,37 @@ def _open(request: Request, link_id: str) -> str:
     return link.expires_at
 
 
+def _kept(request: Request, link_id: str) -> str | None:
+    """The used link's expiry while the signed-in session keeps its page (P24.95), else ``None``.
+
+    Kept while the admin password exists, the request carries a live panel session, the setup wizard is not
+    complete and the link is a used ``admin_setup`` link. A session reaches every step left on the page
+    through the panel's own routes anyway; the link adds only where to go on."""
+    auth = _auth(request)
+    engine = state_engine(request)
+    if auth.setup_required() or auth.authenticate(request.cookies.get(SESSION_COOKIE)) is None:
+        return None
+    if setup_completed(engine):
+        return None
+    found = HumanLinkStore(engine).state(link_id, now=panel_now(request))
+    if found is None or found.link.purpose != PURPOSE or not found.used:
+        return None
+    REDACTOR.register(link_id)  # spent, but still kept out of every log line (S-01); only a session gets here
+    return found.link.expires_at
+
+
+def _form(request: Request, link_id: str) -> AdminSetupForm:
+    kept = _kept(request, link_id)
+    if kept is not None:
+        return AdminSetupForm(password_set=True, expires_at=kept)
+    return AdminSetupForm(password_set=False, expires_at=_open(request, link_id))
+
+
 @router.get("/{link_id}", operation_id="getAdminSetupForm")
 async def admin_setup_form(link_id: LinkId, request: Request, response: Response) -> AdminSetupForm:
-    """Whether the link still opens the page; it is checked, not used up."""
+    """Whether the link still opens the page, or the signed-in session keeps it (P24.95); never used up."""
     response.headers.update(ADMIN_SETUP_HEADERS)
-    expires_at = await anyio.to_thread.run_sync(_open, request, link_id)
-    return AdminSetupForm(password_set=False, expires_at=expires_at)
+    return await anyio.to_thread.run_sync(_form, request, link_id)
 
 
 @router.post("/{link_id}", operation_id="submitAdminSetupPassword", status_code=status.HTTP_201_CREATED)

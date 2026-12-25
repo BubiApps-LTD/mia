@@ -58,7 +58,8 @@
   CLI and VS Code (``code --add-mcp``); it is shown together with the token, once.
 - ``first_start_banner`` (P21.02) is the banner the writer logs on each start while setup is open: the
   token-less helper lines of ``helper_client_snippets``, the ``mia setup-token`` pointer, the first sentence
-  for the agent (``MIA_TRY=demo`` picks the demo one, ``try_demo``) and the SSH-tunnel line; never a token.
+  for the agent (``MIA_TRY=demo`` picks the demo one, ``try_demo``, and names the ``mia-demo`` container and
+  server in every line, P24.95) and the SSH-tunnel line; never a token.
 - ``local_origin`` (P20.03) is the host-side address of the panel and ``/mcp`` from ``MIA_LOCAL_URL``
   (default ``http://127.0.0.1:8790``): plain ``http`` on a loopback host with an explicit port and nothing
   else (S-09). The container itself always listens on 8790; the variable names the published host port, so
@@ -77,19 +78,30 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
-import anyio.to_thread
-from mcp.server.auth.provider import AccessToken
 from sqlalchemy import Connection, Engine, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from mia.mcp.sandbox.precheck import SCHEMAS
 from mia.state.db import immediate
 from mia.state.schema import mcp_calls, mcp_token_projects, mcp_tokens
 from mia.state.schema import projects as projects_table
 from mia.state.settings import set_setting
 from mia.state.setup import setup_completed, store_setup_token, stored_setup_token
+
+if TYPE_CHECKING:
+    from mia.mcp.access import MiaAccessToken as MiaAccessToken
+
+
+def __getattr__(name: str) -> Any:
+    """``MiaAccessToken`` on first use (P24.95): importing this module never loads the MCP SDK, so the
+    ``agent-header`` helper starts fast; every other importer gets the class as before."""
+    if name == "MiaAccessToken":
+        from mia.mcp.access import MiaAccessToken
+
+        return MiaAccessToken
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 TOKEN_PREFIX: Final = "mia_"  # noqa: S105 - a format prefix, not a secret
 SETUP_TOKEN_PREFIX: Final = "mia_setup_"  # noqa: S105 - a format prefix, not a secret
@@ -221,22 +233,6 @@ class TokenError(ValueError):
     """A token request the store refuses (bad name, scope, project or unknown token ID)."""
 
 
-class MiaAccessToken(AccessToken):
-    """The SDK access token plus the token's project restriction; ``token`` holds the token ID only."""
-
-    token_id: str
-    projects: list[str] | None = None  # None = all projects (portfolio scope included)
-    tables: list[str] | None = None  # None = every table; else the allowlist of logical relations
-    user_level_tables: bool = True  # False = the user-level tables are refused (S-10)
-    bootstrap: bool = False  # True = the setup token: only BOOTSTRAP_TOOLS admit it (P16.14)
-    demo_reads: bool = False
-    """Set only by ``MiaMCPServer.call_tool`` for one call of a ``BOOTSTRAP_DEMO_READS`` tool by the setup
-    principal while the install holds only demo data (P21.04); never by the verifier."""
-    setup_hash: str | None = None
-    """The setup token only: the SHA-256 of the very token that authenticated the request, so a link it makes
-    is bound to that token and dies with it, even when a newer token replaced it meanwhile (P16.15)."""
-
-
 @dataclass(frozen=True)
 class TokenInfo:
     """What the panel lists about a token: never the token, never its hash."""
@@ -307,6 +303,8 @@ def _tables(values: Iterable[str] | None) -> tuple[str, ...] | None:
     chosen = sorted({str(v).strip().lower() for v in values})
     if not chosen:
         raise TokenError("a table allowlist needs at least one table")
+    from mia.mcp.sandbox.precheck import SCHEMAS  # here, not at import: the helper never loads the sandbox
+
     for relation in chosen:
         if _RELATION.fullmatch(relation) is None or relation.partition(".")[0] not in SCHEMAS:
             raise TokenError(
@@ -508,7 +506,9 @@ class TokenStore:
                 )
         return True
 
-    def verify(self, token: str) -> MiaAccessToken | None:
+    def verify(self, token: str) -> "MiaAccessToken | None":
+        from mia.mcp.access import MiaAccessToken
+
         """The access token for a presented bearer token, or ``None`` (unknown, malformed, revoked or
         expired; a setup-principal helper token also once setup is complete)."""
         if not isinstance(token, str) or _TOKEN_SHAPE.fullmatch(token) is None:
@@ -845,7 +845,9 @@ class SetupTokenStore:
             return None
         return stored.token_hash
 
-    def verify(self, token: str) -> MiaAccessToken | None:
+    def verify(self, token: str) -> "MiaAccessToken | None":
+        from mia.mcp.access import MiaAccessToken
+
         """The bootstrap principal for the live setup token, else ``None`` (401)."""
         if not isinstance(token, str) or _SETUP_SHAPE.fullmatch(token) is None:
             return None
@@ -874,7 +876,9 @@ class StateTokenVerifier:
     def __init__(self, engine: Callable[[], Engine | None]) -> None:
         self._engine = engine
 
-    async def verify_token(self, token: str) -> AccessToken | None:
+    async def verify_token(self, token: str) -> "MiaAccessToken | None":
+        import anyio.to_thread
+
         engine = self._engine()
         if engine is None:
             return None
@@ -942,7 +946,19 @@ def client_snippets(url: str, token: str) -> Mapping[str, str]:
     }
 
 
-HELPER_COMMAND: Final = "docker exec mia agent-header"
+CONTAINER: Final = "mia"
+"""The container name of a persistent install (P20.03), and the MCP server name its client lines use."""
+DEMO_CONTAINER: Final = "mia-demo"
+"""The name the throwaway demo line runs under (``docker run --rm --name mia-demo ... -e MIA_TRY=demo``,
+P21.07): it runs beside a real install, so its banner names this container and server (P24.95)."""
+
+
+def helper_command(container: str = CONTAINER) -> str:
+    """The header helper a local client runs (P21.03): ``docker exec <container> agent-header``."""
+    return f"docker exec {container} agent-header"
+
+
+HELPER_COMMAND: Final = helper_command()
 """The header helper a local client runs (P21.03): the container is named ``mia`` (P20.03)."""
 
 
@@ -960,13 +976,16 @@ def helper_client_config(url: str, command: str = HELPER_COMMAND) -> Mapping[str
     }
 
 
-def helper_client_snippets(url: str, command: str = HELPER_COMMAND) -> Mapping[str, str]:
-    """Ready-to-paste lines for ``helper_client_config``: the Claude Code command and the Codex TOML block."""
+def helper_client_snippets(
+    url: str, command: str = HELPER_COMMAND, *, server: str = CONTAINER
+) -> Mapping[str, str]:
+    """Ready-to-paste lines for ``helper_client_config``: the Claude Code command and the Codex TOML block,
+    under the MCP server name ``server`` (``mia``; the throwaway demo's ``mia-demo``, P24.95)."""
     config = helper_client_config(url, command)
     return {
-        "claude_code": f"claude mcp add-json mia {shlex.quote(json.dumps(config['claude_code']))}",
+        "claude_code": f"claude mcp add-json {server} {shlex.quote(json.dumps(config['claude_code']))}",
         "codex": (
-            f"# ~/.codex/config.toml\n[mcp_servers.mia]\nurl = {json.dumps(url)}\n"
+            f"# ~/.codex/config.toml\n[mcp_servers.{server}]\nurl = {json.dumps(url)}\n"
             f"http_headers_helper = {json.dumps(command)}"
         ),
     }
@@ -986,7 +1005,8 @@ def try_demo(environ: Mapping[str, str] | None = None) -> bool:
     """Whether this container is the throwaway demo (``MIA_TRY=demo``, P21.02, P21.07).
 
     Unset or empty means a persistent install. Any other value raises ``TryModeError`` (``create_app`` checks
-    it at startup). It changes only the first-start banner.
+    it at startup). It changes only the first-start banner: its first sentence and, since P24.95, the
+    container and server name ``mia-demo`` in its lines.
     """
     value = (os.environ if environ is None else environ).get(TRY_ENV, "")
     if value not in ("", "demo"):
@@ -1000,7 +1020,9 @@ def first_start_banner(origin: str, *, demo: bool = False) -> str:
     ``agent-header`` helper (P21.03), the other clients get theirs from ``mia setup-token``. English, ASCII,
     at most 20 lines of at most 160 characters. ``origin`` is ``local_origin()``.
     """
-    snippets = helper_client_snippets(f"{origin}/mcp")
+    # P24.95: the throwaway demo runs beside a real install as ``mia-demo``; its lines name that container
+    container = DEMO_CONTAINER if demo else CONTAINER
+    snippets = helper_client_snippets(f"{origin}/mcp", helper_command(container), server=container)
     port = origin.rsplit(":", 1)[1]
     codex = [f"  {line}" for line in snippets["codex"].splitlines() if not line.startswith("# ")]
     lines = [
@@ -1010,8 +1032,8 @@ def first_start_banner(origin: str, *, demo: bool = False) -> str:
         f"  {snippets['claude_code']}",
         "Codex, add to ~/.codex/config.toml:",
         *codex,
-        "Others (Cursor, Gemini CLI, VS Code): `docker exec mia mia setup-token` prints a 60-minute token "
-        "and your line.",
+        f"Others (Cursor, Gemini CLI, VS Code): `docker exec {container} mia setup-token` prints a 60-minute "
+        "token and your line.",
     ]
     if demo:
         lines.append('Then tell your agent: "Set up MIA with the demo data."')

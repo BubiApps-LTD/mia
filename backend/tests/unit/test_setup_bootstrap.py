@@ -365,11 +365,18 @@ def test_admin_setup_page_sets_the_password_and_closes_first_come(
         assert saved.status_code == 201, saved.text
         assert saved.json()["authenticated"] is True  # the page signs the browser in
 
-        # a second open of the link is refused, with or without the session
-        assert client.get(f"/api/admin-setup/{link}").status_code == 404
+        # P24.95 (walk N2): a reload or a second tab of the signed-in browser keeps the page, past the
+        # password step, until the wizard ends (red before: 404 "expired or already used"); the link alone
+        # opens nothing, and the password is never set twice
+        kept = client.get(f"/api/admin-setup/{link}")
+        assert kept.status_code == 200, kept.text
+        assert kept.headers["cache-control"] == "no-store"
+        assert kept.json() == {"password_set": True, "expires_at": form.json()["expires_at"]}
         again = client.post(f"/api/admin-setup/{link}", json={"password": "another long password"})
         assert again.status_code == 404
         assert TestClient(client.app).get(f"/api/admin-setup/{link}").status_code == 404
+        # the session keeps only this page: an unknown link is still the one 404
+        assert client.get(f"/api/admin-setup/{'u' * 43}").status_code == 404
 
         # TOTP enrolment and the key backup in the signed-in page (ADR-0034 contract B unchanged)
         session = client.cookies.get(SESSION_COOKIE)
@@ -407,6 +414,13 @@ def test_admin_setup_page_sets_the_password_and_closes_first_come(
         # once the password exists the first-come route stays closed, the link spent
         other = TestClient(client.app)
         assert other.post("/api/auth/setup", json={"password": PASSWORD, "code": link}).status_code == 409
+
+        # the wizard ends: the session no longer keeps the page
+        from mia.state.setup import mark_completed
+
+        assert client.get(f"/api/admin-setup/{link}").status_code == 200
+        mark_completed(engine)
+        assert client.get(f"/api/admin-setup/{link}").status_code == 404
 
 
 def test_auth_setup_accepts_the_setup_token_code(
@@ -870,6 +884,11 @@ async def test_setup_token_reads_the_portfolio_while_every_project_is_a_demo_pro
         assert not rows.is_error, rows.content
         assert next(iter(rows.structured_content)) == "provenance"  # U-03: provenance first
         assert rows.structured_content["rows"] == [[p] for p in sorted(DEMO_PROJECTS)]
+        # P24.95 (walk N10): projects_list reports what the call path allows, so an agent that trusts the
+        # flag does not refuse a portfolio question the portfolio read answers (red before: false)
+        listed = await _call(client, access, "projects_list", {})
+        assert not listed.is_error, listed.content
+        assert listed.structured_content["portfolio_access"] is True
 
         # the owner adds a fourth project with a note: portfolio refused, the demo projects still answer
         private = ProjectStore(engine).create_project("Private Diary")
@@ -892,6 +911,7 @@ async def test_setup_token_reads_the_portfolio_while_every_project_is_a_demo_pro
         assert "secret plan" not in answer
         listed = await _call(client, access, "projects_list", {})
         assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
+        assert listed.structured_content["portfolio_access"] is False  # the portfolio read is refused now
 
 
 async def test_setup_token_demo_reads_never_list_a_project_created_during_the_call(

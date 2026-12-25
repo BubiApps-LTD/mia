@@ -74,4 +74,5 @@ def test_the_claude_code_object_has_type_url_and_a_string_helper() -> None:
 def test_the_image_has_the_short_agent_header_command() -> None:
     dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
     assert "/usr/local/bin/agent-header" in dockerfile
-    assert 'exec mia agent-header \\"$@\\"' in dockerfile or 'exec mia agent-header "$@"' in dockerfile
+    # P24.95: the shim runs the light entry point (test_agent_header_light.py bounds its imports)
+    assert 'exec python -m mia.agent_header "$@"' in dockerfile

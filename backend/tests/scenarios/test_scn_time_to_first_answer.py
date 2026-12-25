@@ -216,7 +216,8 @@ def _first_demo_answer(site: dict[str, Any], helper: Helper) -> tuple[McpAgent, 
     # 2. the client line of the banner (demo variant, MIA_TRY=demo); the client runs the helper itself
     banner = first_start_banner(LOOPBACK, demo=True)
     [client_line] = CLIENT_LINE.findall(banner)
-    assert '"headersHelper": "docker exec mia agent-header"' in client_line
+    # P24.95: the throwaway demo's lines name its own container, mia-demo, beside a real install's mia
+    assert '"headersHelper": "docker exec mia-demo agent-header"' in client_line
     ledger.type_line(client_line)
     agent = McpAgent(client, helper())
 

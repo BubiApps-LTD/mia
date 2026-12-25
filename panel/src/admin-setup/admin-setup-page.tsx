@@ -15,12 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AllowAgent } from "@/mcp/allow-agent";
 import { KeyStep } from "@/setup/key-step";
+import { keyClosed } from "@/setup/steps";
 import { PASSWORD_MIN, TotpOffer } from "@/setup/wizard";
 
-type Stage = "password" | "totp" | "key" | "agent" | "done";
+type Stage = "password" | "resume" | "totp" | "key" | "agent" | "done";
 
 /** P24.07: the four steps, so a phone shows where the human is. */
-const STEPS: Record<Exclude<Stage, "done">, string> = {
+const STEPS: Record<Exclude<Stage, "done" | "resume">, string> = {
   password: "Step 1 of 4: Password",
   totp: "Step 2 of 4: Two-factor sign-in",
   key: "Step 3 of 4: Encryption key",
@@ -33,7 +34,9 @@ const STEPS: Record<Exclude<Stage, "done">, string> = {
  * None of it passes through the agent: the agent learns only whether the step is done. The link opens the
  * page once, before any admin password exists; setting the password signs this browser in, and the rest
  * runs under that session. Last, "Allow this agent" (P21.08) lets the human allow the local agent that runs
- * `agent-header`, with at most the `setup` preset's permissions, or skip it.
+ * `agent-header`, with at most the `setup` preset's permissions, or skip it. P24.95: a reload or a second tab
+ * of the browser the page signed in keeps the page until the setup wizard is complete; it goes on at the key
+ * step while the backup is not confirmed (`downloaded_at`), else at "Allow this agent".
  */
 export function AdminSetupPage({ linkId }: { linkId: string }) {
   const [stage, setStage] = useState<Stage>("password");
@@ -53,8 +56,13 @@ export function AdminSetupPage({ linkId }: { linkId: string }) {
           setPassword(saved);
           setStage("totp");
         }}
+        onKept={() => {
+          setStage("resume");
+        }}
       />
     );
+  } else if (stage === "resume") {
+    body = <Resume onStage={setStage} />;
   } else if (stage === "totp") {
     body = (
       <TotpOffer
@@ -99,7 +107,7 @@ export function AdminSetupPage({ linkId }: { linkId: string }) {
         <h1 id="admin-setup-heading" className="text-xl font-semibold">
           Set up MIA&apos;s admin account
         </h1>
-        {stage === "done" ? null : (
+        {stage === "done" || stage === "resume" ? null : (
           <p className="text-sm font-medium text-muted-foreground">{STEPS[stage]}</p>
         )}
         {body}
@@ -112,10 +120,13 @@ function PasswordForm({
   linkId,
   onSaved,
   onGone,
+  onKept,
 }: {
   linkId: string;
   onSaved: (password: string) => void;
   onGone: () => void;
+  /** P24.95: the password is set and this browser's session keeps the page: go on where it was left. */
+  onKept: () => void;
 }) {
   const client = useApi();
   const queryClient = useQueryClient();
@@ -141,11 +152,17 @@ function PasswordForm({
   const [busy, setBusy] = useState(false);
 
   const lost = state.error instanceof LinkGoneError;
+  const kept = state.data?.password_set === true;
   useEffect(() => {
     if (lost) onGone();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the link is gone
   }, [lost]);
-  if (state.data === undefined) return <QueryFallback query={state} label="the setup link" />;
+  useEffect(() => {
+    if (kept) onKept();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the session keeps the page
+  }, [kept]);
+  if (state.data === undefined || kept)
+    return <QueryFallback query={state} label="the setup link" />;
 
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
@@ -220,6 +237,16 @@ function PasswordForm({
       </Button>
     </form>
   );
+}
+
+/** P24.95: where a kept page goes on: the key step until the backup is confirmed, else the last step. */
+function Resume({ onStage }: { onStage: (stage: Stage) => void }) {
+  const setup = useSetupState(true);
+  const next = setup.data === undefined ? null : keyClosed(setup.data) ? "agent" : "key";
+  useEffect(() => {
+    if (next !== null) onStage(next);
+  }, [next, onStage]);
+  return <QueryFallback query={setup} label="the setup state" />;
 }
 
 function KeyBackup({ onNext }: { onNext: () => void }) {

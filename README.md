@@ -143,7 +143,7 @@ docker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \
   -v /data -v /keys -e MIA_TRY=demo mia:local
 ```
 
-Connect your agent with the lines this container prints, with `mia-demo` in place of `mia`, then tell it *"Set up MIA with the demo data."* Demo data loaded into a real install stays there.
+Connect your agent with the lines this container prints (they name `mia-demo`, so they never touch your install), then tell it *"Set up MIA with the demo data."* Demo data loaded into a real install stays there.
 
 ## Can my agent change my ads?
 

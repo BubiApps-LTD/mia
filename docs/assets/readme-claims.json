@@ -188,7 +188,7 @@
     "\"--end\"",
     "last day of the demo window, YYYY-MM-DD"
    ],
-   "source": "file:backend/mia/cli.py:738-742",
+   "source": "file:backend/mia/cli.py:710-714",
    "note": "P25.32: the command that pins the demo end (mia demo --end)"
   },
   {
@@ -220,7 +220,7 @@
     "\"--end\"",
     "last day of the demo window, YYYY-MM-DD"
    ],
-   "source": "file:backend/mia/cli.py:738-742",
+   "source": "file:backend/mia/cli.py:710-714",
    "note": "P25.32: the command that pins the demo end (mia demo --end)"
   },
   {
@@ -252,7 +252,7 @@
     "\"--end\"",
     "last day of the demo window, YYYY-MM-DD"
    ],
-   "source": "file:backend/mia/cli.py:738-742",
+   "source": "file:backend/mia/cli.py:710-714",
    "note": "P25.32: the command that pins the demo end (mia demo --end)"
   },
   {
@@ -405,7 +405,7 @@
    "values": [
     "10001"
    ],
-   "source": "file:Dockerfile:74",
+   "source": "file:Dockerfile:75",
    "note": "the container user that reads the key file of the hardened compose path (P25.25)"
   },
   {

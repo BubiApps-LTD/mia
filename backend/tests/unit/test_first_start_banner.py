@@ -193,6 +193,40 @@ def test_the_throwaway_demo_asks_for_the_demo(
         assert DEMO not in banner
 
 
+def test_the_throwaway_demo_banner_names_its_own_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P24.95 (walk N7): the throwaway demo runs beside a real install as ``mia-demo`` (README, deployment
+    guide). Its banner names that container and that server, so the printed line neither mints a token on
+    the real install ``mia`` nor collides with its ``claude mcp add-json mia`` entry (red before P24.95)."""
+    monkeypatch.setenv(LOCAL_URL_ENV, "http://127.0.0.1:8791")
+    banner = first_start_banner(local_origin(), demo=True)
+    line = next(x.strip() for x in banner.splitlines() if x.strip().startswith("claude mcp add-json "))
+    words = shlex.split(line)
+    assert words[:4] == ["claude", "mcp", "add-json", "mia-demo"]
+    assert json.loads(words[4]) == {
+        "type": "http",
+        "url": "http://127.0.0.1:8791/mcp",
+        "headersHelper": "docker exec mia-demo agent-header",
+    }
+    assert _codex_block(banner) == {
+        "mcp_servers": {
+            "mia-demo": {
+                "url": "http://127.0.0.1:8791/mcp",
+                "http_headers_helper": "docker exec mia-demo agent-header",
+            }
+        }
+    }
+    assert "docker exec mia-demo mia setup-token" in banner
+    assert "docker exec mia " not in banner
+    assert "add-json mia '" not in banner
+    lines = banner.splitlines()
+    assert len(lines) <= 20
+    for text in lines:
+        assert text.isascii(), text
+        assert len(text) <= 160, text
+    # a persistent install keeps the name ``mia``
+    assert "docker exec mia agent-header" in first_start_banner(local_origin())
+
+
 @pytest.mark.parametrize("value", ["Demo", "1", "demo ", "d\u00e9mo", "connect"])
 def test_any_other_try_value_stops_startup(
     value: str, tmp_path: Path, master_key_file: Path, monkeypatch: pytest.MonkeyPatch

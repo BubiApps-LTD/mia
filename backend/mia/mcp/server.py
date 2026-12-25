@@ -351,10 +351,17 @@ class MiaMCPServer(MCPServer):
             # P21 review r1 (P21-R2-1): only a portfolio read drops the allowlist, and call_tool re-checks it
             allowed: list[str] | None = None
             portfolio = arguments.get("project") == PORTFOLIO and token.projects is None
-            if not portfolio or not await anyio.to_thread.run_sync(only_demo_projects, engine):
+            # P24.95: whether a portfolio read is admitted now, so projects_list reports what the path allows
+            reachable = token.projects is None and await anyio.to_thread.run_sync(only_demo_projects, engine)
+            if not portfolio or not reachable:
                 demo = await anyio.to_thread.run_sync(demo_projects, engine)
                 allowed = sorted(demo if token.projects is None else demo & set(token.projects))
-            update = {"scopes": list(DEMO_READ_SCOPES), "demo_reads": True, "projects": allowed}
+            update = {
+                "scopes": list(DEMO_READ_SCOPES),
+                "demo_reads": True,
+                "projects": allowed,
+                "demo_portfolio": reachable,
+            }
             return token.model_copy(update=update), ""
         if await anyio.to_thread.run_sync(holds_non_demo_data, engine):
             return None, DEMO_REFUSAL

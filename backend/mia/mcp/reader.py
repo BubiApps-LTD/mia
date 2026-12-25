@@ -273,6 +273,9 @@ class Caller:
     """The setup token only: the SHA-256 of the token that authenticated this call (P16.15)."""
     demo_reads: bool = False
     """The setup principal inside one admitted demo read (P21.04): ``read`` and ``memory`` checks pass."""
+    demo_portfolio: bool = False
+    """Inside a demo read: a ``portfolio`` read would be admitted now (P21.11); ``portfolio_access`` says
+    so (P24.95)."""
 
     @classmethod
     def of(cls, token: AccessToken | None) -> "Caller":
@@ -292,10 +295,17 @@ class Caller:
                 token.bootstrap,
                 token.setup_hash if token.bootstrap else None,
                 token.bootstrap and token.demo_reads,
+                token.bootstrap and token.demo_reads and token.demo_portfolio,
             )
         # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
         # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
         return cls(token.client_id or "", tuple(token.scopes), (), (), False)
+
+    @property
+    def portfolio_access(self) -> bool:
+        """Whether a ``project="portfolio"`` read is allowed on this caller's path: a token for all projects,
+        or the setup principal's demo read while every project is a demo project (P21.11, P24.95)."""
+        return self.projects is None or self.demo_portfolio
 
     def has(self, scope: str) -> bool:
         """Whether the token holds ``scope`` itself or a scope that implies it (``SCOPE_IMPLIED_BY``)."""
@@ -1056,7 +1066,7 @@ class ReadService:
             "generation": None
             if generation is None
             else {"n": generation.n, "published_at": _iso(generation.published_at)},
-            "portfolio_access": caller.projects is None,
+            "portfolio_access": caller.portfolio_access,
         }
 
     def projects_list(self, caller: Caller) -> dict[str, Any]:
@@ -1077,7 +1087,7 @@ class ReadService:
         return {
             "provenance": self._state_provenance(None),
             "projects": out,
-            "portfolio_access": caller.projects is None,
+            "portfolio_access": caller.portfolio_access,
         }
 
     def project_resolve(self, caller: Caller, text: str) -> dict[str, Any]:

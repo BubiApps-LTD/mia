@@ -68,8 +68,9 @@ RUN groupadd --system --gid 10001 mia \
  && mkdir -p /data /keys && chown 10001:10001 /data /keys && chmod 0700 /data /keys
 COPY --from=backend /app/.venv /app/.venv
 COPY --from=panel /src/panel/dist /app/panel
-# P21.03 (J-33): the short client line `docker exec mia agent-header` runs the header helper
-RUN printf '#!/bin/sh\nexec mia agent-header "$@"\n' > /usr/local/bin/agent-header \
+# P21.03 (J-33): the short client line `docker exec mia agent-header` runs the header helper; P24.95: through
+# its light entry point (state and token store only), not the whole `mia` CLI, since a client runs it per connection
+RUN printf '#!/bin/sh\nexec python -m mia.agent_header "$@"\n' > /usr/local/bin/agent-header \
  && chmod 0755 /usr/local/bin/agent-header
 USER 10001:10001
 WORKDIR /data

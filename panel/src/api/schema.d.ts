@@ -354,7 +354,7 @@ export interface paths {
         };
         /**
          * Admin Setup Form
-         * @description Whether the link still opens the page; it is checked, not used up.
+         * @description Whether the link still opens the page, or the signed-in session keeps it (P24.95); never used up.
          */
         get: operations["getAdminSetupForm"];
         put?: never;

@@ -9,6 +9,7 @@ import { createApiClient } from "@/api/client";
 import { ApiContext } from "@/api/context";
 import { App } from "@/app";
 import { createAppRouter } from "@/router";
+import { KEY_DOWNLOAD_SESSION_KEY } from "@/setup/key-step";
 
 const LINK = "link-0123456789abcdef";
 const PASSWORD = "correct horse battery staple";
@@ -31,11 +32,12 @@ function fakePanel(posted: string[], gone = false) {
           totp_enabled: false,
           csrf_token: signedIn ? "t" : null,
         };
-      } else if (route === `GET /api/admin-setup/${LINK}` && (gone || signedIn)) {
+      } else if (route === `GET /api/admin-setup/${LINK}` && gone) {
         status = 404;
         body = { detail: "this link is unknown, used or expired; ask your agent for a new one" };
       } else if (route === `GET /api/admin-setup/${LINK}`) {
-        body = { password_set: false, expires_at: "2026-12-21T10:00:00Z" };
+        // P24.95: the signed-in browser keeps the page after the password step
+        body = { password_set: signedIn, expires_at: "2026-12-21T10:00:00Z" };
       } else if (route === `POST /api/admin-setup/${LINK}`) {
         expect(await request.json()).toEqual({ password: PASSWORD });
         signedIn = true;
@@ -116,6 +118,81 @@ describe("single-use admin setup page (P16.15)", () => {
     expect(await screen.findByRole("heading", { level: 1, name: /expired/ })).toBeInTheDocument();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to the panel" })).toBeInTheDocument();
+  });
+});
+
+/** P24.95: the browser the page signed in reloads it (or opens a second tab) before the wizard ends. */
+function keptPanel({ confirmed }: { confirmed: boolean }) {
+  return createApiClient({
+    baseUrl: "http://panel.test",
+    fetch: (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input);
+      const route = `${request.method} ${new URL(request.url).pathname}`;
+      let body: unknown;
+      let status = 200;
+      if (route === "GET /api/auth/status") {
+        body = { setup_required: false, authenticated: true, totp_enabled: false, csrf_token: "t" };
+      } else if (route === `GET /api/admin-setup/${LINK}`) {
+        body = { password_set: true, expires_at: "2026-12-21T10:00:00Z" };
+      } else if (route === "GET /api/setup") {
+        body = {
+          master_key: {
+            key_id: KEY_ID,
+            generated: true,
+            served_at: "2026-12-21T09:05:00Z",
+            downloadable: !confirmed,
+            downloaded_at: confirmed ? "2026-12-21T09:06:00Z" : null,
+          },
+          mode: null,
+          demo: { status: "idle", error: null, window_start: null, window_end: null },
+          project_id: null,
+          completed: false,
+          completed_at: null,
+          starter_questions: [],
+        };
+      } else {
+        status = 404;
+        body = { detail: "Not Found" };
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    },
+  });
+}
+
+const KEY_ID = "mk_0123456789abcdef";
+
+describe("the admin setup page keeps its place (P24.95)", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("goes on at the key step after a reload, and remembers the download made in this browser", async () => {
+    // the key file was downloaded in this browser before the reload (or in another tab)
+    window.localStorage.setItem(KEY_DOWNLOAD_SESSION_KEY, KEY_ID);
+    const router = createAppRouter({ initialPath: `/admin-setup/${LINK}` });
+    render(<App router={router} client={keptPanel({ confirmed: false })} />);
+
+    expect(await screen.findByText("Step 3 of 4: Encryption key")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /expired/ })).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    // red before P24.95: the reload forgot the download, so the box stayed disabled
+    expect(
+      screen.getByLabelText("I saved the key file somewhere other than this server"),
+    ).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Download key file" })).toBeNull();
+  });
+
+  it("goes on past a confirmed key backup to the last step", async () => {
+    const router = createAppRouter({ initialPath: `/admin-setup/${LINK}` });
+    render(<App router={router} client={keptPanel({ confirmed: true })} />);
+
+    expect(await screen.findByText("Step 4 of 4: Allow this agent")).toBeInTheDocument();
+    expect(screen.queryByText("Step 3 of 4: Encryption key")).toBeNull();
   });
 });
 

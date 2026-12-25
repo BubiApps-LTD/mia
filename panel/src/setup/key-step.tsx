@@ -36,7 +36,10 @@ import { utcText } from "@/lib/time";
 export const KEY_FILE_NAME = "mia_master_key";
 /** The object URL lives this long after `click()`, so the browser can start the download first (ADR-0034). */
 export const REVOKE_DELAY_MS = 30_000;
-/** Marks "a 200 download arrived in this browser session" for one key id (ADR-0034 client gate). */
+/**
+ * Marks "a 200 download arrived in this browser" for one key id (ADR-0034 client gate). P24.95: kept in
+ * local storage, so a reload or a second tab of the same browser does not forget the download.
+ */
 export const KEY_DOWNLOAD_SESSION_KEY = "mia.setup.key-downloaded";
 
 function saveFile(blob: Blob, name: string) {
@@ -54,7 +57,7 @@ function saveFile(blob: Blob, name: string) {
 
 function downloadedThisSession(keyId: string): boolean {
   try {
-    return window.sessionStorage.getItem(KEY_DOWNLOAD_SESSION_KEY) === keyId;
+    return window.localStorage.getItem(KEY_DOWNLOAD_SESSION_KEY) === keyId;
   } catch {
     return false;
   }
@@ -62,7 +65,7 @@ function downloadedThisSession(keyId: string): boolean {
 
 function rememberDownload(keyId: string) {
   try {
-    window.sessionStorage.setItem(KEY_DOWNLOAD_SESSION_KEY, keyId);
+    window.localStorage.setItem(KEY_DOWNLOAD_SESSION_KEY, keyId);
   } catch {
     // storage blocked: the gate then holds for this page view only
   }
@@ -71,8 +74,8 @@ function rememberDownload(keyId: string) {
 type Fetched = { ok: true; blob: Blob } | { ok: false; status: number | null; message: string };
 
 /**
- * Step 3: the key file backup of contract B (ADR-0034). Continue needs a 200 download in this browser session
- * and the ticked checkbox, then confirms on the server; skipping is an explicit choice in an alert dialog.
+ * Step 3: the key file backup of contract B (ADR-0034). Continue needs a 200 download in this browser (a
+ * reload or a second tab keeps it, P24.95) and the ticked checkbox, then confirms on the server; skipping is an explicit choice in an alert dialog.
  */
 export function KeyStep({
   setup,
