@@ -12,6 +12,7 @@ U-08); no credential value, key material or raw error text from a source is prin
 import ctypes
 import ctypes.util
 import enum
+import ipaddress
 import json
 import os
 import shutil
@@ -427,6 +428,14 @@ def _address(hex_addr: str, width: int) -> str:
     return ":".join(joined[i : i + 2].hex() for i in range(0, 16, 2))
 
 
+def _loopback(address: str) -> bool:
+    """127.0.0.0/8 and ::1; _address already turns a mapped ::ffff:127.x into its IPv4 form."""
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
 def _bind(address: str) -> str:
     return f"[{address}]:{SERVICE_PORT}" if ":" in address else f"{address}:{SERVICE_PORT}"
 
@@ -436,11 +445,14 @@ def check_ports(proc: Path = Path("/proc"), *, local: str = DEFAULT_LOCAL_ORIGIN
 
     The doctor sees only this container's sockets, never the host's publish address, so it states the
     configured panel address and the in-container bind without claiming a host exposure. OK when 8790 is
-    the only listener; any other listening port is a WARN (P24.61) saying MIA opened none of them.
+    the only reachable listener; any other listener on 0.0.0.0, :: or the container's own address is a
+    WARN (P24.61) saying MIA opened none of them. Loopback listeners (127.0.0.0/8, ::1, ::ffff:127.x)
+    are left out (P24.81): no published port reaches them. That removes Docker's embedded DNS, which
+    listens on 127.0.0.11 at a random TCP port on every user-defined network.
     """
     listening = _listening(proc)
     service = sorted(addr for addr, port in listening if port == SERVICE_PORT)
-    others = sorted({port for _addr, port in listening if port != SERVICE_PORT})
+    others = sorted({port for addr, port in listening if port != SERVICE_PORT and not _loopback(addr)})
     lead = f"panel address {local.removeprefix('http://')} (MIA_LOCAL_URL: loopback only on the host)"
     if service:
         binds = ", ".join(_bind(a) for a in service)

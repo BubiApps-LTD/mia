@@ -187,18 +187,29 @@ def test_ports_check_reads_proc_net(tmp_path: Path) -> None:
     net.mkdir()
     header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
     # 0.0.0.0:8790 (0x2256) listening, 127.0.0.1:5432 (0x1538) listening, one established socket
-    (net / "tcp").write_text(
+    lines = (
         header
         + "   0: 00000000:2256 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001\n"
         + "   1: 0100007F:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001\n"
         + "   2: 0100007F:2256 0100007F:9C40 01 00000000:00000000 00:00000000 00000000 10001\n"
+    )
+    (net / "tcp").write_text(lines)
+    # P24.81: a loopback listener cannot be reached through a published port, so 127.0.0.1:5432 is OK
+    loopback_only = check_ports(tmp_path)
+    assert loopback_only.status is Status.OK
+    assert loopback_only.detail.startswith("panel address 127.0.0.1:8790")
+    assert "the service listens on 0.0.0.0:8790" in loopback_only.detail
+    assert "5432" not in loopback_only.detail
+    # 0.0.0.0:5433 (0x1539) is reachable from outside the container: still WARN and named
+    (net / "tcp").write_text(
+        lines + "   3: 00000000:1539 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001\n"
     )
     check = check_ports(tmp_path)
     # P24.40: another listener has its own clause after the panel address; P24.61: the row is WARN
     assert check.status is Status.WARN
     assert check.detail.startswith("panel address 127.0.0.1:8790")
     assert "the service listens on 0.0.0.0:8790" in check.detail
-    assert "other listening ports in this container: 5432" in check.detail
+    assert "other listening ports in this container: 5433." in check.detail
     assert check_ports(tmp_path / "missing").status is Status.INFO
 
 

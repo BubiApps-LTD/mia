@@ -141,6 +141,38 @@ def test_other_listening_ports_are_a_warning_mia_did_not_open(tmp_path: Path) ->
     ) in check.detail
 
 
+# --- P24.81: loopback listeners (Docker's embedded DNS on 127.0.0.11) are not reachable, so not a warning --
+
+DOCKER_DNS = "   2: 0B00007F:A8AB 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0\n"
+HEADER6 = "  sl  local_address                         remote_address                        st\n"
+LOOPBACK6_5432 = (
+    "   0: 00000000000000000000000001000000:1538 00000000000000000000000000000000:0000 0A"
+    " 00000000:00000000 00:00000000 00000000 10001\n"
+)
+
+
+def test_dockers_dns_listener_is_not_a_warning(tmp_path: Path) -> None:
+    check = check_ports(_proc(tmp_path / "d", ANY_8790, DOCKER_DNS))
+    assert check.status is Status.OK
+    assert "other listening ports" not in check.detail
+    assert "43179" not in check.detail
+
+
+def test_a_loopback_tcp6_listener_is_not_a_warning(tmp_path: Path) -> None:
+    root = _proc(tmp_path / "e", ANY_8790)
+    (root / "net" / "tcp6").write_text(HEADER6 + LOOPBACK6_5432, encoding="utf-8")
+    check = check_ports(root)
+    assert check.status is Status.OK
+    assert "5432" not in check.detail
+
+
+def test_a_reachable_listener_next_to_dockers_dns_still_warns(tmp_path: Path) -> None:
+    check = check_ports(_proc(tmp_path / "f", ANY_8790, SSH_22, DOCKER_DNS))
+    assert check.status is Status.WARN
+    assert "other listening ports in this container: 22. MIA listens only on 8790" in check.detail
+    assert "43179" not in check.detail
+
+
 def test_the_ports_row_names_mia_local_url_first(tmp_path: Path) -> None:
     proc = _proc(tmp_path / "c", ANY_8790)
     report = run_doctor(
