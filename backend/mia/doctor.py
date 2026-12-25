@@ -232,7 +232,7 @@ def check_master_key(
     try:
         loaded = load_master_key(key_path, environ=environ, create=False, locations=locations)
     except MasterKeyUnreadable as exc:  # P24.78: the same line the start logs
-        line = unreadable_key_line(exc, locations.location_of(key_path), __version__)
+        line = unreadable_key_line(exc, locations.location_of(key_path))
         return Check("master key", Status.FAIL, line)
     except MasterKeyError as exc:
         return Check("master key", Status.FAIL, str(exc))

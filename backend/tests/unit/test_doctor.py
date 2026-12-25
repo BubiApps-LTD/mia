@@ -189,7 +189,7 @@ def test_the_ports_row_names_mia_local_url_first(tmp_path: Path) -> None:
 def test_the_key_check_shows_the_startup_line_for_an_unreadable_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # P24.78: `mia doctor` and `system_doctor` name the same file, owner, uid 10001 and chown as the start
+    # P24.78: `mia doctor` and `system_doctor` name the same file, owner and fix as the start
     key = tmp_path / "mia_master_key"
     key.write_bytes(bytes(32))
     key.chmod(0o400)
@@ -207,7 +207,9 @@ def test_the_key_check_shows_the_startup_line_for_an_unreadable_key(
     assert check.status is Status.FAIL
     assert check.detail == (
         f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {key} "
-        f"(owner uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o}). Run: chown 10001:10001 {key}"
+        f"(owner uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o}). It is the path MIA was given "
+        "(MIA_MASTER_KEY_PATH or --key-file), as MIA sees it; in a container the file can have another path "
+        "on the host. Make uid 10001 the owner of that file. MIA starts on its next restart."
     )
 
 

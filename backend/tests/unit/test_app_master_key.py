@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from mia import __version__
 from mia.app import MASTER_KEY_PATH_ENV, create_app
 from mia.vault import KeyLocations, MasterKeyError, MasterKeySource, preflight_master_key
 
@@ -90,6 +89,14 @@ def _no_key_material(text: str) -> None:
     assert base64.urlsafe_b64encode(KEY).decode() not in text
 
 
+def _names_no_host_path_and_no_image(line: str) -> None:
+    """The container cannot know the host path of the key or the image's name (a source build runs another
+    one), so the line holds no command that could change a wrong path or pull an image that is not there."""
+    assert "\n" not in line
+    for wrong in ("docker run", "$PWD", "ghcr.io", "chown", ":0.0.0"):
+        assert wrong not in line
+
+
 def test_unreadable_key_file_stops_with_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -105,32 +112,35 @@ def test_unreadable_key_file_stops_with_one_line(
     assert record.exc_info is None
     assert record.getMessage() == (
         f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {path} "
-        f"(owner uid {uid}, mode {mode}). Run: chown 10001:10001 {path}"
+        f"(owner uid {uid}, mode {mode}). It is the path MIA was given (MIA_MASTER_KEY_PATH or --key-file), "
+        "as MIA sees it; in a container the file can have another path on the host. Make uid 10001 the "
+        "owner of that file. MIA starts on its next restart."
     )
+    _names_no_host_path_and_no_image(record.getMessage())
     _no_key_material(record.getMessage())
 
 
-def test_unreadable_secret_file_and_key_volume_name_the_docker_chown(
+def test_unreadable_secret_file_and_key_volume_name_the_key_mia_was_given(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     secret = _key_file(tmp_path / "run" / "secrets" / "mia_master_key")
     volume = _key_file(tmp_path / "keys" / "mia_master_key")
     locations = KeyLocations(secret_path=secret, keys_dir=volume.parent, is_mount=lambda _p: True)
-    image = f"ghcr.io/bubiapps-ltd/mia:{__version__}"
     expected = {}
     s_uid, s_mode = _owner_and_mode(secret)
     expected[secret] = (
         f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {secret} "
-        f"(owner uid {s_uid}, mode {s_mode}). In the folder of compose.yaml run: docker run --rm --user 0:0 "
-        f'--network none --entrypoint chown -v "$PWD/mia_master_key:/k" {image} 10001:10001 /k '
-        "(or: sudo chown 10001:10001 mia_master_key). MIA starts on its next restart."
+        f"(owner uid {s_uid}, mode {s_mode}). It is the key file compose mounts: mia_master_key beside "
+        "compose.yaml, or the file MIA_MASTER_KEY_FILE names. On the host, make uid 10001 the owner of that "
+        "file: with sudo, or as root in a throwaway container of the image you run MIA with. MIA starts on "
+        "its next restart."
     )
     v_uid, v_mode = _owner_and_mode(volume)
     expected[volume] = (
         f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {volume} "
-        f"(owner uid {v_uid}, mode {v_mode}). Run: docker run --rm --user 0:0 --network none "
-        f"--entrypoint chown -v mia-keys:{volume.parent} {image} 10001:10001 {volume}. "
-        "MIA starts on its next restart."
+        f"(owner uid {v_uid}, mode {v_mode}). It is on the volume you mount at {volume.parent}. Make uid "
+        "10001 the owner of that file, as root in a throwaway container of the image you run MIA with and "
+        "the same volume. MIA starts on its next restart."
     )
     for path, line in expected.items():
         caplog.clear()
@@ -142,6 +152,7 @@ def test_unreadable_secret_file_and_key_volume_name_the_docker_chown(
         assert [r.getMessage() for r in caplog.records] == [line]
         assert caplog.records[0].exc_info is None
         _no_key_material(line)
+        _names_no_host_path_and_no_image(line)
 
 
 def test_a_readable_key_passes_the_preflight_and_starts(tmp_path: Path) -> None:
@@ -175,6 +186,6 @@ def test_unreadable_key_uvicorn_prints_no_traceback(tmp_path: Path) -> None:
     assert done.returncode == 78, done.stderr
     assert "Traceback" not in done.stderr
     assert "Traceback" not in done.stdout
-    lines = [ln for ln in (done.stderr + done.stdout).splitlines() if "uid 10001" in ln and "chown" in ln]
+    lines = [ln for ln in (done.stderr + done.stdout).splitlines() if "cannot read the master key" in ln]
     assert len(lines) == 1, done.stderr
     _no_key_material(done.stderr + done.stdout)

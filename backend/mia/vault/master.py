@@ -41,6 +41,8 @@ DEFAULT_MASTER_KEY_PATH: Final = Path("/run/secrets/mia_master_key")
 MASTER_KEY_ENV: Final = "MIA_MASTER_KEY"
 # Overrides the master key file location (default: the Docker secret); full app settings arrive in P1.14.
 MASTER_KEY_PATH_ENV: Final = "MIA_MASTER_KEY_PATH"
+# Read by compose.yaml on the host (which file it mounts as the secret); only named in messages here.
+MASTER_KEY_FILE_ENV: Final = "MIA_MASTER_KEY_FILE"
 FILE_MODE: Final = 0o400
 KEY_FILE_NAME: Final = "mia_master_key"
 # The key volume (P21.01): `docker run … -v mia-keys:/keys`; the Dockerfile creates it 0700, owner 10001.
@@ -200,30 +202,32 @@ def read_key_file(path: Path) -> MasterKey:
     return MasterKey(data)
 
 
-def unreadable_key_line(exc: MasterKeyUnreadable, location: KeyLocation, version: str) -> str:
-    """The one startup line for a key file uid 10001 cannot read: file, owner, mode and the chown to run.
+def unreadable_key_line(exc: MasterKeyUnreadable, location: KeyLocation) -> str:
+    """The one startup line for a key file uid 10001 cannot read: file, owner, mode and fix (P24.78).
 
-    The image tag is the pinned compose default ``ghcr.io/bubiapps-ltd/mia:<version>`` (P24.78).
+    MIA knows only the path inside the container: not the host file compose mounts there, nor the name of the
+    image it runs from. The line says which file it is in words and holds no command to paste, because one
+    built on a guessed path or image can succeed on the wrong file; deployment.md has the commands.
     """
     head = (
         f"MIA cannot start: it runs as uid {RUNTIME_UID} and cannot read the master key file {exc.path} "
         f"(owner uid {exc.owner_uid}, mode {exc.mode:04o})."
     )
-    image = f"ghcr.io/bubiapps-ltd/mia:{version}"
-    ids = f"{RUNTIME_UID}:{RUNTIME_UID}"
+    owner = f"uid {RUNTIME_UID} the owner of that file"
+    root = "as root in a throwaway container of the image you run MIA with"
     if location is KeyLocation.SECRET_FILE:
-        return (
-            f"{head} In the folder of compose.yaml run: docker run --rm --user 0:0 --network none "
-            f'--entrypoint chown -v "$PWD/{KEY_FILE_NAME}:/k" {image} {ids} /k '
-            f"(or: sudo chown {ids} {KEY_FILE_NAME}). MIA starts on its next restart."
+        fix = (
+            f"It is the key file compose mounts: {KEY_FILE_NAME} beside compose.yaml, or the file "
+            f"{MASTER_KEY_FILE_ENV} names. On the host, make {owner}: with sudo, or {root}."
         )
-    if location is KeyLocation.VOLUME:
-        keys_dir = exc.path.parent
-        return (
-            f"{head} Run: docker run --rm --user 0:0 --network none --entrypoint chown "
-            f"-v mia-keys:{keys_dir} {image} {ids} {exc.path}. MIA starts on its next restart."
+    elif location is KeyLocation.VOLUME:
+        fix = f"It is on the volume you mount at {exc.path.parent}. Make {owner}, {root} and the same volume."
+    else:
+        fix = (
+            f"It is the path MIA was given ({MASTER_KEY_PATH_ENV} or --key-file), as MIA sees it; in a "
+            f"container the file can have another path on the host. Make {owner}."
         )
-    return f"{head} Run: chown {ids} {exc.path}"
+    return f"{head} {fix} MIA starts on its next restart."
 
 
 def preflight_master_key(path: Path, *, locations: KeyLocations = DEFAULT_LOCATIONS) -> None:
@@ -233,14 +237,12 @@ def preflight_master_key(path: Path, *, locations: KeyLocations = DEFAULT_LOCATI
     ``--factory`` exits before the lifespan. A missing file and every other key error are left to the
     lifespan's :func:`load_master_key`.
     """
-    from mia import __version__
-
     if not (path.exists() or path.is_symlink()):
         return
     try:
         _read_regular(path)
     except MasterKeyUnreadable as exc:
-        log.critical("%s", unreadable_key_line(exc, locations.location_of(path), __version__))
+        log.critical("%s", unreadable_key_line(exc, locations.location_of(path)))
         raise SystemExit(78) from None
     except MasterKeyError:
         return
