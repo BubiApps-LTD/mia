@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 509,826 bytes, about 169,942 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 509,912 bytes, about 169,971 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 `tools/list` holds only the tools the token's scopes can call ([ADR-0065](../architecture/adr/0065-tools-list-follows-the-token-scopes.md)). Per token, from the same check:
 
@@ -13,7 +13,7 @@ Context cost: `tools/list`: 509,826 bytes, about 169,942 tokens (measured 2026-1
 | `read` | read | 39 | 207,486 bytes, about 69,162 tokens | 38,701 bytes, about 12,901 tokens |
 | `analyst` | read, sync, memory | 50 | 253,906 bytes, about 84,636 tokens | 54,451 bytes, about 18,151 tokens |
 | `setup` | read, sync, memory, configure, secrets | 71 | 390,014 bytes, about 130,005 tokens | 81,467 bytes, about 27,156 tokens |
-| `every scope` | read, sync, propose, memory, configure, secrets, admin | 98 | 509,826 bytes, about 169,942 tokens | 106,903 bytes, about 35,635 tokens |
+| `every scope` | read, sync, propose, memory, configure, secrets, admin | 98 | 509,912 bytes, about 169,971 tokens | 106,903 bytes, about 35,635 tokens |
 
 ## action_verify_manual
 
@@ -23823,7 +23823,7 @@ Context cost: `tools/list`: 509,826 bytes, about 169,942 tokens (measured 2026-1
         "description": "Version, license, data folder, state and lake versions."
       },
       "outbound": {
-        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a demo install the ECB rates too), not_added (the built-in ECB connection is added when the scheduler starts), no_active_connection or switched_off (the update check is off). host_reasons gives each wildcard (*.) host's reason from the connector spec, unchanged (P24.62).",
+        "description": "Every source that may call out with its allowed hosts (the U-05 allowlist), its newest finished pull and the connections whose newest pull was blocked for a host not allowed (P24.41). A row that is off says why in off_reason (P24.55): demo (demo data only, nothing is called; on a demo install the ECB rates too), no_source_yet (the built-in ECB pull waits until the first real source is connected), not_added (the built-in ECB connection is added when the scheduler starts), no_active_connection or switched_off (the update check is off). host_reasons gives each wildcard (*.) host's reason from the connector spec, unchanged (P24.62).",
         "items": {
           "$ref": "#/$defs/OutboundSource"
         },

@@ -216,8 +216,9 @@ class OutboundSource(_Body):
     on. A demo connection never leaves the process, so a source with only demo connections is off."""
     off_reason: OffReason | None = None
     """Why the row is off (P24.55); ``None`` when on. ``demo``: demo data only (on a demo install the ECB
-    rates too: the demo uses sample rates); ``not_added``: the built-in ECB connection is not added yet (the
-    scheduler adds it at start); ``no_active_connection``: none of its connections is active;
+    rates too: the demo uses sample rates); ``no_source_yet``: the built-in ECB pull waits until the
+    install's first real source is connected (P24.85); ``not_added``: the built-in ECB connection is not
+    added yet (the scheduler adds it at start); ``no_active_connection``: none of its connections is active;
     ``switched_off``: the update check is off in Settings, General."""
     refused: list[OutboundRefusal]
     """Connections whose newest pull that failed because a host was not allowed (``error_kind`` ``egress``)

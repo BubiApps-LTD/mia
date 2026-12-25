@@ -15,7 +15,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import anyio
 import pytest
@@ -27,6 +27,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
 from mia.backup import local_backups
+from mia.manage.settings import OffReason
 from mia.mcp.reader import Caller
 from mia.mcp.tools import TOOL_SCOPES
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
@@ -91,6 +92,17 @@ async def _refused(client: TestClient, caller: Caller, tool: str, args: dict[str
 
 def _engine(client: TestClient) -> Any:
     return client.app.state.state_engine  # type: ignore[attr-defined]
+
+
+async def test_the_output_schema_names_every_off_reason(site: TestClient) -> None:
+    """P24.85 pre-merge review: an agent never receives a reason the ``outbound`` text does not name."""
+    server = site.app.state.mcp_server  # type: ignore[attr-defined]
+    (tool,) = [t for t in await server.list_tools() if t.name == "settings_get"]
+    text = tool.model_dump(mode="json", by_alias=True)["outputSchema"]["properties"]["outbound"][
+        "description"
+    ]
+    missing = [reason for reason in get_args(OffReason) if reason not in text]
+    assert not missing
 
 
 async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> None:
