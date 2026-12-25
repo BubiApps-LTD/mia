@@ -391,7 +391,7 @@ pnpm -C panel budget
 - [x] ⛓P25.33,P25.32 **P25.34 — README recordings show final stills with a Watch link; phone/dark/reduced variants for hero and recordings; duplicate cards dropped.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2534). Kaynak: temiz kurulum turu ve README hakemleri.
 - [x] **P25.35 — Plate minimum 100 px with the mark below; 24 px favicon frame on the pixel grid; avatar on a 40 px grid; brand notes corrected.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2535). Kaynak: temiz kurulum turu ve README hakemleri.
 - [x] ⛓P25.35 **P25.36 — Panel plate at 100 px or more, transparent paper plate on dark grounds, raster favicon and touch icon linked.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2536). Kaynak: temiz kurulum turu ve README hakemleri.
-- [ ] ⛓P24.79,P25.27,P25.34 **P25.37 — README names the ad-change permission steps and drops 'three things' and the key backup a compose user never has.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2537). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P24.79,P25.27,P25.34 **P25.37 — README names the ad-change permission steps and drops 'three things' and the key backup a compose user never has.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2537). Kaynak: temiz kurulum turu ve README hakemleri.
 
 ### Kabul kriterleri
 - `README.md` is swapped only after P25.06's gate is green; no `TARGET` marker; one connector count; the trust boundary present; Install right after "What can I ask?"; ~30% shorter than the draft.

@@ -244,6 +244,47 @@ def approval_problems(text, sentence):
     return p
 
 
+AD_PERMISSION_STEPS = ('Suggest ad changes', 'Allow ad account changes', 'agent-header')
+ASK_STEP = '### 3. Ask'
+COUNT_WORDS = r'(?:two|three|four|five)\s+things'
+KEY_BACKUP = 'key backup'
+KEY_BACKUP_CONDITION = 'when MIA made the key'
+
+
+def ad_permission_problems(text):
+    """P25.37: "Can my agent change my ads?" names what the human confirms before a first proposal: a token with
+    the propose label, the Guardrails master switch, and that the token-less helper never gets the permission."""
+    sec = _flat(_section(text, WRITES_SECTION) or '')
+    return [f'{README}: "{WRITES_SECTION}" must name "{w}" (the steps before a first ad proposal, P25.37)'
+            for w in AD_PERMISSION_STEPS if w not in sec]
+
+
+def _step(text, head):
+    at = text.find(f'\n{head}\n')
+    if at < 0:
+        return None
+    rest = text[at + len(head) + 2:]
+    end = re.search(r'^#{2,3} ', rest, flags=re.M)
+    return rest[:end.start()] if end else rest
+
+
+def ask_count_problems(text):
+    """P25.37: step 3 names what the human does on MIA's pages without a count word that has no ledger source,
+    and offers the key backup only with its condition (a compose user brings their own key and never gets one)."""
+    step = _step(text, ASK_STEP)
+    if step is None:
+        return []
+    p = []
+    for para in _paragraphs(_strip_code(step)):
+        flat = _flat(para)
+        m = re.search(COUNT_WORDS, flat, flags=re.I)
+        if m:
+            p.append(f'{README}: "{ASK_STEP}" says "{m.group(0)}", a count without a ledger source (P25.37)')
+        if KEY_BACKUP in flat and KEY_BACKUP_CONDITION not in flat:
+            p.append(f'{README}: "{ASK_STEP}" offers the {KEY_BACKUP} without "{KEY_BACKUP_CONDITION}" (P25.37)')
+    return p
+
+
 DEPLOYMENT = 'docs/operations/deployment.md'
 TESTED = 'Tested on Linux'
 UNTESTED = 'Not tested yet'
@@ -827,6 +868,7 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += count_problems(text, connector_counts(root))
     p += order_problems(text) + length_problems(text, draft_words) + trust_problems(text)
     p += requirements_problems(text, claims) + approval_problems(text, reauthentication_sentence(root))
+    p += ad_permission_problems(text) + ask_count_problems(text)
     p += context_problems(text, read(root, TOOL_SCHEMAS)) + client_problems(text) + client_claim_problems(text, claims)
     p += install_problems(text, install.project_version(root), install.released(root))
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)

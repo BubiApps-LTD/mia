@@ -79,3 +79,7 @@ Run `docker exec mia mia mcp-bundle --out /data/mia.mcpb`, copy the file out of 
 ## claude.ai and ChatGPT
 
 These connect from the internet, so they need a public HTTPS address first (see Remote access). Then add MIA as a custom connector with the address `https://<your name>/mcp`; the client signs in with OAuth and you approve it on the panel's login page. No token is pasted.
+
+## Let your agent suggest ad changes
+
+Before the first proposal you allow it on MIA's pages: on **Agents & access** you confirm a token with *Suggest ad changes*, which your agent's link opens, and put it in your agent's client (the `agent-header` helper never gets that permission); on **Guardrails** you turn on *Allow ad account changes* and the action type. Your agent then proposes, and you approve each change on its review page.

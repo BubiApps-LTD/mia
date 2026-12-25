@@ -501,9 +501,37 @@ def test_the_trust_paragraph_names_both_fixes():
     assert has(changed('give the agent a scoped token, and keep', 'give the agent a token, and keep'), 'scoped token')
 
 
-def test_step_three_says_how_an_agent_gets_to_suggest_ad_changes():
-    found = changed('The access your agent gets in setup cannot suggest ad changes.', 'Later you can allow more.')
-    assert has(found, 'in setup cannot suggest ad change'), found  # the claim of tokens.py turns stale
+def test_the_ad_section_says_the_helper_never_gets_the_permission():
+    # P25.37 moved the step-3 sentence into "Can my agent change my ads?"; the claim of tokens.py still backs it
+    found = changed('the `agent-header` helper never gets that permission', 'the helper can get it later')
+    assert has(found, 'never gets that permission'), found  # the claim of tokens.py turns stale
+
+
+# --- P25.37: the ad-change section names the permission steps; step 3 holds no count without a source -------
+
+def test_the_ad_section_names_the_permission_steps():
+    text = readme()
+    assert rt.ad_permission_problems(text) == []
+    for word in ('Suggest ad changes', 'Allow ad account changes', 'agent-header'):
+        sec = rt._section(text, rt.WRITES_SECTION)
+        broken = text.replace(sec, sec.replace(word, 'something'), 1)
+        assert has(rt.ad_permission_problems(broken), f'"{word}"'), word
+    # the words only in another section do not count
+    sec = rt._section(text, rt.WRITES_SECTION)
+    stripped = text.replace(sec, '\nOnly after you approve.\n', 1) + '\nSuggest ad changes, Allow ad account changes, agent-header\n'
+    assert len(rt.ad_permission_problems(stripped)) == 3
+
+
+def test_step_three_holds_no_count_of_human_actions():
+    text = readme()
+    assert rt.ask_count_problems(text) == []
+    bad = text.replace('### 3. Ask\n\n', '### 3. Ask\n\nYou do three things an agent should not.\n\n', 1)
+    assert has(rt.ask_count_problems(bad), 'three things'), rt.ask_count_problems(bad)
+    assert has(problems_of(bad), 'three things')
+    assert has(rt.ask_count_problems(text.replace('### 3. Ask\n\n', '### 3. Ask\n\nThree Things first.\n\n', 1)),
+               '"Three Things"')
+    # the key backup only with its condition: a compose user brings their own key and never gets one
+    assert has(rt.ask_count_problems(text.replace(' when MIA made the key', '', 1)), 'key backup'), 'no condition'
 
 
 # --- P25.28: the client lines say what was run and what was only generated; the growth lead's HTTPS path ------

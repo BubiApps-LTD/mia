@@ -656,13 +656,13 @@
   {
    "page": "README.md",
    "text": [
-    "The access your agent gets in setup cannot suggest ad changes."
+    "the `agent-header` helper never gets that permission"
    ],
    "evidence": [
     "``propose`` and ``admin`` are never offered"
    ],
    "source": "file:backend/mia/mcp/tokens.py:50-51",
-   "note": "the local agent grant holds no propose scope (P25.27)"
+   "note": "the local agent grant holds no propose scope (P25.27; moved to the ad-change section, P25.37)"
   },
   {
    "page": "README.md",
@@ -753,7 +753,7 @@
    "evidence": [
     "read only, limited to your projects"
    ],
-   "source": "file:docs/quickstart.md:95",
+   "source": "file:docs/quickstart.md:105",
    "note": "the growth lead's token (P25.28)"
   },
   {
