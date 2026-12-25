@@ -23,8 +23,9 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
     `docker exec mia agent-header` and never `docker exec mia mia agent-header` (J-33);
   - shows every `docker run` line in a code block, backslash-wrapped and pinned (infra/scripts/test_install_paths.py),
     a persistent line and the hardened compose line (J-34); while CHANGELOG.md has no released version: no release
-    badge, "Build from source (today)" before any "After the first release" label, every pinned line under that
-    label and a status line that says pre-release (J-23);
+    badge, "Build from source (today)" before any "After the first release" label, every pinned line and the
+    compose code line under that label (a heading or the `<summary>` of a `<details>` block) and a status line
+    that says pre-release (J-23); today's step 1 runs `mia:local` after `docker build -t mia:local .` (P25.25);
   - says "Set up MIA with the demo data." only after the `--rm` throwaway line (J-24);
   - names in its "these five:" list exactly its comparison table's columns, with each competitor row sourced or at
     most four of them (J-26);
@@ -216,11 +217,11 @@ def client_problems(text):
 
 def install_problems(text, version, is_released):
     p = []
-    runs = list(install.docker_runs(text))
-    for lines, heading, inline in runs:
+    runs = list(install.install_runs(text))
+    for lines, heading, inline, built in runs:
         p += [f'{README}: {x}' for x in install.check_run(lines, heading, inline, version=version,
-                                                        is_released=is_released)]
-    kinds = {'--rm' in ' '.join(lines).split() and 'throwaway' or 'persistent' for lines, _, _ in runs}
+                                                        is_released=is_released, local_built=built)]
+    kinds = {'--rm' in ' '.join(lines).split() and 'throwaway' or 'persistent' for lines, _, _, _ in runs}
     if 'persistent' not in kinds:
         p.append(f'{README}: needs the pinned `docker run` one-liner (J-34)')
     if 'docker compose up -d --wait' not in text:
@@ -234,8 +235,8 @@ def install_problems(text, version, is_released):
         if src < 0 or (label >= 0 and src > label) or src > first_run:
             p.append(f'{README}: "{install.SOURCE_LABEL}" must come first, before "{install.LABEL}" and any '
                      '`docker run` (J-23)')
-        compose = text.find('docker compose up -d --wait')
-        if compose >= 0 and (label < 0 or compose < label):
+        if any(fence and 'docker compose up -d --wait' in line and install.LABEL not in heading
+               for line, heading, fence in install.walk(text)):
             p.append(f'{README}: the pinned compose line belongs under "{install.LABEL}" (J-23)')
         status = re.search(r'^(?:> )?\**Status:?\**:?.*$', text, flags=re.M)
         if not status or 'pre-release' not in status.group(0).lower():

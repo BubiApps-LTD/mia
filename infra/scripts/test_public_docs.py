@@ -7,7 +7,8 @@ docs/assets/readme-claims.json whose source backs it (infra/scripts/doc_claims.p
 and its link are in docs/security-model.md; the five names after "these five" in docs/alternatives.md equal the
 comparison table's columns, and its competitor rows are sourced or at most four; the brief and pruning numbers of
 docs/memory.md equal the constants of backend/mia/memory/budget.py; no link points to a missing file; no hit of
-infra/scripts/forbidden_names.py. The checkers also run, red first, on synthetic pages that break each rule
+infra/scripts/forbidden_names.py. docs/quickstart.md holds its `docker run` lines to infra/scripts/test_install_paths.py
+(P25.25: a `mia:local` line after `docker build -t mia:local .` is today's path). The checkers also run, red first, on synthetic pages that break each rule
 (names in them are fictitious). Run: python3 this file"""
 import os
 import re
@@ -135,13 +136,13 @@ def faq_problems(text):
 
 def quickstart_problems(text, version, is_released):
     p = []
-    runs = list(test_install_paths.docker_runs(text))
-    kinds = {'--rm' in ' '.join(lines).split() and 'throwaway' or 'persistent' for lines, _, _ in runs}
+    runs = list(test_install_paths.install_runs(text))
+    kinds = {'--rm' in ' '.join(lines).split() and 'throwaway' or 'persistent' for lines, _, _, _ in runs}
     if kinds != {'persistent', 'throwaway'}:
         p.append(f'docs/quickstart.md: needs the pinned one-liner and the --rm throwaway demo (got {sorted(kinds)})')
-    for lines, heading, inline in runs:
+    for lines, heading, inline, built in runs:
         p += [f'docs/quickstart.md: {x}' for x in test_install_paths.check_run(
-            lines, heading, inline, version=version, is_released=is_released)]
+            lines, heading, inline, version=version, is_released=is_released, local_built=built)]
     for needle in ('docker compose up -d --wait', 'docker exec mia agent-header', 'claude.ai', 'ChatGPT',
                    'operations/remote-access.md', 'MMP', 'SKAN'):
         if needle not in text:

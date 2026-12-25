@@ -1,43 +1,51 @@
 # Quick start
 
-> Last updated: 2026-12-23 — P25.11 (`mia setup-token` prints the Cursor, Gemini CLI and VS Code lines); 2026-12-23 — P25.05 · Source: [deployment](operations/deployment.md#install-paths), [remote access](operations/remote-access.md), [MCP server](mcp/server.md#authentication), [threat model](security/threat-model.md#trust-boundary)
+> Last updated: 2026-12-25 — P25.25 (today's path builds `mia:local` and runs it on the key volume, no key file or `sudo`; the demo works on today's build); 2026-12-23 — P25.11 (`mia setup-token` prints the Cursor, Gemini CLI and VS Code lines); 2026-12-23 — P25.05 · Source: [deployment](operations/deployment.md#install-paths), [remote access](operations/remote-access.md), [MCP server](mcp/server.md#authentication), [threat model](security/threat-model.md#trust-boundary)
 
 MIA is one container on your machine or server. It listens on `127.0.0.1:8790` only and needs Docker. This page is the short path; every option, the hardware and the failure cases are in [deployment](operations/deployment.md#install-paths).
 
 ## Build from source (today)
 
-No release image is published yet, so today you build it from a checkout:
+No release image is published yet, so today you build it from a checkout. There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git
-cd mia/deploy
-head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
-sudo chown 10001:10001 mia_master_key   # the container reads it as uid 10001
-docker compose up -d --build --wait
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t mia:local .
+docker run -d --name mia --restart unless-stopped \
+  -p 127.0.0.1:8790:8790 \
+  -v mia-data:/data -v mia-keys:/keys \
+  mia:local
 docker logs mia
 ```
 
-`docker logs mia` prints the panel address and the lines for your agent. Back up `mia_master_key` somewhere other than this machine: without it, saved keys cannot be opened.
+`docker logs mia` prints the panel address and the lines for your agent; if they are not there yet, MIA is still starting, so run it again. Port `8790` taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`. The printed lines then name your port.
+
+Back up the key apart from the data; without it, saved keys cannot be opened:
+
+```bash
+(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup \
+  && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)
+```
+
+### Throwaway demo (today)
+
+Try MIA on the demo data without touching an install, beside it on port `8791`. Ctrl-C removes the container and its data:
+
+```bash
+docker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \
+  -e MIA_LOCAL_URL=http://127.0.0.1:8791 \
+  -v /data -v /keys -e MIA_TRY=demo mia:local
+```
+
+Connect your agent as below with the lines this container prints, with `mia-demo` in place of `mia` in the helper command, then tell it: *"Set up MIA with the demo data."* A real install starts clean; demo data loaded into it would stay there.
 
 ## After the first release
 
-The image tag is pinned to a version, never `latest`.
-
-### Throwaway demo (After the first release)
-
-Try MIA on the demo data without touching an install. Ctrl-C removes the container and its data:
-
-```bash
-docker run --rm --name mia-demo -p 127.0.0.1:8790:8790 \
-  -v /data -v /keys -e MIA_TRY=demo \
-  ghcr.io/bubiapps-ltd/mia:0.0.0
-```
-
-Connect your agent as below, with `mia-demo` in place of `mia` in the helper command, then tell it: *"Set up MIA with the demo data."* A real install starts clean; demo data loaded into it would stay there.
+The image tag is pinned to a version, never `latest`. The throwaway demo then takes the same image in place of `mia:local`.
 
 ### One line (After the first release)
 
-Two named volumes: `mia-data` for the data, `mia-keys` for the key MIA creates on its first start.
+The line above with the published image; two named volumes: `mia-data` for the data, `mia-keys` for the key MIA creates on its first start.
 
 ```bash
 docker run -d --name mia --restart unless-stopped \

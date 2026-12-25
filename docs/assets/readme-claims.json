@@ -188,8 +188,73 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:96",
+   "source": "file:docs/operations/deployment.md:126",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "8790"
+   ],
+   "source": "file:deploy/compose.yaml:45",
+   "note": "the default host port of step 1 (P25.25: 'Port 8790 taken?')"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "3"
+   ],
+   "source": "test:infra/scripts/test_public_repo.py:54",
+   "note": "the install has exactly three numbered steps; the key backup is offered again in step 3 (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "10001"
+   ],
+   "source": "file:Dockerfile:74",
+   "note": "the container user that reads the key file of the hardened compose path (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "8791"
+   ],
+   "source": "file:docs/operations/deployment.md",
+   "note": "the throwaway demo's host port beside an install (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "There is no key file to make and no `sudo`"
+   ],
+   "evidence": [
+    "On the key volume a key is generated only when ``/keys`` is a mount point"
+   ],
+   "source": "file:backend/mia/vault/master.py:11-12",
+   "note": "the key-volume line of step 1: MIA generates the key on the mounted volume at its first start (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "This line has no read-only root and no dropped capabilities; the hardened compose path below has them."
+   ],
+   "evidence": [
+    "This line has no `read_only`, `cap_drop` or ulimits; for those use compose."
+   ],
+   "source": "file:docs/operations/deployment.md:32",
+   "note": "the key-volume line is not hardened (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "works on today's build"
+   ],
+   "evidence": [
+    "the throwaway demo line (`--rm`, anonymous /data and /keys, MIA_TRY=demo) starts healthy"
+   ],
+   "source": "test:infra/scripts/test_gates.py:488-493",
+   "note": "verify:smoke builds the image from the checkout and starts the throwaway demo line on it (P25.25)"
   },
   {
    "page": "README.md",
@@ -301,7 +366,7 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:96",
+   "source": "file:docs/operations/deployment.md:126",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
   },
   {

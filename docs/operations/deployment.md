@@ -1,6 +1,6 @@
 # Deployment
 
-> Last updated: 2026-12-25 — P24.76 (the key-volume fix is described without an inline `docker run` line, install-paths rule); 2026-12-25 — P24.78 (failure cases: an unreadable master key stops MIA with one line and the chown to run); 2026-12-23 — P25.11 (`mia setup-token` prints the Cursor, Gemini CLI and VS Code lines); 2026-12-23 — P21.14 (the CDPATH test resolves its temp folder); 2026-12-22 — P20.18 (an exported empty `MIA_PORT` counts as no port given: the free-port search runs and `.env` is read); 2026-12-22 — P21.13 (a relative `MIA_DIR` resolves to one folder under an exported `CDPATH`); 2026-12-22 — P21.12 (the printed backup command shell-quotes the key path: a `'` is written `'\''`); 2026-12-22 — P20.17 (the installer takes the port from `docker compose config` and parses no `.env`); 2026-12-22 — P21 root cause (the installer reads the key path back from compose's escaped YAML: `$$` is `$`, `''` is `'`; a path with a control character or line break stops it); 2026-12-22 — P21 review r2 (the key is the secret file compose resolves; concurrent backup refreshes use their own temporary file); 2026-12-22 — P21 review r1 (the installer keeps a configured `MIA_MASTER_KEY_FILE` as the key; the printed backup command never truncates an old copy); 2026-12-22 — P21.09 (compose keeps the file secret, the key volume is the `docker run` path, ADR-0062; the installer makes the key file again and names one compose file); 2026-12-22 — P21 review r2 (the host-key override is compose.override.yaml); 2026-12-22 — P21.07 (install paths: build from source, pinned one-liner, hardened compose, throwaway demo, trust boundary; the installer makes no host key); 2026-12-22 — P21.02 (the first-start banner, `MIA_TRY`); 2026-12-22 — P20 review r2 (a quoted `.env` value spanning lines is not read as assignments); 2026-12-21 — P20 review r1 (the installer reads `.env` as compose does); 2026-12-21 — P20.09 (the installer prints the published port); 2026-12-21 — P16.14 (the log never holds a setup token); 2026-12-21 — P20.03 (`MIA_LOCAL_URL`, `MIA_PORT`, `container_name: mia`); 2026-11-27 — P11.48 · Source: blueprint §16.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-25 — P25.25 (today's path builds `mia:local` and runs it on the key volume with no key file or `sudo`; the taken-port line; the throwaway demo on today's build; hardened compose from a checkout); 2026-12-25 — P24.76 (the key-volume fix is described without an inline `docker run` line, install-paths rule); 2026-12-25 — P24.78 (failure cases: an unreadable master key stops MIA with one line and the chown to run); 2026-12-23 — P25.11 (`mia setup-token` prints the Cursor, Gemini CLI and VS Code lines); 2026-12-23 — P21.14 (the CDPATH test resolves its temp folder); 2026-12-22 — P20.18 (an exported empty `MIA_PORT` counts as no port given: the free-port search runs and `.env` is read); 2026-12-22 — P21.13 (a relative `MIA_DIR` resolves to one folder under an exported `CDPATH`); 2026-12-22 — P21.12 (the printed backup command shell-quotes the key path: a `'` is written `'\''`); 2026-12-22 — P20.17 (the installer takes the port from `docker compose config` and parses no `.env`); 2026-12-22 — P21 root cause (the installer reads the key path back from compose's escaped YAML: `$$` is `$`, `''` is `'`; a path with a control character or line break stops it); 2026-12-22 — P21 review r2 (the key is the secret file compose resolves; concurrent backup refreshes use their own temporary file); 2026-12-22 — P21 review r1 (the installer keeps a configured `MIA_MASTER_KEY_FILE` as the key; the printed backup command never truncates an old copy); 2026-12-22 — P21.09 (compose keeps the file secret, the key volume is the `docker run` path, ADR-0062; the installer makes the key file again and names one compose file); 2026-12-22 — P21 review r2 (the host-key override is compose.override.yaml); 2026-12-22 — P21.07 (install paths: build from source, pinned one-liner, hardened compose, throwaway demo, trust boundary; the installer makes no host key); 2026-12-22 — P21.02 (the first-start banner, `MIA_TRY`); 2026-12-22 — P20 review r2 (a quoted `.env` value spanning lines is not read as assignments); 2026-12-21 — P20 review r1 (the installer reads `.env` as compose does); 2026-12-21 — P20.09 (the installer prints the published port); 2026-12-21 — P16.14 (the log never holds a setup token); 2026-12-21 — P20.03 (`MIA_LOCAL_URL`, `MIA_PORT`, `container_name: mia`); 2026-11-27 — P11.48 · Source: blueprint §16.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Install paths
 
@@ -8,10 +8,44 @@ Every path below keeps MIA on `127.0.0.1`; for another machine see [remote acces
 
 ### Build from source (today)
 
-No release image is published yet (M19: `CHANGELOG.md` holds only `## [Unreleased]`), so today's path builds the image from a checkout with the hardened compose file:
+No release image is published yet (M19: `CHANGELOG.md` holds only `## [Unreleased]`), so today's path builds the image from a checkout and runs it on the key volume. There is no key file to make and no `sudo`: MIA creates its master key on the `mia-keys` volume at its first start ([P21.01](../security/secrets.md)).
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t mia:local .
+docker run -d --name mia --restart unless-stopped \
+  -p 127.0.0.1:8790:8790 \
+  -v mia-data:/data -v mia-keys:/keys \
+  mia:local
+docker logs mia
+```
+
+`docker logs mia` shows the first-start banner with the panel address and the client lines; if it is not there yet, MIA is still starting, so run it again. Port `8790` taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`; the banner then names your port. `docker rm -f mia` and the same line again reuse the key and the data.
+
+Back up the key apart from the data; without it, saved keys cannot be opened ([secrets](../security/secrets.md)):
+
+```bash
+(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup \
+  && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)
+```
+
+This line has no `read_only`, `cap_drop` or ulimits; for those use compose. Another host port: change the `-p` port and add `-e MIA_LOCAL_URL=http://127.0.0.1:<port>` together.
+
+**Throwaway demo (today).** To try MIA on the demo data without touching an install, beside it on port `8791`. It runs in the foreground; Ctrl-C (or `docker stop mia-demo`) removes the container and both anonymous volumes with it:
+
+```bash
+docker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \
+  -e MIA_LOCAL_URL=http://127.0.0.1:8791 \
+  -v /data -v /keys -e MIA_TRY=demo mia:local
+```
+
+`MIA_TRY=demo` only makes the banner say `Then tell your agent: "Set up MIA with the demo data."` (P21.02). The client line names this container: `docker exec mia-demo agent-header` in place of `docker exec mia agent-header`. A real install starts clean, and MIA has no "remove demo data": raw data is never deleted (U-04), so demo data loaded into a real install stays there. Try the demo here, then install for real.
+
+### Hardened compose from a checkout (today)
+
+`deploy/compose.yaml` builds the same image from the checkout and runs it as a non-root user with a read-only root, no capabilities and the key as a file secret:
+
+```bash
 cd mia/deploy
 head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
 sudo chown 10001:10001 mia_master_key   # the container reads it as uid 10001
@@ -19,15 +53,15 @@ docker compose up -d --build --wait
 docker logs mia
 ```
 
-The key file is the compose key place: `deploy/compose.yaml` mounts it as the Docker secret `mia_master_key` ([ADR-0062](../architecture/adr/0062-compose-keeps-the-file-secret-key-volume-is-the-docker-run-path.md)); back it up somewhere other than this server.
+The key file is the compose key place: `deploy/compose.yaml` mounts it as the Docker secret `mia_master_key` ([ADR-0062](../architecture/adr/0062-compose-keeps-the-file-secret-key-volume-is-the-docker-run-path.md)); back it up somewhere other than this server. The `chown` needs `sudo`; without it, use the key-volume path above, which needs none.
 
-The build tags the image with the compose default `ghcr.io/bubiapps-ltd/mia:<version>` on this machine, so the lines below also work here after it. `docker logs mia` shows the first-start banner with the panel address and the client lines.
+The build tags the image with the compose default `ghcr.io/bubiapps-ltd/mia:<version>` on this machine, so the lines below also work here after it.
 
 ### After the first release
 
 The image tag is `[project].version` of `backend/pyproject.toml`, never `latest` (`infra/scripts/test_install_paths.py` and `container:check` hold the docs, `deploy/compose.yaml` and `deploy/install.sh` to it).
 
-**One line (After the first release).** Two named volumes: `mia-data` for the data, `mia-keys` for the master key MIA creates on its first start ([P21.01](../security/secrets.md)). `docker rm -f mia` and the same line again reuse the key and the data.
+**One line (After the first release).** The line above with the published image in place of `mia:local`; the same two named volumes: `mia-data` for the data, `mia-keys` for the master key MIA creates on its first start.
 
 ```bash
 docker run -d --name mia --restart unless-stopped \
@@ -35,8 +69,6 @@ docker run -d --name mia --restart unless-stopped \
   -v mia-data:/data -v mia-keys:/keys \
   ghcr.io/bubiapps-ltd/mia:0.0.0
 ```
-
-This line has no `read_only`, `cap_drop` or ulimits; for those use compose. Another host port: change the `-p` port and add `-e MIA_LOCAL_URL=http://127.0.0.1:<port>` together.
 
 **Hardened compose (After the first release).** `deploy/compose.yaml`: non-root user, read-only root, `cap_drop: ALL`, `no-new-privileges`, the open-file limit, log rotation, the pinned image default, the file secret `mia_master_key` and `container_name: mia` (details below). In a folder holding that file and the key file `mia_master_key`:
 
@@ -46,15 +78,13 @@ docker compose up -d --wait
 
 `deploy/install.sh` (below) is this path in one command.
 
-**Throwaway demo (After the first release).** To try MIA on the demo data without touching an install. It runs in the foreground; Ctrl-C (or `docker stop mia-demo`) removes the container and both anonymous volumes with it:
+**Throwaway demo (After the first release).** The demo line with the published image:
 
 ```bash
 docker run --rm --name mia-demo -p 127.0.0.1:8790:8790 \
   -v /data -v /keys -e MIA_TRY=demo \
   ghcr.io/bubiapps-ltd/mia:0.0.0
 ```
-
-`MIA_TRY=demo` only makes the banner say `Then tell your agent: "Set up MIA with the demo data."` (P21.02). The client line names this container: `docker exec mia-demo agent-header` in place of `docker exec mia agent-header`. With an install already on 8790, use `-p 127.0.0.1:8791:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8791`. A real install starts clean, and MIA has no "remove demo data": raw data is never deleted (U-04), so demo data loaded into a real install stays there. Try the demo here, then install for real.
 
 ## Failure cases
 
@@ -75,7 +105,7 @@ MIA cannot start: it runs as uid 10001 and cannot read the master key file /run/
 - **Image:** `ghcr.io/bubiapps-ltd/mia:<semver>` (multi-arch: amd64, arm64). Target size < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)). Cosign signature and SBOM, built by the maintainer-dispatched [release workflow](../product/open-source.md#release-workflow) (P12.04).
 - **Compose file** (`deploy/compose.yaml` in the repo):
   - `mia` service with `container_name: mia` (so `docker exec mia …`, e.g. `mia reset-password` and `mia rotate-key`, works on a compose install, P20.03); volume `mia-data:/data`; secret `mia_master_key`, the same as before P21, so an install upgrades with the same command and the same key (P21.09, [ADR-0062](../architecture/adr/0062-compose-keeps-the-file-secret-key-volume-is-the-docker-run-path.md): the key volume `mia-keys` is the one-line `docker run` path only); port `127.0.0.1:${MIA_PORT:-8790}:8790`; `read_only: true`, `tmpfs: /tmp`, `user: 10001`, `security_opt: no-new-privileges`.
-  - `cap_drop: [ALL]`; the secret file is `${MIA_MASTER_KEY_FILE:-./mia_master_key}` next to the compose file (`deploy/.gitignore` keeps it out of git); a secret path that is a directory stops the start; `container:check` requires either the secret or a volume at `/keys` and fails on a key mount or `MIA_MASTER_KEY_PATH` inside `/data`. One-line start without compose: the [pinned one-liner](#after-the-first-release); re-creating the container with the same line reuses the key, and the [throwaway demo](#after-the-first-release) line leaves nothing behind (`verify:smoke` checks all three). Without a volume at `/keys` and without the secret, startup stops and names the fix; `MIA_IMAGE` overrides the image (local builds use `mia:dev`).
+  - `cap_drop: [ALL]`; the secret file is `${MIA_MASTER_KEY_FILE:-./mia_master_key}` next to the compose file (`deploy/.gitignore` keeps it out of git); a secret path that is a directory stops the start; `container:check` requires either the secret or a volume at `/keys` and fails on a key mount or `MIA_MASTER_KEY_PATH` inside `/data`. One-line start without compose: the [key-volume line](#build-from-source-today) (pinned after the first release); re-creating the container with the same line reuses the key, and the [throwaway demo](#build-from-source-today) line leaves nothing behind (`verify:smoke` checks all three). Without a volume at `/keys` and without the secret, startup stops and names the fix; `MIA_IMAGE` overrides the image (local builds use `mia:dev`).
   - `ulimits: nofile: {soft: 65536, hard: 65536}` (P11.29): DuckDB scans every Parquet file of a raw stream at once, and the usual soft limit of 1,024 failed every rebuild on the pilot's lake of about 13,000 Play pull files ("Too many open files"). At startup `mia.runtime.raise_nofile()` lifts the soft limit to the hard one (at most 1,048,576; no privilege needed, so the non-root user and `cap_drop: [ALL]` stay), in `create_app` before the query worker starts (it inherits the limit) and again in the worker's `main()`. When the hard limit is below 65,536 the writer logs a warning and Settings → About shows it. `container:check` requires the key; `verify:smoke` checks the writer's and the query worker's soft limit in the container.
   - **Log rotation and stderr format (P11.48):** `logging: {driver: json-file, options: {max-size: "10m", max-file: "5"}}` caps container logs at 50 MB even on a host with no Docker daemon `log-opts`; `container:check` requires it. At startup `create_app` calls `mia.panel_api.logs.configure_logging()`, which quiets `httpx` and `httpcore` to `WARNING` and attaches a stderr handler with `UtcFormatter` (`YYYY-MM-DDTHH:MM:SS.mmmZ LEVEL logger: message`) on an unconfigured root logger so `docker logs` carries ISO UTC timestamps, levels and logger names.
   - S-07 is enforced by `container:check`; the live check (P0.05) showed uid 10001, read-only `/` and `/app`, writable `/data` and `/tmp`, `NoNewPrivs: 1`, no effective capabilities, healthy `/healthz`.

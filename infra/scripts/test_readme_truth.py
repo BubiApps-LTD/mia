@@ -73,7 +73,8 @@ def test_one_connector_count():
 
 
 def test_a_number_without_a_claim_fails():
-    assert has(changed('No change has been sent', 'About 3 changes have been sent'), 'the number 3 has no claims')
+    # P25.25 claims 3 (the step number in "step 3"); 37 has no claim
+    assert has(changed('No change has been sent', 'About 37 changes have been sent'), 'the number 37 has no claims')
 
 
 def test_install_follows_what_can_i_ask():
@@ -135,6 +136,46 @@ def test_a_pinned_line_sits_under_the_label_before_the_first_release():
     assert has(rt.install_problems(nostatus, '1.2.3', False), 'must say pre-release')
 
 
+LOCAL_STEP = ('**Status: pre-release.**\n\n## Install\n\n### 1. Start MIA\n\n**Build from source (today).** No release '
+              'image is published yet, so you build it.\n\n```bash\ngit clone https://github.com/BubiApps-LTD/mia.git'
+              ' && cd mia\ndocker build -t mia:local .\ndocker run -d --name mia --restart unless-stopped \\\n'
+              '  -p 127.0.0.1:8790:8790 \\\n  -v mia-data:/data -v mia-keys:/keys \\\n  mia:local\ndocker logs mia\n'
+              '```\n\n<details>\n<summary>After the first release: the published image, hardened compose and '
+              'install.sh</summary>\n\n' + PINNED + '\n```bash\ndocker compose up -d --wait\n```\n\n</details>\n')
+LOCAL_THROWAWAY = ('```bash\ndocker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \\\n'
+                   '  -e MIA_LOCAL_URL=http://127.0.0.1:8791 \\\n  -v /data -v /keys -e MIA_TRY=demo mia:local\n```\n')
+
+
+def test_step_one_builds_from_the_checkout_and_folds_the_release_paths():
+    """P25.25: step 1 builds `mia:local` and runs it on the key volume; the published image, the hardened compose
+    and install.sh sit in one <details> block labelled "After the first release"."""
+    assert rt.install_problems(LOCAL_STEP, '1.2.3', False) == [], rt.install_problems(LOCAL_STEP, '1.2.3', False)
+    unbuilt = LOCAL_STEP.replace('docker build -t mia:local .\n', '')
+    assert has(rt.install_problems(unbuilt, '1.2.3', False), 'needs `docker build -t mia:local .`')
+    assert has(rt.install_problems(LOCAL_STEP, '1.2.3', True), 'after the first release the page shows the published')
+    compose = '```bash\ndocker compose up -d --wait\n```\n\n</details>\n'
+    outside = LOCAL_STEP.replace(compose, '</details>\n\n```bash\ndocker compose up -d --wait\n```\n')
+    assert has(rt.install_problems(outside, '1.2.3', False), 'belongs under "After the first release"')
+    # the repository README: step 1 is the local build, and moving the compose line out of the block fails
+    text = readme()
+    step1 = text[text.index('### 1. Start MIA'):text.index('### 2. ')]
+    assert 'docker build -t mia:local .' in step1 and '  mia:local\n' in step1, step1
+    assert '<summary>After the first release' in step1 and step1.count('<details>') == 1, step1
+    assert '\nsudo ' not in step1[:step1.index('<details>')], 'the build-from-source path needs no sudo'
+    moved = changed_text('docker compose up -d --wait\n', '').replace(
+        '</details>\n', '</details>\n\n```bash\ndocker compose up -d --wait\n```\n', 1)
+    assert has(problems_of(moved), 'belongs under "After the first release"'), problems_of(moved)
+    # the demo sentence only after the `mia:local --rm` line
+    phrase = f'Then tell it *"{rt.DEMO_PHRASE}"*\n'
+    assert rt.demo_problems(LOCAL_STEP + '\n' + LOCAL_THROWAWAY + '\n' + phrase) == []
+    assert has(rt.demo_problems(LOCAL_STEP + '\n' + phrase + '\n' + LOCAL_THROWAWAY), 'got persistent')
+    early = changed_text('**Try the demo first', phrase + '\n**Try the demo first')
+    assert has(problems_of(early), 'only after the `--rm` throwaway line'), problems_of(early)
+    # a code line over 80 characters in the new block fails
+    wide = changed_text('docker build -t mia:local .\n', 'docker build -t mia:local . ' + '#' * 60 + '\n')
+    assert has(problems_of(wide), 'a code line of'), problems_of(wide)
+
+
 def test_the_demo_phrase_only_after_the_throwaway_line():
     phrase = f'Then tell your agent *"{rt.DEMO_PHRASE}"*\n'
     assert rt.demo_problems(THROWAWAY + '\n' + phrase) == []
@@ -177,7 +218,7 @@ def test_trust_context_growth_proofs_and_footer():
     assert has(changed('Documentation map:', 'Plan: [TODO.md](TODO.md). Documentation map:'), 'tracking file TODO.md')
     assert has(changed('All other names are the property of their respective owners.', ''), 'footnote')
     assert has(changed('## FAQ\n', '## FAQ\n\nWho is right?\n'), 'not "Who is right?"')
-    assert has(changed('docker compose up -d --build --wait\n', 'docker compose up -d --build --wait' + ' ' * 60 + '\n'),
+    assert has(changed('docker build -t mia:local .\n', 'docker build -t mia:local .' + ' ' * 60 + '\n'),
                'a code line of')
 
 

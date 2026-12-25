@@ -54,20 +54,31 @@ You need Docker with Compose v2 (Linux, macOS with Docker Desktop or OrbStack, W
 
 ### 1. Start MIA
 
-**Build from source (today).** No release image is published yet:
+**Build from source (today).** No release image is published yet, so you build it. There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git && cd mia/deploy
-head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
-sudo chown 10001:10001 mia_master_key   # the container reads it as uid 10001
-docker compose up -d --build --wait
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t mia:local .
+docker run -d --name mia --restart unless-stopped \
+  -p 127.0.0.1:8790:8790 \
+  -v mia-data:/data -v mia-keys:/keys \
+  mia:local
+docker logs mia
 ```
 
-The master key encrypts every saved credential. Back up `mia_master_key` somewhere other than this machine: without it, saved keys cannot be opened ([secrets](docs/security/secrets.md)).
+`docker logs mia` prints the panel address and the lines for your agent; if they are not there yet, MIA is still starting, so run it again. Port 8790 taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`. The printed lines then name your port; use them in step 2.
 
-#### One line (After the first release)
+Back up the key apart from the data (the admin page in step 3 also offers it as a download); without it, saved keys cannot be opened ([secrets](docs/security/secrets.md)):
 
-Two named volumes: `mia-data` for the data, `mia-keys` for the key MIA creates on its first start.
+```bash
+(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup \
+  && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)
+```
+
+This line has no read-only root and no dropped capabilities; the hardened compose path below has them.
+
+<details>
+<summary>After the first release: the published image, hardened compose and install.sh</summary>
 
 ```bash
 docker run -d --name mia --restart unless-stopped \
@@ -76,22 +87,17 @@ docker run -d --name mia --restart unless-stopped \
   ghcr.io/bubiapps-ltd/mia:0.0.0
 ```
 
-Back up that key apart from the data:
+`deploy/compose.yaml` runs MIA as a non-root user with a read-only root, no capabilities and the key as a file secret. In a folder holding that file (from a checkout this works today with `--build`):
 
 ```bash
-(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup \
-  && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)
-```
-
-#### Hardened compose (After the first release)
-
-`deploy/compose.yaml` runs MIA as a non-root user with a read-only root, no capabilities and the key as a file secret. In a folder holding that file and the key file `mia_master_key`:
-
-```bash
+head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
+sudo chown 10001:10001 mia_master_key   # read as uid 10001
 docker compose up -d --wait
 ```
 
-[`deploy/install.sh`](deploy/install.sh) does this path in one command; read it before you run it. Other ports, upgrades and the failure cases: [deployment](docs/operations/deployment.md).
+[`deploy/install.sh`](deploy/install.sh) does this path in one command and gives the key file to uid 10001 without `sudo`; read it before you run it. Other ports, upgrades and failure cases: [deployment](docs/operations/deployment.md).
+
+</details>
 
 ### 2. Connect your agent
 
@@ -120,17 +126,15 @@ Cursor, Gemini CLI and VS Code: `docker exec mia mia setup-token` prints a setup
 
 Tell your agent *"Set up MIA with my apps."* It creates the project, adds the apps, connects and tests each source, links your repositories and starts the first sync. You do the three things an agent should not, each on MIA's own page: set the admin password and save the key backup, type each source key, and approve ad changes.
 
-#### Throwaway demo (After the first release)
-
-Try the demo data without touching an install; Ctrl-C removes the container and its data:
+**Try the demo first (works on today's build).** A throwaway container beside your install, on port 8791; Ctrl-C removes it and its data:
 
 ```bash
-docker run --rm --name mia-demo -p 127.0.0.1:8790:8790 \
-  -v /data -v /keys -e MIA_TRY=demo \
-  ghcr.io/bubiapps-ltd/mia:0.0.0
+docker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \
+  -e MIA_LOCAL_URL=http://127.0.0.1:8791 \
+  -v /data -v /keys -e MIA_TRY=demo mia:local
 ```
 
-Use `mia-demo` in place of `mia` in the helper line, then tell your agent *"Set up MIA with the demo data."* Demo data loaded into a real install stays there.
+Connect your agent with the lines this container prints, with `mia-demo` in place of `mia`, then tell it *"Set up MIA with the demo data."* Demo data loaded into a real install stays there.
 
 ## Can my agent change my ads?
 
