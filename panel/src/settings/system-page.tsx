@@ -270,6 +270,7 @@ const OFF_TEXT: Record<NonNullable<OutboundSource["off_reason"]>, string> = {
   demo: "Off: demo data; nothing is called",
   not_added: "Off: MIA adds it when its scheduler starts",
   no_active_connection: "Off: no active connection",
+  no_source_yet: "Off: starts when you connect your first source",
   switched_off: "Off: turned off in Settings › General",
 };
 

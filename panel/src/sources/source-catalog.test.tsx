@@ -368,16 +368,33 @@ describe("tile state", () => {
     });
     const demo = catalogFake();
     demo.outbound = [ecbRow("demo")];
+    // P24.85: the demo has its built-in connection (not demo data) but its pull is off
+    demo.summaries = [
+      {
+        ...connectionSummary("builtin-ecb-fx"),
+        source: "ecb_fx",
+        credential_set: false,
+        demo: false,
+      },
+    ];
     const view = renderWithApi(demo, <SourceCatalog projectId={demo.projectId} />);
     const tile = () =>
       screen
         .getByRole("list", { name: "Sources" })
         .querySelector<HTMLElement>('[data-source="ecb_fx"]');
     await within(await screen.findByRole("list", { name: "Sources" })).findByText(
-      "Built in · off in the demo",
+      "Built in · off while only demo data is here: the demo uses its own sample rates",
     );
     expect(tile()).not.toHaveTextContent("always on");
     view.unmount();
+
+    const waiting = catalogFake();
+    waiting.outbound = [ecbRow("no_source_yet")];
+    const second = renderWithApi(waiting, <SourceCatalog projectId={waiting.projectId} />);
+    await within(await screen.findByRole("list", { name: "Sources" })).findByText(
+      "Built in · starts when you connect your first source",
+    );
+    second.unmount();
 
     const fresh = catalogFake();
     fresh.outbound = [ecbRow("not_added")];

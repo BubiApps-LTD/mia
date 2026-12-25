@@ -19,7 +19,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { StatusIcon, StatusText } from "@/connections/parts";
-import { builtinHealth, cardHealth, DEMO_ONLY_TEXT } from "@/connections/state";
+import { builtinHealth, builtinOffText, cardHealth, DEMO_ONLY_TEXT } from "@/connections/state";
 import { STATUS_PULSE_CLASS, useJustChanged } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { NOT_SYNCING, ProviderDialog } from "@/sources/provider-dialog";
@@ -429,23 +429,17 @@ function Tile({
 
 /**
  * P14.06, P24.55: the built-in ECB connection's real state (Syncing, Data available, Needs attention) once
- * its summary is loaded. Without one it says why from the Outbound calls row of Settings: off on a demo
- * install (the demo uses sample rates), or added when MIA's scheduler starts; "Built in" while loading.
+ * its summary is loaded. While it is off it says why from the Outbound calls row of Settings (P24.85): off
+ * while only demo data is here (the demo uses its own sample rates), waiting for the first real source, or
+ * added when MIA's scheduler starts; "Built in" while loading.
  */
 function EcbTile({ summaries }: { summaries: readonly ConnectionSummary[] | undefined }) {
   const settings = useSettings();
   const reason = settings.data?.outbound.find((row) => row.source === "ecb_fx")?.off_reason ?? null;
   const builtin = summaries?.find((c) => c.source === "ecb_fx" && !c.demo);
-  const state =
-    builtin === undefined || reason === "demo" || reason === "not_added"
-      ? null
-      : builtinHealth(builtin.sync);
-  const text =
-    reason === "demo"
-      ? "Built in · off in the demo"
-      : reason === "not_added"
-        ? "Built in · starts with MIA's scheduler"
-        : "Built in";
+  const off = builtinOffText(reason);
+  const state = builtin === undefined || off !== null ? null : builtinHealth(builtin.sync);
+  const text = off ?? "Built in";
   return (
     <div className={TILE_CLASS} data-source="ecb_fx">
       <ProviderMark provider="ecb_fx" />

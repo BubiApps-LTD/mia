@@ -38,6 +38,7 @@ from mia.connectors.base.spec import ConnectorSpec
 from mia.mcp.tokens import endpoint_url, local_origin
 from mia.runtime import open_file_limit
 from mia.state import SqliteRecordStore
+from mia.state.builtin import builtin_pulls_on
 from mia.state.demo import demo_connections
 from mia.state.generations import GenerationStore
 from mia.state.migrations import current_revision
@@ -194,8 +195,9 @@ class OutboundRefusal(_Body):
     """When the refused pull ended (UTC ``Z``)."""
 
 
-OffReason = Literal["demo", "not_added", "no_active_connection", "switched_off"]
-"""Why an outbound row is off (P24.55)."""
+OffReason = Literal["demo", "not_added", "no_active_connection", "no_source_yet", "switched_off"]
+"""Why an outbound row is off (P24.55). ``no_source_yet``: a built-in source waits for the install's first
+real source (P24.85); ``demo``: only the demo's data is here (a built-in source then waits too)."""
 
 
 class OutboundSource(_Body):
@@ -379,8 +381,9 @@ def outbound_sources(
     """Every source that may call out, with its allowed hosts (P24.41, U-05): one row per shipped source with
     at least one connection, the built-in ECB exchange rates and the update check, in the registry's order."""
     shipped = _shipped_specs() if specs is None else specs
-    demo_install = get_setting(engine, MODE_KEY) == "demo"  # the condition mia.doctor's ECB check uses
+    demo_install = get_setting(engine, MODE_KEY) == "demo"
     demo = demo_connections(engine)
+    real_source = builtin_pulls_on(engine)
     with engine.connect() as conn:
         rows = conn.execute(
             select(connections.c.connection_id, connections.c.source, connections.c.status)
@@ -418,7 +421,10 @@ def outbound_sources(
             if c in last_refused and (c not in last_done or last_done[c] < last_refused[c])
         ]
         reason: OffReason | None = None
-        if not mine:
+        if source in BUILTIN_SOURCES and not real_source:
+            # P24.85: the built-in pull waits for the first real source, whether or not its connection exists
+            reason = "demo" if demo_install else "no_source_yet"
+        elif not mine:
             reason = "demo" if demo_install else "not_added"  # only a built-in source has a row without one
         elif all(c in demo for c in mine):
             reason = "demo"  # demo connections never leave the process

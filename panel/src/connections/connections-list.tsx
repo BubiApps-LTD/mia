@@ -5,7 +5,7 @@ import { InboxIcon, PlugIcon } from "lucide-react";
 
 import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import type { ConnectionSummary } from "@/api/client";
-import { useConnections, useProjects, useUnassigned } from "@/api/queries";
+import { useConnections, useProjects, useSettings, useUnassigned } from "@/api/queries";
 import { PublishBanner } from "@/components/publish-banner";
 import { EmptyState, QueryState } from "@/components/states";
 import { StatusHeader } from "@/components/status-header";
@@ -13,6 +13,8 @@ import { Badge } from "@/components/ui/badge";
 import { OpenRequests } from "@/connections/open-requests";
 import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
 import {
+  BUILTIN_PREFIX,
+  builtinOffText,
   connectionHealth,
   connectionProjects,
   noSyncReason,
@@ -79,6 +81,11 @@ function AssignedProjects({
 export function ConnectionsList() {
   const connections = useConnections();
   const projects = useProjects();
+  // P24.85: a built-in source with no next run says why from its Outbound calls row, as the ECB tile does
+  const settings = useSettings();
+  const offReasons = new Map(
+    (settings.data?.outbound ?? []).map((row) => [row.source, row.off_reason ?? null]),
+  );
   const projectNames = new Map((projects.data ?? []).map((p) => [p.project_id, p.name]));
   const unassigned = useUnassigned();
   const waiting = unassignedCount(unassigned.data);
@@ -201,11 +208,19 @@ export function ConnectionsList() {
                         <HealthBadge connection={c} />
                       </TableCell>
                       <TableCell className="pr-3 whitespace-normal">
-                        <SyncLine
-                          connection={c}
-                          className="text-sm"
-                          fallback={noSyncReason(c) ?? "Not syncing"}
-                        />
+                        {c.connection_id.startsWith(BUILTIN_PREFIX) &&
+                        builtinOffText(offReasons.get(c.source)) !== null ? (
+                          // P24.85: an off built-in source says why, never "Waiting for first sync"
+                          <span className="text-sm">
+                            {builtinOffText(offReasons.get(c.source))}
+                          </span>
+                        ) : (
+                          <SyncLine
+                            connection={c}
+                            className="text-sm"
+                            fallback={noSyncReason(c) ?? "Not syncing"}
+                          />
+                        )}
                       </TableCell>
                       <TableCell className="whitespace-normal">
                         <AssignedProjects connection={c} projectNames={projectNames} />

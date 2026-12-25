@@ -2,6 +2,7 @@
 
 import type {
   ConnectionSummary,
+  OutboundSource,
   SourceCard,
   SyncInfo,
   UnassignedList,
@@ -243,19 +244,45 @@ export const DEMO_NO_SYNC = "Sample data, never syncs";
  */
 export const DEMO_ONLY_TEXT = "Demo data only: not available in this version";
 
+/** P24.85: the built-in ECB pull is off while only the demo's data is here. */
+export const BUILTIN_DEMO_TEXT =
+  "Built in · off while only demo data is here: the demo uses its own sample rates";
+/** P24.85: the built-in ECB pull waits for the install's first real source. */
+export const BUILTIN_NO_SOURCE_TEXT = "Built in · starts when you connect your first source";
+/** P24.55: a start without MIA's scheduler adds no built-in connection. */
+export const BUILTIN_NOT_ADDED_TEXT = "Built in · starts with MIA's scheduler";
+
+/**
+ * Why a built-in source is off, from its Outbound calls row (`off_reason`, the same reason `settings_get`
+ * serves the agent); `null` when it is on or the reason is not a built-in one. The Connections Sync cell
+ * and the catalog's ECB tile both say this.
+ */
+export function builtinOffText(reason: OutboundSource["off_reason"] | undefined): string | null {
+  if (reason === "demo") return BUILTIN_DEMO_TEXT;
+  if (reason === "no_source_yet") return BUILTIN_NO_SOURCE_TEXT;
+  if (reason === "not_added") return BUILTIN_NOT_ADDED_TEXT;
+  return null;
+}
+
 /**
  * Why a connection has no next sync, or `null` when it has one or a sync is under way (P13.25, R-02):
  * "Waits for Google sign-in", "Paused" (every data feed off), "Waits for a working key"…, never a bare
- * "Not scheduled".
+ * "Not scheduled". A built-in connection with no next run says why from its Outbound calls row
+ * (`builtinReason`, P24.85).
  */
 export function noSyncReason(
   c: HealthInput &
     Pick<ConnectionSummary, "source"> &
     Partial<Pick<ConnectionSummary, "available_in_this_version">>,
   now: Date = new Date(),
+  builtinReason: OutboundSource["off_reason"] = null,
 ): string | null {
   if (c.demo) return c.available_in_this_version === false ? DEMO_ONLY_TEXT : DEMO_NO_SYNC;
   if (c.sync.activity !== "idle" || c.sync.next_run_at !== null) return null;
+  if (c.connection_id?.startsWith(BUILTIN_PREFIX) === true) {
+    const off = builtinOffText(builtinReason);
+    if (off !== null) return off;
+  }
   const health = connectionHealth(c, now);
   switch (health.kind) {
     case "no_credential":

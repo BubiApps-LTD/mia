@@ -797,9 +797,10 @@ def create_app(
             # queued on the first plan, daily gap scan), published by the warehouse publisher; the credential
             # is decrypted here, in the writer (T-01, U-06, U-08).
             # P14.06: the shipped sources that need no credential (ECB rates) are built-in connections,
-            # added before the scheduler plans its first tick (also on an upgraded install). The throwaway
-            # demo container (MIA_TRY=demo) gets none, like any demo install (P21 review r1): a real ECB
-            # backfill would replace the demo's synthetic rates.
+            # added before the scheduler plans its first tick (also on an upgraded install). The planner and
+            # the pull handler wait for ``builtin_pulls_on`` (P24.85): until the install holds a real source
+            # the connection is neither planned nor pulled, so an empty or demo-only install calls no host.
+            # The throwaway demo container (MIA_TRY=demo) gets none, like any demo install (P21 review r1).
             try:
                 if ADD_BUILTINS and not try_demo():
                     ensure_builtin_connections(app.state.state_engine, pull_connectors())

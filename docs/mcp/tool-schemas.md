@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 502,119 bytes, about 167,373 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 502,135 bytes, about 167,379 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -23329,6 +23329,7 @@ Context cost: `tools/list`: 502,119 bytes, about 167,373 tokens (measured 2026-1
                   "demo",
                   "not_added",
                   "no_active_connection",
+                  "no_source_yet",
                   "switched_off"
                 ],
                 "type": "string"

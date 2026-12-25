@@ -16,7 +16,7 @@ import { type SyntheticEvent, useState } from "react";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useConnection, useProjects, useWriteSettings } from "@/api/queries";
+import { useConnection, useProjects, useSettings, useWriteSettings } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { ListPager, ListSearch, NoMatches } from "@/components/list-search";
 import {
@@ -257,6 +257,10 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
  */
 function StatusSummary({ detail }: { detail: ConnectionDetail }) {
   const c = detail.connection;
+  // P24.85: a built-in source with no next run says why from its Outbound calls row
+  const settings = useSettings();
+  const offReason =
+    settings.data?.outbound.find((row) => row.source === c.source)?.off_reason ?? null;
   // P11.54: "Next sync" is the next scheduled pull's time; a running backfill chunk never replaces it
   const scheduled = nextScheduled(c.sync);
   const next = scheduled === null ? null : nextRunText(scheduled);
@@ -301,7 +305,7 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
             ? "Syncing now"
             : lane === "queued"
               ? "Queued"
-              : (noSyncReason(c) ?? "Not planned yet"),
+              : (noSyncReason(c, undefined, offReason) ?? "Not planned yet"),
       ...(c.demo || next?.title === undefined ? {} : { title: next.title }),
     },
   ];

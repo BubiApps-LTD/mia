@@ -892,6 +892,30 @@ def test_a_disconnected_demo_connection_still_says_it_holds_demo_data(data_dir: 
         assert (detail["demo"], detail["demo_data"]) == (False, True)
 
 
+def test_the_builtin_ecb_connection_is_never_demo_data(data_dir: Path) -> None:
+    """P24.85: the built-in ECB connection is active without a credential like a demo connection, but it is
+    public reference data: ``demo`` and ``demo_data`` are False on a demo install and on a real one."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    with TestClient(create_app()) as c:
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        engine = c.app.state.state_engine  # type: ignore[attr-defined]
+        assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == [BUILTIN_ECB_FX]
+        set_setting(engine, MODE_KEY, "demo")
+        register_projects(ProjectStore(engine), build_world())
+        by_id = {x["connection_id"]: x for x in c.get("/api/connections").json()}
+        assert (by_id[BUILTIN_ECB_FX]["demo"], by_id[BUILTIN_ECB_FX]["demo_data"]) == (False, False)
+        assert all(x["demo"] for cid, x in by_id.items() if cid != BUILTIN_ECB_FX)
+        set_setting(engine, MODE_KEY, "connect")
+        detail = c.get(f"/api/connections/{BUILTIN_ECB_FX}").json()["connection"]
+        assert (detail["demo"], detail["demo_data"]) == (False, False)
+
+
 # --- P11.50: the warehouse publish state and "Synced, not yet published" ------------------------------------
 
 

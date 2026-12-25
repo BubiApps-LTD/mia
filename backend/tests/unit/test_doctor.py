@@ -209,3 +209,49 @@ def test_the_key_check_shows_the_startup_line_for_an_unreadable_key(
         f"MIA cannot start: it runs as uid 10001 and cannot read the master key file {key} "
         f"(owner uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o}). Run: chown 10001:10001 {key}"
     )
+
+
+# --- P24.85: the built-in ECB pull waits for the first real source ----------------------------------------
+
+
+def test_a_demo_install_without_ecb_pulls_reports_that_mia_calls_no_ecb_host(tmp_path: Path) -> None:
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.doctor import check_reference_rates
+    from mia.state.builtin import ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+        set_setting(engine, MODE_KEY, "demo")
+        check = check_reference_rates(engine)
+        assert check.status is Status.INFO
+        assert check.detail == (
+            "off: this install holds no real source yet, so MIA calls no ECB host; "
+            "demo answers use the demo's sample rates"
+        )
+    finally:
+        engine.dispose()
+
+
+def test_a_demo_install_with_earlier_ecb_pulls_warns_and_names_them(tmp_path: Path) -> None:
+    """The walkthrough install: chunks pulled before the demo was chosen replace the sample rates."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.doctor import check_reference_rates
+    from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+        _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0)
+        _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0 + timedelta(minutes=5))
+        set_setting(engine, MODE_KEY, "demo")
+        check = check_reference_rates(engine)
+        assert check.status is Status.WARN
+        assert "2 pulls from data-api.ecb.europa.eu finished before the demo was chosen" in check.detail
+        assert "core.fx_rates" in check.detail
+    finally:
+        engine.dispose()

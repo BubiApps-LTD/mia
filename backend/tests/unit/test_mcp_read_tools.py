@@ -879,7 +879,9 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     from mia.lake.writer import LakeWriter
 
     for who in ("solo", "all"):
-        assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+        # P24.85: no real source yet, so the built-in pull waits and the warning says so
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+        assert "off until the first real source is connected" in warning
     assert _ecb_warnings(ok(await call(ecb_site, "solo", "project_overview", project=SOLO)))
     for who, project in (("solo", SOLO), ("all", "portfolio")):
         status = ok(await call(ecb_site, who, "sync_status", project=project))

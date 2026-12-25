@@ -219,17 +219,20 @@ def test_console_script_is_declared() -> None:
 
 
 def test_doctor_reports_the_builtin_ecb_rates(tmp_path: Path) -> None:
-    """P14.06: never pulled or held is a warning; a finished pull is ok."""
+    """P14.06: never pulled or held is a warning; a finished pull is ok. P24.85 (requirement changed): this
+    holds once the install has a real source; before that the check reads off (test_doctor)."""
     from mia.connectors.ecb_fx import EcbFxConnector
     from mia.doctor import check_reference_rates
     from mia.scheduler import JobKind, JobQueue, Priority
     from mia.state import open_state, state_path
     from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
     from mia.state.holds import StreamHoldStore
+    from mia.state.projects import ProjectStore
 
     engine = open_state(state_path(tmp_path))
     try:
         ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+        ProjectStore(engine).add_connection("rc-own", source="revenuecat", level="account", display_name="RC")
         assert check_reference_rates(engine).status is Status.WARN
         now = datetime(2026, 12, 7, 18, 0, tzinfo=UTC)
         queue = JobQueue(engine)

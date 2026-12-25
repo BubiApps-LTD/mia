@@ -78,6 +78,8 @@ class FakeConnections {
   masterSwitch = false;
   completed: unknown = null;
   requests: string[] = [];
+  /** P24.85: the Outbound calls rows of Settings (`off_reason` of the built-in ECB source). */
+  outbound: { source: string; off_reason: string | null }[] = [];
   /** P13.10: the list's connections (`null`: the one example connection), discovery and bindings. */
   listed: ConnectionSummary[] | null = null;
   unassignedCampaigns = 0;
@@ -418,6 +420,7 @@ class FakeConnections {
     if (url.pathname.startsWith("/api/connections/")) {
       return json({ detail: "connection nope does not exist" }, 404);
     }
+    if (url.pathname === "/api/settings") return json({ outbound: this.outbound });
     if (url.pathname === "/api/actions/settings") {
       return json({
         master_switch: this.masterSwitch,
@@ -669,6 +672,64 @@ describe("connections", () => {
     expect(
       within(groups[3] as HTMLElement).getByRole("row", { name: /Demo one/ }),
     ).toBeInTheDocument();
+  });
+
+  it("the built-in ECB row on a demo install says why it is off and is not demo data (P24.85)", async () => {
+    const server = new FakeConnections();
+    const base = server.summary();
+    const idle = { ...base.sync, has_data: false, next_run_at: null, covered_through: null };
+    server.listed = [
+      {
+        ...base,
+        connection_id: "c-demo",
+        display_name: "Demo one",
+        credential_set: false,
+        demo: true,
+        demo_data: true,
+      },
+      {
+        ...base,
+        connection_id: "builtin-ecb-fx",
+        source: "ecb_fx",
+        display_name: "ECB exchange rates",
+        credential_set: false,
+        expires_at: null,
+        demo: false,
+        demo_data: false,
+        sync: idle,
+      },
+    ];
+    server.outbound = [{ source: "ecb_fx", off_reason: "demo" }];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const ecb = within(table).getByRole("row", { name: /ECB exchange rates/ });
+    expect(
+      await within(ecb).findByText(
+        "Built in · off while only demo data is here: the demo uses its own sample rates",
+      ),
+    ).toBeInTheDocument();
+    const demoGroup = within(table).getByRole("rowgroup", { name: /^Demo data/ });
+    expect(within(demoGroup).queryByRole("row", { name: /ECB exchange rates/ })).toBeNull();
+    expect(within(demoGroup).getByRole("row", { name: /Demo one/ })).toBeInTheDocument();
+  });
+
+  it("the built-in ECB row without a real source says it starts with the first one (P24.85)", () => {
+    const now = new Date("2026-12-25T12:00:00Z");
+    const base = new FakeConnections().summary();
+    const ecb = {
+      ...base,
+      connection_id: "builtin-ecb-fx",
+      source: "ecb_fx",
+      credential_set: false,
+      demo: false,
+      sync: { ...base.sync, has_data: false, next_run_at: null },
+    };
+    expect(noSyncReason(ecb, now, "no_source_yet")).toBe(
+      "Built in · starts when you connect your first source",
+    );
+    expect(noSyncReason(ecb, now, "demo")).toBe(
+      "Built in · off while only demo data is here: the demo uses its own sample rates",
+    );
   });
 
   it("opens the catalog from the header in a dialog with Close and Esc", async () => {

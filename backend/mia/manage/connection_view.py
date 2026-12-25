@@ -30,6 +30,7 @@ from mia.manage.publish import Published, WarehousePublish, warehouse_publish
 from mia.scheduler.history import max_history_depth
 from mia.scheduler.manual import needs_sign_in, unscheduled_streams, uses_service_account, waiting_part
 from mia.scheduler.model import DEFAULT_SYNC_EVERY
+from mia.state.builtin import is_builtin
 from mia.state.connections import (
     FAILING,
     ConnectionStreamStore,
@@ -400,15 +401,16 @@ def _own_covered(pulled_through: date | None, published: str | None) -> str | No
     return min(pulled_through.isoformat(), published)
 
 
-def is_demo(status: str, credential_set: bool) -> bool:
+def is_demo(connection_id: str, status: str, credential_set: bool) -> bool:
     """A connection the demo data set registered (``mia demo`` or the wizard's demo choice, P13.27).
 
     The panel and the GitHub flow create a connection only together with its credential (``untested``
     or, for GitHub, ``active`` after its test); Disconnect sets ``disconnected``. So an ``active``
     connection without a saved credential is one the demo registered: its data sits in the lake and the
-    scheduler never pulls it.
+    scheduler never pulls it. A built-in connection (``builtin-``, P14.06) is active without a credential
+    too, but it is public reference data, never the demo's (P24.85).
     """
-    return status == "active" and not credential_set
+    return status == "active" and not credential_set and not is_builtin(connection_id)
 
 
 def bound_selectors(connectors: Mapping[str, CardConnector]) -> dict[str, str]:
@@ -528,8 +530,9 @@ def _summary(
         status=c.status,
         expires_at=_iso(c.expires_at),
         credential_set=credential_set,
-        demo=is_demo(c.status, credential_set),
-        demo_data=is_demo(c.status, credential_set) or c.connection_id in demo_connections(engine),
+        demo=is_demo(c.connection_id, c.status, credential_set),
+        demo_data=is_demo(c.connection_id, c.status, credential_set)
+        or (c.connection_id in demo_connections(engine) and not is_builtin(c.connection_id)),
         needs_sign_in=signed_out,
         writes_available=c.source in PLATFORMS,
         writes_enabled=c.source in PLATFORMS and writes_enabled(engine, c.connection_id),

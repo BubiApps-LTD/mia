@@ -4646,7 +4646,7 @@ export interface components {
             /** Last Pull Finished At */
             last_pull_finished_at: string | null;
             /** Off Reason */
-            off_reason?: ("demo" | "not_added" | "no_active_connection" | "switched_off") | null;
+            off_reason?: ("demo" | "not_added" | "no_active_connection" | "no_source_yet" | "switched_off") | null;
             /** On */
             on: boolean;
             /** Refused */

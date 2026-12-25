@@ -25806,6 +25806,7 @@ None.
                   "demo",
                   "not_added",
                   "no_active_connection",
+                  "no_source_yet",
                   "switched_off"
                 ],
                 "type": "string"

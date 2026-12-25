@@ -523,7 +523,7 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
         "connections": 0,
         "last_pull_finished_at": None,
         "on": False,
-        "off_reason": "not_added",
+        "off_reason": "no_source_yet",  # P24.85: no real source yet, so the built-in pull waits
         "refused": [],
         "host_reasons": {},
     }
@@ -587,9 +587,13 @@ def test_outbound_lists_the_allowed_hosts_per_source(client: TestClient) -> None
 
 
 def test_outbound_built_in_ecb_is_on_with_its_built_in_connection(client: TestClient) -> None:
-    """A real install adds the ECB rates' built-in connection at start (P14.06): its row reads on."""
+    """A real install adds the ECB rates' built-in connection at start (P14.06): with a real source (P24.85)
+    its row reads on."""
     engine = _engine(client)
     assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == [BUILTIN_ECB_FX]
+    ProjectStore(engine).add_connection(
+        "rc-own", source="revenuecat", level="account", display_name="RC", status="active"
+    )
     _pull(engine, 1, BUILTIN_ECB_FX, "done", "2026-12-22T06:00:00.000000Z", None)
     row = _rows(client)["ecb_fx"]
     assert (
@@ -612,6 +616,8 @@ def test_outbound_demo_rows_are_off_and_say_why(client: TestClient) -> None:
     """A demo install pulls no ECB rates and its demo connections never leave the process: each row reads
     Off with the reason ``demo``, never on. The panel and ``settings_get`` serve the same reason."""
     engine = _engine(client)
+    # P24.85: a persistent start adds the built-in before the demo is chosen; its pull still waits
+    assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == [BUILTIN_ECB_FX]
     set_setting(engine, MODE_KEY, "demo")
     projects = ProjectStore(engine)
     projects.add_connection(
@@ -634,10 +640,20 @@ def test_outbound_demo_rows_are_off_and_say_why(client: TestClient) -> None:
     assert _state(_rows(client), "google_ads") == (True, None)
 
 
+def test_a_connect_install_with_only_the_builtin_says_no_source_yet(client: TestClient) -> None:
+    """P24.85: the built-in connection exists but no real source does: Off, ``no_source_yet``."""
+    engine = _engine(client)
+    set_setting(engine, MODE_KEY, "connect")
+    assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == [BUILTIN_ECB_FX]
+    assert _state(_rows(client), "ecb_fx") == (False, "no_source_yet")
+
+
 def test_outbound_real_rows_say_why_they_are_off(client: TestClient) -> None:
     engine = _engine(client)
-    # a real install before the scheduler added the built-in connection
-    assert _state(_rows(client), "ecb_fx") == (False, "not_added")
+    # P24.85: a connect-mode install with no source: the built-in waits for the first real source, whether
+    # or not its connection exists
+    set_setting(engine, MODE_KEY, "connect")
+    assert _state(_rows(client), "ecb_fx") == (False, "no_source_yet")
     projects = ProjectStore(engine)
     projects.add_connection(
         "rc-gone", source="revenuecat", level="account", display_name="RC", status="disconnected"
@@ -648,6 +664,8 @@ def test_outbound_real_rows_say_why_they_are_off(client: TestClient) -> None:
     rows = _rows(client)
     assert _state(rows, "revenuecat") == (False, "no_active_connection")
     assert _state(rows, "app_store_connect") == (False, "no_active_connection")
+    # a real install before the scheduler added the built-in connection
+    assert _state(rows, "ecb_fx") == (False, "not_added")
     # the built-in active: on, no reason
     ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
     assert _state(_rows(client), "ecb_fx") == (True, None)

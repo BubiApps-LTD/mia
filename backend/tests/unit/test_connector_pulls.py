@@ -396,10 +396,19 @@ def test_every_card_connector_is_schedulable() -> None:
 # --- P14.06: the built-in ECB reference rates -------------------------------------------------------------
 
 
-async def test_builtin_ecb_is_planned_and_pulls_without_credential(engine: Engine, data_dir: Path) -> None:
-    """A fresh connect-mode install gets the built-in ECB connection at app start; it is planned without a
-    credential, its first queued backfill chunk pulls through the fake ECB API into the lake, and after a
-    publish core.fx_rates has rows in a project scope."""
+def _real_source(engine: Engine, master_key_file: Path, connection_id: str = "conn-real") -> None:
+    """The install's first real source: a connection outside the demo set with a sealed fake credential."""
+    ProjectStore(engine).add_connection(connection_id, source=SPEC.id, level="account", display_name="Real")
+    _vault(engine, master_key_file).put(credential_record_id(connection_id), Secret('{"token": "t"}'))
+
+
+async def test_builtin_ecb_is_planned_and_pulls_without_credential(
+    engine: Engine, data_dir: Path, master_key_file: Path
+) -> None:
+    """A fresh connect-mode install gets the built-in ECB connection at app start. P24.85 (requirement
+    changed: it used to pull at once): it is not planned while the install holds no real source; once one
+    is connected it is planned without a credential, its first queued backfill chunk pulls through the fake
+    ECB API into the lake, and after a publish core.fx_rates has rows in a project scope."""
     from mia.connectors.ecb_fx import EcbFxConnector
     from mia.connectors.ecb_fx.fake import FakeEcbApi
     from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
@@ -433,6 +442,9 @@ async def test_builtin_ecb_is_planned_and_pulls_without_credential(engine: Engin
         transport=FakeEcbApi(),
         clock=lambda: datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
     )
+    assert pulls.plans() == []  # no real source yet: nothing is planned and nothing queued
+    assert JobQueue(engine).jobs(source_id=BUILTIN_ECB_FX) == []
+    _real_source(engine, master_key_file)
     assert (BUILTIN_ECB_FX, "daily_rates") in [(p.source_id, p.stream) for p in pulls.plans()]
     chunks = JobQueue(engine).jobs(kind=JobKind.BACKFILL, source_id=BUILTIN_ECB_FX)
     assert len(chunks) == 31  # 11000 days in 366-day chunks
@@ -460,6 +472,72 @@ async def test_builtin_ecb_is_planned_and_pulls_without_credential(engine: Engin
     assert count > 0
 
 
+async def test_queued_builtin_chunks_are_dropped_once_the_install_holds_only_demo_data(
+    engine: Engine, data_dir: Path
+) -> None:
+    """P24.85: chunks queued before the demo was chosen (or by an older version) pull nothing: the handler
+    drops them before any client is built, and the planner drops the rest of the built-in's queue."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.connectors.ecb_fx.fake import FakeEcbApi
+    from mia.scheduler.runner import DropJob
+    from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    set_setting(engine, MODE_KEY, "connect")
+    connectors: dict[str, Any] = {"ecb_fx": EcbFxConnector()}
+    ensure_builtin_connections(engine, connectors)
+    ecb = FakeEcbApi()
+    sent: list[str] = []
+
+    async def counting(request: Any) -> Any:
+        sent.append(request.url)
+        return await ecb(request)
+
+    pulls = ConnectionPulls(
+        engine,
+        data_dir / "lake",
+        lambda cid: {},
+        lambda: connectors,
+        transport=counting,
+        clock=lambda: datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
+    )
+    # what the walkthrough install had: the 31 history chunks queued while no mode or source existed
+    pulls._enqueue_history(BUILTIN_ECB_FX, EcbFxConnector().spec.stream("daily_rates"))
+    chunks = JobQueue(engine).jobs(kind=JobKind.BACKFILL, source_id=BUILTIN_ECB_FX)
+    assert len(chunks) == 31
+    set_setting(engine, MODE_KEY, "demo")
+    newest = max(chunks, key=lambda j: j.window_end or date.min)
+    with pytest.raises(DropJob, match="holds no real source yet"):
+        await pulls.handle(newest)
+    assert sent == []
+    assert not [r for r in LakeIndex.read(data_dir / "lake").pulls if r.source == "ecb_fx"]
+    assert JobQueue(engine).jobs(status=JobStatus.QUEUED, source_id=BUILTIN_ECB_FX) == []
+    assert pulls.plans() == []
+    assert JobQueue(engine).jobs(status=JobStatus.QUEUED, source_id=BUILTIN_ECB_FX) == []
+
+
+def test_a_demo_install_with_a_real_connection_plans_the_builtin(
+    engine: Engine, data_dir: Path, master_key_file: Path
+) -> None:
+    """P24.85: the predicate is the facts, not the mode: a demo install that gets a real source pulls the
+    built-in rates too."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.state.builtin import BUILTIN_ECB_FX, builtin_pulls_on, ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    connectors: dict[str, Any] = {"ecb_fx": EcbFxConnector(), SPEC.id: FakeConnector()}
+    ensure_builtin_connections(engine, connectors)  # added before any mode is chosen
+    set_setting(engine, MODE_KEY, "demo")
+    pulls = ConnectionPulls(engine, data_dir / "lake", lambda cid: {"token": "t"}, lambda: connectors)
+    assert not builtin_pulls_on(engine)
+    assert BUILTIN_ECB_FX not in {p.source_id for p in pulls.plans()}
+    _real_source(engine, master_key_file)
+    assert builtin_pulls_on(engine)
+    assert BUILTIN_ECB_FX in {p.source_id for p in pulls.plans()}
+
+
 def test_a_demo_install_gets_no_builtin_connection(engine: Engine) -> None:
     """The demo lake holds synthetic rates under the account ``ecb``; a real backfill would replace them."""
     from mia.connectors.ecb_fx import EcbFxConnector
@@ -475,8 +553,9 @@ def test_a_demo_install_gets_no_builtin_connection(engine: Engine) -> None:
 def test_the_app_adds_the_builtin_ecb_connection_at_start_and_pulls_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The writer adds the built-in connection before its scheduler starts and pulls it without a credential
-    (an offline ECB: the fake API instead of the network)."""
+    """The writer adds the built-in connection before its scheduler starts. P24.85 (requirement changed: it
+    used to pull at once): nothing is queued while the install holds no real source; once one is connected
+    the scheduler pulls it without a credential (an offline ECB: the fake API instead of the network)."""
     from mia.connectors.base.http import make_client
     from mia.connectors.ecb_fx import EcbFxConnector
     from mia.connectors.ecb_fx.fake import FakeEcbApi
@@ -497,6 +576,11 @@ def test_the_app_adds_the_builtin_ecb_connection_at_start_and_pulls_it(
         engine = client.app.state.state_engine  # type: ignore[attr-defined]
         assert [c.connection_id for c in ProjectStore(engine).snapshot().connections] == [BUILTIN_ECB_FX]
         queue = JobQueue(engine)
+        time.sleep(0.5)  # several scheduler ticks
+        assert queue.jobs(source_id=BUILTIN_ECB_FX) == []
+        ProjectStore(engine).add_connection(  # the first real source; its own pulls need a credential
+            "conn-real", source=SPEC.id, level="account", display_name="Real", status="untested"
+        )
         _wait(lambda: bool(queue.jobs(status=JobStatus.DONE, source_id=BUILTIN_ECB_FX)))
         # the built-in source is always on: the panel cannot disconnect it
         assert (

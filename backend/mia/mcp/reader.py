@@ -101,7 +101,7 @@ from mia.memory.index import summary_for
 from mia.memory.store import MemoryStore
 from mia.repos.sync import DEMO_SYNC, GITHUB_SYNC
 from mia.scheduler.model import RATE_LIMITED
-from mia.state.builtin import is_builtin
+from mia.state.builtin import builtin_pulls_on, is_builtin
 from mia.state.connections import ConnectionStreamStore, StreamSetting
 from mia.state.demo import demo_repositories
 from mia.state.generations import Generation, GenerationStore
@@ -2460,7 +2460,13 @@ class ReadService:
             (p.covered_through for p in pulls if p.last_complete and p.covered_through), default=None
         )
         today = now.astimezone(UTC).date()
-        if covered is None:
+        if covered is None and not builtin_pulls_on(self._engine()):
+            # P24.85: the built-in pull waits for the install's first real source
+            out.append(
+                f"{name}: off until the first real source is connected; on a demo install core.fx_rates "
+                "holds the demo's sample rates"
+            )
+        elif covered is None:
             out.append(
                 f"{name}: never pulled yet, so core.fx_rates is empty until the first pull completes "
                 "(see sync_status)"

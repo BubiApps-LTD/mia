@@ -28,6 +28,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mia import __version__
 from mia.backup import BACKUPS_DIR, local_backups
 from mia.build import build_id
+from mia.connectors.ecb_fx import EcbFxConnector
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
 from mia.mcp.status import stream_health
 from mia.mcp.tokens import DEFAULT_LOCAL_ORIGIN, LocalUrlError, local_origin
@@ -39,10 +40,8 @@ from mia.state import (
     current_revision,
 )
 from mia.state import head_revision as state_head_revision
-from mia.state.builtin import BUILTIN_ECB_FX
+from mia.state.builtin import BUILTIN_ECB_FX, builtin_pulls_on
 from mia.state.schema import connection_streams, connections, jobs
-from mia.state.settings import get_setting
-from mia.state.setup import MODE_KEY
 from mia.vault import (
     MASTER_KEY_ENV,
     REDACTOR,
@@ -356,19 +355,18 @@ def check_reference_rates(engine: Engine | None) -> Check:
     if engine is None:
         return Check(name, Status.INFO, "not checked (state database unavailable)")
     try:
-        if get_setting(engine, MODE_KEY) == "demo":
-            return Check(name, Status.INFO, "demo install: the demo's synthetic rates, no built-in pull")
+        real_source = builtin_pulls_on(engine)
         with engine.connect() as conn:
             present = conn.execute(
                 select(connections.c.status).where(connections.c.connection_id == BUILTIN_ECB_FX)
             ).scalar_one_or_none()
-            last = conn.execute(
-                select(func.max(jobs.c.finished_at)).where(
+            done, last = conn.execute(
+                select(func.count(), func.max(jobs.c.finished_at)).where(
                     jobs.c.source_id == BUILTIN_ECB_FX,
                     jobs.c.status == "done",
                     jobs.c.kind.in_(("pull", "backfill", "gap_fill")),
                 )
-            ).scalar_one_or_none()
+            ).one()
             held = (
                 conn.execute(
                     select(connection_streams.c.hold_kind).where(
@@ -381,6 +379,23 @@ def check_reference_rates(engine: Engine | None) -> Check:
             )
     except SQLAlchemyError as exc:
         return Check(name, Status.FAIL, f"cannot read the built-in connection: {type(exc).__name__}")
+    if not real_source:
+        # P24.85: decided from facts, not from the mode: the built-in pull waits for the first real source
+        if not done:
+            return Check(
+                name,
+                Status.INFO,
+                "off: this install holds no real source yet, so MIA calls no ECB host; "
+                "demo answers use the demo's sample rates",
+            )
+        host = ", ".join(sorted(EcbFxConnector().egress_domains))
+        return Check(
+            name,
+            Status.WARN,
+            f"{done} pulls from {host} finished before the demo was chosen (last {last}); their rates "
+            "replace the demo's sample rates in core.fx_rates on overlapping days, so demo answers in EUR "
+            "may differ from the recordings",
+        )
     if present is None:
         return Check(name, Status.INFO, f"{BUILTIN_ECB_FX} is added when the app starts")
     if held:

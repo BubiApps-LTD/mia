@@ -13,7 +13,14 @@ from sqlalchemy import Engine
 
 from mia.connectors.base import ConnectorError, job_signal
 from mia.connectors.base.errors import PermissionMissing, RequestRejected, TransientError
-from mia.connectors.base.http import UNPACED, HttpClient, Request, Response, vendor_reason
+from mia.connectors.base.http import (
+    UNPACED,
+    HttpClient,
+    Request,
+    Response,
+    TransportFailure,
+    vendor_reason,
+)
 from mia.scheduler import BucketPolicy, Job, JobKind, JobQueue, JobStatus, Priority, Scheduler
 from mia.state import open_state
 from mia.vault import REDACTOR
@@ -181,6 +188,33 @@ async def test_an_in_request_retry_logs_its_reason(caplog: pytest.LogCaptureFixt
     assert record.levelno == logging.WARNING
     assert "retry 1" in record.getMessage()
     assert "UNAVAILABLE: The service is currently unavailable." in record.getMessage()
+    assert "googleads.googleapis.com" in record.getMessage()  # P24.85: the retry names the request host
+
+
+async def test_a_transport_failure_retry_names_the_host(caplog: pytest.LogCaptureFixture) -> None:
+    """P24.85: 'transport failure to <host> (ReadTimeout)', so the log says which host did not answer."""
+    answers: list[Response | Exception] = [TransportFailure("ReadTimeout"), Response(200, {"results": []})]
+
+    async def flaky(request: Request) -> Response:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    api = HttpClient(ALLOW, flaky, rate_limit=UNPACED, sleep=no_sleep)
+    with caplog.at_level(logging.WARNING, logger="mia.connectors.base.http"):
+        assert await api.get(URL) == {"results": []}
+    [record] = [r for r in caplog.records if r.name == "mia.connectors.base.http"]
+    assert "retry 1 of 2: transport failure to googleads.googleapis.com (ReadTimeout)" in record.getMessage()
+
+
+async def test_a_write_transport_failure_names_the_host() -> None:
+    async def down(request: Request) -> Response:
+        raise TransportFailure("ConnectError")
+
+    api = HttpClient(ALLOW, down, rate_limit=UNPACED, sleep=no_sleep)
+    with pytest.raises(TransientError, match=r"transport failure to googleads\.googleapis\.com"):
+        await api.send_once("POST", URL, content=b"{}")
 
 
 async def test_transient_error_after_the_retries_carries_the_reason() -> None:
