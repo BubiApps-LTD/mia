@@ -219,6 +219,14 @@ function demoDay(day: string): string | null {
 }
 
 /**
+ * The last day the demo covers as `demoWindowLabel` writes it ("2026-12-23"), the data-through day of
+ * every demo source (P24.90); null before the first demo load fixed the window.
+ */
+export function demoWindowEnd(demo: { window_end?: string | null } | undefined): string | null {
+  return demo?.window_end == null ? null : demoDay(demo.window_end);
+}
+
+/**
  * The dates the demo covers (P20.06), as the wizard's step 4, Done and the Data page show them:
  * "Demo data: 2025-12-21 – 2026-12-20 (UTC)"; null before the first demo load fixed the window.
  */

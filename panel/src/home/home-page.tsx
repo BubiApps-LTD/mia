@@ -27,7 +27,7 @@ import { liveGrant } from "@/mcp/clients";
 import { cn } from "@/lib/utils";
 import { FreshnessIcon } from "@/shell/freshness-pill";
 import { FRESHNESS_TONE_CLASS } from "@/shell/freshness";
-import { AGENT_SETUP_ASK, demoWindowLabel, helperClientLine } from "@/setup/steps";
+import { AGENT_SETUP_ASK, demoWindowEnd, demoWindowLabel, helperClientLine } from "@/setup/steps";
 
 /** How many sessions and memory changes Home lists; the rest is on Activity. */
 const HOME_ROWS = 5;
@@ -276,10 +276,13 @@ function CellDates({ cell }: { cell: FreshnessCell }) {
 function FreshnessSection() {
   const connections = useConnections();
   const projects = useProjects();
+  const setup = useSetupState(true);
+  // P24.90: a demo source's data runs through the demo window end, the same day the demo band shows
+  const demoEnd = demoWindowEnd(setup.data?.demo);
   const rows =
     connections.data === undefined || projects.data === undefined
       ? undefined
-      : projectFreshness(connections.data, projects.data);
+      : projectFreshness(connections.data, projects.data, new Date(), demoEnd);
   return (
     <section aria-labelledby="home-freshness" className={SECTION}>
       <div className="flex items-baseline justify-between gap-2">

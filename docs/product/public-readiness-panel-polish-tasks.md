@@ -1,6 +1,6 @@
 # P24 panel polish task specs: the fixes from the two built-panel judge rounds
 
-> Last updated: 2026-12-24 — round 2 scored (7.00, 7.00, 7.17, 7.33) and its fixes registered (P24.48–P24.70); 2026-12-23 — registered from the judge round of 2026-12-23 (P24.22–P24.43) · Source: three persona judges on 216 screenshots of the built panel, each defect checked against the code
+> Last updated: 2026-12-25 — P24.90 follow-up note under P24.33 (demo Freshness rows read the demo window end); 2026-12-24 — round 2 scored (7.00, 7.00, 7.17, 7.33) and its fixes registered (P24.48–P24.70); 2026-12-23 — registered from the judge round of 2026-12-23 (P24.22–P24.43) · Source: three persona judges on 216 screenshots of the built panel, each defect checked against the code
 > Kept here so [TODO.md](../../TODO.md) stays within its budget. Each task names its design, the test that must be red before the code, and its acceptance. Panel, CLI and MCP changes follow R-MCP ([ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md), [panel-parity](../mcp/panel-parity.md)). Paths not yet in the repository are written as code, not links.
 
 ## Why this round
@@ -236,6 +236,7 @@ The judges agreed on what holds: the panel asks only for decisions, keys and fix
   - panel/src/home/home-page.test.tsx: the "<project> sources" list contains "Data through 2026-11-04"; the U-01 Home test still passes.
   - Backend activity test (backend/tests/unit/test_activity_api.py or the existing activity summary test): a memory approve event summary reads "confirmed decisions (revision 1)" and never "Memory approve of".
 - **Accept:** infra/scripts/gate verify:task panel/src/home/needs-you.test.ts panel/src/home/home-page.test.tsx backend/tests/unit/test_activity_api.py PASS; infra/scripts/gate metrics:guard PASS; infra/scripts/gate mcp:parity PASS.
+- **Follow-up (2026-12-25, P24.90):** a demo connection never pulls a window, so its `covered_through` is always null and the demo line read "Sample data through —". The demo line now reads the demo window end instead ("Sample data through 2026-12-23"), the day the demo band shows; real sources are unchanged. Spec: [launch polish P24.90](public-readiness-launch-polish-tasks.md#p2490).
 
 <a id="p2434"></a>
 ## P24.34 — A summary or empty line appears only after every read it summarises has loaded.

@@ -465,6 +465,39 @@ describe("Home at / (P24.02)", () => {
   });
 });
 
+describe("Home Freshness on a demo install (P24.90)", () => {
+  it("reads 'Sample data through <demo window end>' for demo sources, never a dash", async () => {
+    const server = new FakeHome();
+    server.setup = {
+      ...server.setup,
+      mode: "demo",
+      demo: { status: "done", error: null, window_start: "2025-12-24", window_end: "2026-12-23" },
+    };
+    server.connections = [
+      connection("c-demo-rc", {
+        demo: true,
+        demo_data: true,
+        sync: { ...connection("x").sync, covered_through: null },
+      }),
+      connection("c-demo-store", {
+        source: "app_store",
+        display_name: "App Store Connect",
+        demo: true,
+        demo_data: true,
+        sync: { ...connection("x").sync, covered_through: null },
+      }),
+    ];
+    renderHome(server);
+    const freshness = await screen.findByRole("list", { name: "Freshness by project and source" });
+    const kiteSources = within(freshness).getByRole("list", { name: "Kite Notes sources" });
+    await waitFor(() => {
+      expect(kiteSources).toHaveTextContent("Sample data through 2026-12-23");
+    });
+    expect(within(kiteSources).getAllByText("Sample data through 2026-12-23")).toHaveLength(2);
+    expect(kiteSources).not.toHaveTextContent("Sample data through —");
+  });
+});
+
 describe("Home never says Nothing needs you before every read loaded (P24.34)", () => {
   it("names held memory edits as not loaded when the project list fails", async () => {
     const server = new FakeHome();

@@ -434,6 +434,35 @@ describe("projectFreshness", () => {
     expect(both?.cells[0]?.coveredThrough).toBe("2026-11-04");
     expect(both?.cells[0]?.lastSuccess).toBe("2026-11-05T02:00:00Z");
   });
+
+  it("gives a demo source the demo window end as its data-through day, never a real one (P24.90)", () => {
+    const projects = [{ project_id: "p-puzzle", name: "Kite Notes" }];
+    const demo = connection("c-demo", {
+      demo: true,
+      demo_data: true,
+      sync: { ...connection("x").sync, covered_through: null },
+    });
+    const [row] = projectFreshness([demo], projects, NOW, "2026-12-23");
+    expect(row?.cells[0]?.bucket).toBe("demo");
+    expect(row?.cells[0]?.coveredThrough).toBe("2026-12-23");
+    // a demo source without a known window end stays empty rather than guessing
+    const [unknown] = projectFreshness([demo], projects, NOW, null);
+    expect(unknown?.cells[0]?.coveredThrough).toBeNull();
+    // a real connection keeps its own day, and a real one without a day is never given the demo end
+    const real = connection("c-real", {
+      source: "app_store",
+      display_name: "App Store Connect",
+      sync: { ...connection("x").sync, covered_through: "2026-11-04" },
+    });
+    const empty = connection("c-empty", {
+      source: "google_ads",
+      display_name: "Google Ads",
+      sync: { ...connection("x").sync, covered_through: null },
+    });
+    const [mixed] = projectFreshness([real, empty], projects, NOW, "2026-12-23");
+    expect(mixed?.cells.find((c) => c.source === "app_store")?.coveredThrough).toBe("2026-11-04");
+    expect(mixed?.cells.find((c) => c.source === "google_ads")?.coveredThrough).toBeNull();
+  });
 });
 
 function accessToken(overrides: Partial<McpTokenInfo>): McpTokenInfo {

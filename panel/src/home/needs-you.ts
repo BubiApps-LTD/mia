@@ -333,12 +333,14 @@ function segmentsLabel(buckets: readonly FreshnessBucketKey[]): string {
 /**
  * Freshness per project and source (P24.02): a source in error on two projects counts once per project
  * x source, and the unit says so, so it is never mixed with the pill's connection count (J-16). Two
- * connections of one source in one project show the worse state.
+ * connections of one source in one project show the worse state. A demo source never pulls a window,
+ * so its data-through day is the demo window end (`demoEnd`, P24.90), the day the demo band shows.
  */
 export function projectFreshness(
   connections: readonly ConnectionSummary[],
   projects: readonly Pick<ProjectInfo, "project_id" | "name">[],
   now: Date = new Date(),
+  demoEnd: string | null = null,
 ): ProjectFreshness[] {
   const out: ProjectFreshness[] = [];
   for (const project of projects) {
@@ -354,7 +356,10 @@ export function projectFreshness(
           name: c.display_name,
           bucket,
           label,
-          coveredThrough: c.sync.covered_through,
+          coveredThrough:
+            bucket === "demo"
+              ? (c.sync.covered_through ?? demoEnd ?? null)
+              : c.sync.covered_through,
           lastSuccess: c.sync.incremental?.last_success_at ?? c.last_sync_at,
         });
       }

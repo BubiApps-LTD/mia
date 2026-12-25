@@ -341,7 +341,7 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 - [x] ⛓P24.86 **P24.87 — actions_propose refuses params outside the action type's schema, naming them; nothing is recorded.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2487). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
 - [x] **P24.88 — Approvals card and actions_get flag an entity MIA changed since the suggestion; Reject stops claiming a stale value.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2488). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
 - [x] **P24.89 — Apple Ads fake and demo sandbox: a paused campaign reads servingStatus NOT_RUNNING, an enabled one RUNNING.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2489). Kaynak: temiz kurulum turu ve README hakemleri.
-- [ ] ⛓P24.85 **P24.90 — Home Freshness demo rows read 'Sample data through <demo window end>' instead of a dash.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2490). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P24.85 **P24.90 — Home Freshness demo rows read 'Sample data through <demo window end>' instead of a dash.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2490). Kaynak: temiz kurulum turu ve README hakemleri.
 - [ ] **P24.91 — catalog_describe and the Data explorer list and count the same caveats as the provenance line.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2491). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
 
 ### Kabul kriterleri
