@@ -18,6 +18,9 @@ master key and seals each demo ad connection's sandbox write record), in the ord
    sends nothing (D-13); sealing a fake read key for a non-demo connection closes the setup principal's reads;
 6. a fresh app on the same data folder reads the campaign as paused (``demo.sandbox_state``).
 
+P24.89: an approved pause of the puzzle game's Apple Ads campaign reads ``serving_status`` NOT_RUNNING on
+``live_entity_get``, before and after the restart.
+
 ``run_journey`` is the whole scenario; ``tests/gates/test_egress.py`` runs it again under the socket guard.
 """
 
@@ -55,10 +58,8 @@ TIKTOK = "conn-tiktok_ads"
 AD_CONNECTIONS = ("conn-apple_ads", "conn-google_ads", "conn-meta_ads", "conn-tiktok_ads")
 
 
-def _campaign(name: str) -> str:
-    [found] = [
-        c.campaign_id for c in build_identity().campaigns if c.source == "tiktok_ads" and c.name == name
-    ]
+def _campaign(name: str, source: str = "tiktok_ads") -> str:
+    [found] = [c.campaign_id for c in build_identity().campaigns if c.source == source and c.name == name]
     return found
 
 
@@ -66,6 +67,7 @@ PUZZLE_SEA = _campaign(f"{PROJECT_NAMES[0]} android sea")
 PUZZLE_SEA_IOS = _campaign(f"{PROJECT_NAMES[0]} ios sea")
 # bound to the habit tracker, not the puzzle game
 OTHER_PROJECT_SEA = _campaign(f"{PROJECT_NAMES[1]} android sea")
+PUZZLE_APPLE = _campaign(f"{PROJECT_NAMES[0]} ios org", "apple_ads")
 
 
 @dataclass
@@ -119,9 +121,19 @@ def demo_site(tmp_path: Path) -> Iterator[DemoSite]:
         yield site
 
 
-def _pause(campaign: str, status: str = "paused") -> dict[str, Any]:
-    return {"source": "tiktok_ads", "entity": f"campaign/{campaign}", "action_type": "set_status",
+def _pause(campaign: str, status: str = "paused", source: str = "tiktok_ads") -> dict[str, Any]:
+    return {"source": source, "entity": f"campaign/{campaign}", "action_type": "set_status",
             "params": {"status": status}}  # fmt: skip
+
+
+def _apple_live(agent: McpAgent) -> dict[str, Any]:
+    live = agent.call(
+        "live_entity_get",
+        {"project": ADS_PROJECT_ID, "source": "apple_ads", "entity": f"campaign/{PUZZLE_APPLE}"},
+    )
+    assert not live.get("isError"), live
+    fields: dict[str, Any] = live["structuredContent"]["fields"]
+    return fields
 
 
 def _propose(agent: McpAgent, *actions: dict[str, Any]) -> dict[str, Any]:
@@ -208,6 +220,21 @@ def run_journey(tmp_path: Path) -> dict[str, Any]:
         assert "read-back" in read_back["detail"]
         assert "matches every changed field" in read_back["detail"]
 
+        # P24.89: an approved Apple Ads pause reads NOT_RUNNING, as the fake's seeded paused records do
+        apple = site.sandbox.platform("conn-apple_ads").api
+        assert _apple_live(agent)["serving_status"] == "RUNNING"
+        enable = {"platform": "apple_ads", "action_type": "set_status", "enabled": True}
+        assert site.put("/api/actions/settings/enablement", enable).status_code == 200
+        made = _propose(agent, _pause(PUZZLE_APPLE, source="apple_ads"))
+        assert not made.get("isError"), made
+        [apple_action] = made["structuredContent"]["actions"]
+        approved = site.post(f"/api/actions/{apple_action['action_id']}/approve", {"password": PASSWORD})
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["status"] == "applied", approved.json()
+        assert apple.find("campaigns", PUZZLE_APPLE)["displayStatus"] == "PAUSED"
+        paused = _apple_live(agent)
+        assert (paused["status"], paused["serving_status"]) == ("PAUSED", "NOT_RUNNING")
+
         # 5. U-09: a campaign bound to another demo project is refused without naming it
         other = _propose(agent, _pause(OTHER_PROJECT_SEA))
         assert other.get("isError"), other
@@ -277,6 +304,8 @@ def run_journey(tmp_path: Path) -> dict[str, Any]:
         )
         assert not live.get("isError"), live
         assert live["structuredContent"]["fields"]["status"] == "DISABLE", live["structuredContent"]
+        apple_after = _apple_live(McpAgent(client, token))
+        assert (apple_after["status"], apple_after["serving_status"]) == ("PAUSED", "NOT_RUNNING")
     return {"updates": sent}
 
 
