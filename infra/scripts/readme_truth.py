@@ -74,6 +74,9 @@ MAX_CODE_LINE = 80          # characters per code line (J-35; the docker run wra
 TOOL_SCHEMAS = 'docs/mcp/tool-schemas.md'
 TRADEMARKS = 'docs/assets/brand/trademarks.md'
 MEDIA = 'docs/assets/media.json'
+ALTERNATIVES = 'docs/alternatives.md'
+VENDOR_MCP_SENTENCE = "If you ask one question about one source, use that vendor's own MCP server."
+BUILD_LINK = 'docs/alternatives.md#build-it-yourself'
 TRUST_SENTENCE = 'an agent with docker access is an administrator'
 TRUST_LINK = 'docs/security/threat-model.md#trust-boundary'
 GROWTH_LINK = 'docs/quickstart.md#ask-without-a-terminal'
@@ -420,6 +423,65 @@ def five_problems(text):
     return p
 
 
+def _table_rows(text):
+    """The body rows of the first Markdown table that has an empty first header cell, as lists of cells."""
+    table = re.search(r'^\|\s*\|(.+)\|\s*\n\|[-| :]+\|\s*\n((?:\|.*\|\s*\n?)+)', text, flags=re.M)
+    if not table:
+        return []
+    return [[c.strip() for c in r.strip().strip('|').split('|')] for r in table.group(2).splitlines() if r.strip()]
+
+
+def _products(label):
+    """The products a row label names: its parenthesized list, without a trailing ellipsis."""
+    m = re.search(r'\)?\s*\(([^()]+)\)\s*$', re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', label))
+    return [x.strip().rstrip('…').strip() for x in m.group(1).split(',')] if m else []
+
+
+def _slug(heading):
+    return re.sub(r'\s+', '-', re.sub(r'[^\w\s-]', '', heading.strip().lower()))
+
+
+def alternatives_problems(text, alt):
+    """P25.29: each competitor row names two or three products of the same row of docs/alternatives.md and links a
+    section of it; the section says when a vendor's own MCP server is enough and links the build-it-yourself path."""
+    sec = _section(text, 'Alternatives')
+    if sec is None:
+        return []
+    p = []
+    mine = [r for r in _table_rows(sec) if not r[0].strip('*').startswith('MIA')]
+    theirs = [r for r in _table_rows(alt) if not r[0].strip('*').startswith('MIA')]
+    anchors = {_slug(h) for h in re.findall(r'^#{1,6} (.+)$', alt, flags=re.M)}
+    if len(mine) != len(theirs):
+        p.append(f'{README}: {len(mine)} competitor rows, {ALTERNATIVES} has {len(theirs)}')
+    for row, other in zip(mine, theirs):
+        label = row[0]
+        name = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', label)
+        link = re.search(r'\]\((docs/alternatives\.md)(#[^)]*)?\)', label)
+        if not link or not link.group(2):
+            p.append(f'{README}: the row {name!r} links no section of {ALTERNATIVES}')
+        elif link.group(2)[1:] not in anchors:
+            p.append(f'{README}: the row {name!r} links {link.group(2)}, which is no heading of {ALTERNATIVES}')
+        listed = _products(other[0])
+        if not listed:  # a single-product row: the product is the first word of its label
+            listed = [re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', other[0]).split()[0]]
+        named = _products(label) or [w for w in listed if w in name.split()]
+        need = min(2, len(listed))
+        if not named:
+            p.append(f'{README}: the row {name!r} names no product (name {need} of {listed})')
+            continue
+        if len(named) < need:
+            p.append(f'{README}: the row {name!r} names {len(named)} product, {ALTERNATIVES} names {listed}')
+        for prod in named:
+            if prod not in listed:
+                p.append(f'{README}: in the row {name!r}, {prod!r} is not in the same row of {ALTERNATIVES} ({listed})')
+    flat = _flat(sec)
+    if VENDOR_MCP_SENTENCE not in flat:
+        p.append(f'{README}: "## Alternatives" lacks the vendor-MCP sentence {VENDOR_MCP_SENTENCE!r}')
+    if f']({BUILD_LINK})' not in flat:
+        p.append(f'{README}: "## Alternatives" does not link the build-it-yourself path {BUILD_LINK}')
+    return p
+
+
 def data_problems(text, claims, constants):
     sec = _section(text, 'Where does my data go?')
     if sec is None:
@@ -691,6 +753,7 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += context_problems(text, read(root, TOOL_SCHEMAS)) + client_problems(text) + client_claim_problems(text, claims)
     p += install_problems(text, install.project_version(root), install.released(root))
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)
+    p += alternatives_problems(text, read(root, ALTERNATIVES))
     p += growth_problems(text) + proof_problems(text, media_with_steps(root))
     p += footer_problems(text, footnote(root)) + link_problems(text, root)
     srcs = source_status.data_sources(root)

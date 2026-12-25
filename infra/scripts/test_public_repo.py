@@ -68,6 +68,9 @@ def test_readme():
     # P20.03: MIA_PORT moves the host port; its default is the 8790 the README documents
     assert '127.0.0.1:${MIA_PORT:-8790}:8790' in compose['services']['mia']['ports'], \
         'compose port moved; update the README'
+    # P25.29: the README says why contributors sign a CLA and links the FAQ answer
+    cla = re.search(r'[^.]*\bCLA\b[^\n]*', text)
+    assert cla and 'docs/faq.md#why-do-contributors-sign-a-cla' in cla.group(0), 'the CLA line does not say why'
     tokens = read('backend/mia/mcp/tokens.py')
     assert 'claude mcp add-json mia' in tokens and '"headersHelper"' in tokens, \
         'the client snippet changed; update the README'

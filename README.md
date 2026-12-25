@@ -22,7 +22,7 @@
 
 <sub>A recorded session on fictional demo apps with a planted cause, so you can check the answer. MIA serves the rows; your agent does the math. [The full session](docs/use-cases/why-revenue-dropped.md).</sub>
 
-**Status: pre-release.** No release image is published yet, so today you build MIA from source. 12 of 16 sources can be connected today: 7 checked on a real account, 5 only against the vendors' API documentation. Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are built but cannot be connected yet: this version has no scheduled sync for them. No change has been sent to a real ad account yet.
+**Status: pre-release.** No release image yet; you build MIA from source. 12 of 16 sources can be connected today: 7 checked on a real account, 5 only against the vendors' API documentation. Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are built but cannot be connected yet: this version has no scheduled sync for them. No change has been sent to a real ad account yet.
 
 ## Who is it for?
 
@@ -32,7 +32,7 @@ Mobile developers and small studios, from one app to a few dozen, who already wo
 
 ## What can I ask?
 
-Questions that cross sources. Your agent pulls the rows it needs from MIA, joins them, does the math and says where each number came from. **MIA does not compute metrics**: values a source computed itself, such as an MMP's LTV, are kept and labelled as the vendor's.
+Questions that cross sources. Your agent pulls the rows from MIA, joins them, does the math and cites each number's source. **MIA does not compute metrics**: values a source computed itself, such as an MMP's LTV, are kept and labelled as the vendor's.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/recordings/REC-6-light-static.svg">
@@ -68,9 +68,9 @@ docker run -d --name mia --restart unless-stopped \
 docker logs mia
 ```
 
-`docker logs mia` prints the panel address and the lines for your agent; if they are not there yet, MIA is still starting, so run it again. Port 8790 taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`. The printed lines then name your port; use them in step 2.
+`docker logs mia` prints the panel address and the lines for your agent; if they are not there yet, run it again. Port 8790 taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`. The printed lines then name your port.
 
-Back up the key apart from the data (the admin page in step 3 also offers it as a download); without it, saved keys cannot be opened ([secrets](docs/security/secrets.md)):
+Back up the key apart from the data (step 3's admin page also offers it as a download); without it, saved keys cannot be opened ([secrets](docs/security/secrets.md)):
 
 ```bash
 (umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup \
@@ -103,7 +103,7 @@ docker compose up -d --wait
 
 ### 2. Connect your agent
 
-The client line holds no token. Each time your client connects it runs `docker exec mia agent-header`, which prints a short-lived token for that session. For Claude Code:
+The client line holds no token. On each connection your client runs `docker exec mia agent-header`, which prints a short-lived token. For Claude Code:
 
 ```bash
 claude mcp add-json mia '{"type": "http", "url": "http://127.0.0.1:8790/mcp",
@@ -128,7 +128,7 @@ Tested: Claude Code 2.1.354 ran every recorded session here through the helper; 
 
 ### 3. Ask
 
-Tell your agent *"Set up MIA with my apps."* It creates the project, adds the apps, connects and tests each source, links your repositories and starts the first sync. You do three things an agent should not, each on a MIA page your agent sends you as a link: set the admin password and save the key backup, type each source key, and approve ad changes.
+Tell your agent *"Set up MIA with my apps."* It creates the project and apps, connects and tests each source, links your repositories and starts syncing. You do three things an agent should not, each on a MIA page your agent sends you as a link: set the admin password and save the key backup, type each source key, and approve ad changes.
 
 The access your agent gets in setup cannot suggest ad changes. To allow it: on MIA's **Agents & access** page create a token with *Read data* and *Suggest ad changes* and use the client line MIA shows with it in place of the helper line; on **Guardrails** turn on *Allow ad account changes* and each action type you allow. Your agent then proposes, and you approve each change on its review page.
 
@@ -156,7 +156,7 @@ How it is enforced: [approval engine](docs/writes/approval-engine.md) · [guardr
 
 ## Does it remember what we found?
 
-Yes. Each project has a memory in Markdown that your agent writes and reads: what the app is for, data quirks, your conventions and dated decisions with their reasons. The next conversation starts with a short brief, so your agent picks up where you stopped. Notes hold findings, not figures; every edit is a revision you can compare and revert; a project's memory exports as an Obsidian vault. [Project memory](docs/memory.md).
+Yes. Each project has a Markdown memory your agent writes and reads: what the app is for, data quirks, conventions and dated decisions. The next conversation starts with a short brief. Notes hold findings, not figures; every edit is a revision you can compare and revert; memory exports as an Obsidian vault. [Project memory](docs/memory.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/memory-dark.svg">
@@ -181,7 +181,7 @@ Checked on a real account: RevenueCat, App Store Connect, Google Play, GA4 (Fire
 
 Docs-verified (built against each vendor's API documentation, not yet run on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery). Of these, Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are not connectable yet.
 
-Plus ECB exchange rates for currency conversion, and your GitHub repositories, read-only: file tree, search, file contents and commit log. Setup and limits per source: [source catalog](docs/connectors/README.md).
+Plus ECB exchange rates and your GitHub repositories, read-only: tree, search, files and commit log. Setup and limits per source: [source catalog](docs/connectors/README.md).
 
 ## How does it work?
 
@@ -190,8 +190,8 @@ Plus ECB exchange rates for currency conversion, and your GitHub repositories, r
   <img src="docs/assets/readme/how-it-works.svg" width="400" alt="How MIA works: your sources, MIA on your server, one MCP server, your agent, and you approving each ad change on MIA's own page.">
 </picture>
 
-- **MIA collects.** Connectors pull each source on its schedule. Every pull is kept as a write-once file, and a versioned DuckDB + Parquet store keeps the history, so "as it was last Tuesday" is one query. Apps, subscriptions and campaigns are linked only by IDs the sources report.
-- **Your agent analyzes.** One MCP server gives it read-only SQL in a sandbox, a catalog of what each table means, your repositories and the project memory. Every result names its tables and when each source was last pulled.
+- **MIA collects.** Each source is pulled on its schedule; every pull is kept as a write-once file, and a versioned DuckDB + Parquet store keeps the history, so "as it was last Tuesday" is one query. Apps, subscriptions and campaigns are linked only by IDs the sources report.
+- **Your agent analyzes.** One MCP server gives it read-only SQL in a sandbox, a table catalog, your repositories and the project memory. Every result names its tables and when each source was last pulled.
 - **You decide.** Nothing changes in an ad account until you approve it.
 
 Details: [architecture](docs/architecture/overview.md) · [storage](docs/data/storage.md) · [MCP tools](docs/mcp/tools.md).
@@ -214,10 +214,10 @@ The full list: [security model](docs/security-model.md#where-does-my-data-go).
 | | Runs on your server | Store, revenue and ads in one SQL query | Keeps its own history ("as of") | Reads your repo | Per-project agent memory |
 |---|---|---|---|---|---|
 | **MIA** | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Vendor MCP servers | partial | — one source each | — | — | — |
-| Hosted marketing-data MCPs | — | partial | not stated | — | — |
-| Hosted app-data MCPs | — | partial, no SQL | partial | — | — |
-| PostHog Cloud warehouse + MCP | — | ✓ | partial | — | — |
+| [Vendor MCP servers](docs/alternatives.md#vendor-mcp-servers) (Google Ads, Meta, RevenueCat) | partial | — one source each | — | — | — |
+| [Hosted marketing-data MCPs](docs/alternatives.md#hosted-marketing-data-platforms) (Supermetrics, Windsor.ai, Coupler.io) | — | partial | not stated | — | — |
+| [Hosted app-data MCPs](docs/alternatives.md#hosted-app-data-mcps) (Seametric, HeyMetra, Ertori) | — | partial, no SQL | partial | — | — |
+| [PostHog Cloud warehouse + MCP](docs/alternatives.md#posthog-data-warehouse) | — | ✓ | partial | — | — |
 
 We found no other tool that combines these five:
 
@@ -227,15 +227,17 @@ We found no other tool that combines these five:
 - Reads your repo
 - Per-project agent memory
 
+If you ask one question about one source, use that vendor's own MCP server. To build it yourself (Airbyte or dlt, DuckDB and a SQL MCP server): [what you would still need](docs/alternatives.md#build-it-yourself).
+
 Where MIA is weaker: setup is a container, not a URL; data syncs on each source's schedule, not live; per-vendor actions are shallow; one owner, no team roles.
 
 ## FAQ
 
-Licence, the demo data, why two sources report different numbers and more: [FAQ](docs/faq.md).
+Licence, the demo data, why sources disagree and more: [FAQ](docs/faq.md).
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), which holds the connector guide and the project's plan and log, and the [Code of Conduct](CODE_OF_CONDUCT.md). Contributions need a signed CLA. Report security issues privately: [SECURITY.md](SECURITY.md). Changes per release: [CHANGELOG.md](CHANGELOG.md). Documentation map: [docs/README.md](docs/README.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Contributors sign a CLA so that BubiApps can also offer MIA under a commercial licence later; every version released under the AGPL stays available under it ([why](docs/faq.md#why-do-contributors-sign-a-cla)). Report security issues privately: [SECURITY.md](SECURITY.md). Changes per release: [CHANGELOG.md](CHANGELOG.md). Documentation map: [docs/README.md](docs/README.md).
 
 ## License
 

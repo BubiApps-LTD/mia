@@ -641,6 +641,75 @@
    ],
    "source": "file:docs/mcp/server.md:49",
    "note": "browser clients reach MIA over OAuth on a public URL (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "If you ask one question about one source, use that vendor's own MCP server."
+   ],
+   "source": "file:docs/alternatives.md:9",
+   "note": "the vendor-MCP advice of Alternatives (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Airbyte or dlt"
+   ],
+   "evidence": [
+    "Airbyte has App Store Connect and RevenueCat sources; dlt"
+   ],
+   "source": "file:docs/alternatives.md:51",
+   "note": "the build-it-yourself line of Alternatives (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Contributors sign a CLA so that BubiApps can also offer MIA under a commercial licence later; every version released under the AGPL stays available under it"
+   ],
+   "evidence": [
+    "offer MIA under a commercial licence later",
+    "stays available under it"
+   ],
+   "source": "file:docs/faq.md:25",
+   "note": "why contributors sign a CLA (ADR-0017, P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(Google Ads, Meta, RevenueCat)"
+   ],
+   "evidence": [
+    "(Google Ads, Meta, RevenueCat"
+   ],
+   "source": "file:docs/alternatives.md:16",
+   "note": "the vendor MCP row's products (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(Supermetrics, Windsor.ai, Coupler.io)"
+   ],
+   "source": "file:docs/alternatives.md:17",
+   "note": "the hosted marketing-data row's products (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(Seametric, HeyMetra, Ertori)"
+   ],
+   "source": "file:docs/alternatives.md:18",
+   "note": "the hosted app-data row's products (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "PostHog Cloud"
+   ],
+   "evidence": [
+    "PostHog Cloud data warehouse + MCP"
+   ],
+   "source": "file:docs/alternatives.md:19",
+   "note": "the PostHog row's product (P25.29)"
   }
  ]
 }

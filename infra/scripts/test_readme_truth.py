@@ -509,6 +509,33 @@ def test_the_client_lines_say_what_was_run():
     assert has(changed('gives them a read-only token', 'gives them a token'), 'read-only token')
 
 
+# --- P25.29: the alternatives rows name their products and link their section; vendor MCP and build it yourself --
+
+def test_the_alternatives_rows_name_products_and_link_their_section():
+    text = readme()
+    alt = rt.read(REPO, rt.ALTERNATIVES)
+    assert rt.alternatives_problems(text, alt) == [], rt.alternatives_problems(text, alt)
+    # a row with a bare category (no products, no link) fails
+    found = changed('| [Hosted marketing-data MCPs](docs/alternatives.md#hosted-marketing-data-platforms) '
+                    '(Supermetrics, Windsor.ai, Coupler.io) |', '| Hosted marketing-data MCPs |')
+    assert has(found, 'Hosted marketing-data MCPs') and has(found, 'names no product'), found
+    assert has(found, 'links no section'), found
+    # one product only, where the row of docs/alternatives.md names several
+    found = changed('(Seametric, HeyMetra, Ertori)', '(Seametric)')
+    assert has(found, 'names 1 product'), found
+    # a product that is not in the same row of docs/alternatives.md
+    found = changed('(Google Ads, Meta, RevenueCat)', '(Google Ads, Meta, Supermetrics)')
+    assert has(found, "'Supermetrics' is not in the same row"), found
+    # a link to an anchor that is no heading of docs/alternatives.md
+    found = changed('docs/alternatives.md#posthog-data-warehouse', 'docs/alternatives.md#posthog')
+    assert has(found, 'links #posthog, which is no heading'), found
+    # the vendor-MCP advice and the build-it-yourself link are required
+    found = changed("If you ask one question about one source, use that vendor's own MCP server.", 'See below.')
+    assert has(found, 'vendor-MCP sentence'), found
+    found = changed('(docs/alternatives.md#build-it-yourself)', '(docs/alternatives.md)')
+    assert has(found, 'build-it-yourself'), found
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
