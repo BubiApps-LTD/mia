@@ -238,7 +238,8 @@ describe("needsYou", () => {
     expect(two.rows[0]?.title).toBe("2 campaigns aren't in a project yet");
     expect(two.rows[0]?.count).toBe(2);
     expect(two.badges).toEqual({ connections: 2 });
-    expect(two.total).toBe(2);
+    // P24.94: the headline counts the rows Home shows; the badge keeps the items the row names
+    expect(two.total).toBe(1);
 
     const mixed = needsYou({
       ...base,
@@ -251,7 +252,7 @@ describe("needsYou", () => {
     expect(mixed.rows[0]?.title).toBe("1 campaign and 1 store app aren't in a project yet");
     expect(mixed.rows[0]?.count).toBe(2);
     expect(mixed.badges).toEqual({ connections: 2 });
-    expect(mixed.total).toBe(2);
+    expect(mixed.total).toBe(1);
   });
 
   it("keeps a 300-character text and a non-Latin agent name whole", () => {
@@ -496,15 +497,15 @@ describe("needsYou: access tokens that end within a week (P24.60, OPS-03)", () =
     now: NOW,
   };
 
-  it("a token ending in 5 days is one row on Agents & access; the headline counts it", () => {
+  it("a token ending in 2 days is one row on Agents & access; the headline counts it", () => {
     const result = needsYou({
       ...ANSWERED,
-      tokens: [accessToken({ token_id: "tok_soon", name: "ci box", expires_at: at(5 * DAY_MS) })],
+      tokens: [accessToken({ token_id: "tok_soon", name: "ci box", expires_at: at(2 * DAY_MS) })],
     });
     expect(result.rows).toHaveLength(1);
     const [row] = result.rows;
     expect(row?.kind).toBe("token");
-    expect(row?.title).toBe("Access token ci box expires 2026-12-26 14:12 UTC (in 5 days)");
+    expect(row?.title).toBe("Access token ci box expires 2026-12-23 14:12 UTC (in 2 days)");
     expect(row?.verb).toBe("Open");
     expect(row?.link).toEqual({ to: "/agents", section: "tokens" });
     expect(result.badges).toEqual({ agents: 1 });
@@ -566,5 +567,123 @@ describe("agentActivityLabel", () => {
     const local = { actor: "Local agent (agent-header)" };
     const sessions = ["1", "2", "3", "4", "5"].map((id) => session(id, "local_agent", 1, local));
     expect(agentActivityLabel(sessions)).toBe("1 agent · 5 calls");
+  });
+});
+
+// P24.94: the second clean-install walk. Home said "Two items need you" above one row that read
+// "Website traffic, Website traffic", and a 7-day token was an expiry warning the moment it was made.
+describe("needsYou: Home agrees with the rows it shows (P24.94)", () => {
+  const ANSWERED = {
+    actions: { pending_approval: 0, proposals: [] },
+    held: [],
+    connections: [],
+    openRequests: NO_REQUESTS,
+    tokens: [],
+    now: NOW,
+  };
+  const campaign = (source: string, value: string, name: string | null = "Website traffic") => ({
+    kind: "campaign",
+    name,
+    account_id: value,
+    assigned_project_id: null,
+    connections: [],
+    reason: "no_app",
+    source,
+    status: null,
+    value,
+  });
+
+  it("two same-named campaigns on two networks: one row, one item in the headline, each network named", () => {
+    const result = needsYou({
+      ...ANSWERED,
+      unassigned: {
+        ...NO_UNASSIGNED,
+        campaigns: [
+          campaign("google_ads", "1"),
+          campaign("meta_ads", "2"),
+        ] as typeof NO_UNASSIGNED.campaigns,
+      },
+    });
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]?.title).toBe("2 campaigns aren't in a project yet");
+    expect(result.rows[0]?.detail).toBe("Website traffic on Google Ads and Meta Ads");
+    expect(result.total).toBe(1);
+    expect(needsYouHeadline(result.total)).toBe("One item needs you.");
+    // the Connections badge still counts the two campaigns its page lists (P24.33)
+    expect(result.badges).toEqual({ connections: 2 });
+  });
+
+  it("names a repeated name once per network and keeps distinct names apart", () => {
+    const result = needsYou({
+      ...ANSWERED,
+      unassigned: {
+        ...NO_UNASSIGNED,
+        campaigns: [
+          campaign("google_ads", "1"),
+          campaign("google_ads", "2"),
+          campaign("meta_ads", "3", "Brand search"),
+        ] as typeof NO_UNASSIGNED.campaigns,
+      },
+    });
+    expect(result.rows[0]?.detail).toBe(
+      "Website traffic (2) on Google Ads, Brand search on Meta Ads",
+    );
+  });
+
+  it("headline, rows and the ad badge: a pending ad change and an unassigned pair make two rows", () => {
+    const result = needsYou({
+      ...ANSWERED,
+      actions: { pending_approval: 1, proposals: [proposal("p-1")] },
+      unassigned: {
+        ...NO_UNASSIGNED,
+        campaigns: [
+          campaign("google_ads", "1"),
+          campaign("meta_ads", "2"),
+        ] as typeof NO_UNASSIGNED.campaigns,
+      },
+    });
+    expect(result.rows).toHaveLength(2);
+    expect(needsYouHeadline(result.total)).toBe("Two items need you.");
+  });
+
+  it("a 7-day token is no warning when made; it warns in the last quarter of its life", () => {
+    const week = (createdAgoMs: number, aheadMs: number, id: string) =>
+      accessToken({
+        token_id: id,
+        name: id,
+        created_at: at(-createdAgoMs),
+        expires_at: at(aheadMs),
+      });
+    const fresh = needsYou({ ...ANSWERED, tokens: [week(0, 7 * DAY_MS, "new")] });
+    expect(fresh.rows).toEqual([]);
+    expect(fresh.badges).toEqual({});
+    // one quarter of 7 days is 42 hours: 2 days left is not yet a warning, 40 hours left is
+    const early = needsYou({ ...ANSWERED, tokens: [week(5 * DAY_MS, 2 * DAY_MS, "early")] });
+    expect(early.rows).toEqual([]);
+    const late = needsYou({
+      ...ANSWERED,
+      tokens: [week(7 * DAY_MS - 40 * 3_600_000, 40 * 3_600_000, "late")],
+    });
+    expect(late.rows.map((r) => r.key)).toEqual(["token.late"]);
+    expect(late.badges).toEqual({ agents: 1 });
+  });
+
+  it("a long-lived token warns within 3 days of its end, not a week ahead", () => {
+    const long = (aheadMs: number, id: string) =>
+      accessToken({
+        token_id: id,
+        name: id,
+        created_at: at(-80 * DAY_MS),
+        expires_at: at(aheadMs),
+      });
+    const result = needsYou({
+      ...ANSWERED,
+      tokens: [
+        long(3 * DAY_MS, "three"),
+        long(3 * DAY_MS + 3_600_000, "past"),
+        long(6 * DAY_MS, "six"),
+      ],
+    });
+    expect(result.rows.map((r) => r.key)).toEqual(["token.three"]);
   });
 });

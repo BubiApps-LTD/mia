@@ -59,14 +59,21 @@ function useNow(intervalMs: number): Date {
   return now;
 }
 
-/** "Waiting for first call…" → "Last call N min ago", from the existing call log (`GET /api/mcp/calls`). */
-function CallStatus() {
-  const calls = useMcpCalls("", CALLS_POLL_MS);
+/**
+ * "Waiting for first call…" → "Last call N min ago", from the existing call log (`GET /api/mcp/calls`).
+ * P24.94: it checks the client being set up, never the local agent: with a token just made it reads that
+ * token's calls alone; before that, the newest call of any token but the local agent's helper tokens.
+ */
+function CallStatus({ tokenId, skip }: { tokenId: string | null; skip: ReadonlySet<string> }) {
+  const calls = useMcpCalls(tokenId ?? "", CALLS_POLL_MS);
   const now = useNow(CLOCK_MS);
   if (calls.data === undefined) {
     return <QueryFallback query={calls} label="the call status" count={1} />;
   }
-  const last = calls.data.calls[0] ?? null;
+  const last =
+    calls.data.calls.find((c) =>
+      tokenId === null ? !skip.has(c.token_id ?? "") : c.token_id === tokenId,
+    ) ?? null;
   const text = lastCallText(last?.called_at ?? null, now);
   return (
     <p role="status" className="flex items-center gap-2 text-sm font-medium">
@@ -94,13 +101,18 @@ function ClientSteps({
   client,
   tab,
   token,
+  tokenId,
   replacesHelper = false,
 }: {
   client: ClientId;
   tab: McpTab;
   token: string | null;
+  /** The id of the token just made for this client, whose calls the check step reads (P24.94). */
+  tokenId: string | null;
   replacesHelper?: boolean;
 }) {
+  // P24.94: the local agent's helper tokens are not the client being set up
+  const helpers = new Set(tab.tokens.filter((t) => t.kind === "helper").map((t) => t.token_id));
   const steps = clientSteps(client, { endpoint: tab.endpoint, token, replacesHelper });
   const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
   // P13.28 (R-18): the client's steps sit inside step 4, so they are 4a, 4b, 4c, never a second 1, 2, 3
@@ -132,7 +144,7 @@ function ClientSteps({
               ))}
             </details>
           )}
-          {step.check ? <CallStatus /> : null}
+          {step.check ? <CallStatus tokenId={tokenId} skip={helpers} /> : null}
         </li>
       ))}
     </ol>
@@ -209,7 +221,7 @@ function ClientChoice({
   onChange,
 }: {
   offered: readonly (typeof CLIENTS)[number][];
-  client: ClientId;
+  client: ClientId | null;
   onChange: (client: ClientId) => void;
 }) {
   const id = useId();
@@ -295,6 +307,9 @@ export function ConnectTab({
   tryAsking = true,
   handOver = false,
   requested,
+  initialClient = "claude_desktop",
+  client: chosen,
+  onClient,
 }: {
   tab: McpTab;
   issued: McpIssuedToken | null;
@@ -310,14 +325,29 @@ export function ConnectTab({
   handOver?: boolean;
   /** P24.79: permissions the agent's link asked for (`/agents?permissions=propose`), preselected. */
   requested?: Permission[] | undefined;
+  /**
+   * The client picked when the tab opens. The wizard starts on Claude Desktop; the Agents page passes null
+   * (P24.94): the owner picks, so no client looks set up that never was.
+   */
+  initialClient?: ClientId | null;
+  /**
+   * The picked client when the page keeps it (with `onClient`), so it survives a switch to another tab and
+   * back while a just-made token is still on screen.
+   */
+  client?: ClientId | null;
+  onClient?: (client: ClientId) => void;
 }) {
   const id = useId();
-  const [client, setClient] = useState<ClientId>("claude_desktop");
-  const [place, setPlace] = useState<AgentPlace>(() => placeFor("claude_desktop", tab.public_url));
-  const offered = placesFor(client);
-  const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
+  const [own, setOwn] = useState<ClientId | null>(initialClient);
+  const client = onClient === undefined ? own : (chosen ?? null);
+  const setClient = onClient ?? setOwn;
+  const [place, setPlace] = useState<AgentPlace>(() =>
+    placeFor(client ?? "claude_desktop", tab.public_url),
+  );
+  const offered = client === null ? [] : placesFor(client);
+  const label = client === null ? "" : (CLIENTS.find((c) => c.id === client)?.label ?? client);
   const blocked = place === "remote" && tab.public_url === null;
-  const signsIn = !blocked && !usesToken(client);
+  const signsIn = client !== null && !blocked && !usesToken(client);
   const asked = requested !== undefined && requested.length > 0 ? requested : null;
   const asksPropose = asked?.includes("propose") === true;
   const setup = useSetupState(tryAsking).data;
@@ -344,64 +374,74 @@ export function ConnectTab({
             setPlace(placeFor(next, tab.public_url));
           }}
         />
+        {client === null ? (
+          <p className="text-sm text-muted-foreground">
+            Pick the client you want to connect; its steps follow here.
+          </p>
+        ) : null}
       </section>
-      <section className="space-y-3" aria-labelledby={`${id}-place`}>
-        <h2 id={`${id}-place`} className="text-lg font-semibold">
-          2. Where does it run?
-        </h2>
-        <PlaceChoice offered={offered} place={place} onChange={setPlace} />
-        {blocked ? <RemoteBlocker /> : null}
-      </section>
-      {blocked ? null : (
+      {client === null ? null : (
         <>
-          <section className="space-y-3" aria-labelledby={`${id}-token`}>
-            <h2 id={`${id}-token`} className="text-lg font-semibold">
-              3. Create an access token
+          <section className="space-y-3" aria-labelledby={`${id}-place`}>
+            <h2 id={`${id}-place`} className="text-lg font-semibold">
+              2. Where does it run?
             </h2>
-            {!usesToken(client) ? (
-              <p className="text-sm">
-                {label} signs in to MIA with your panel password instead of a token.
-              </p>
-            ) : issued === null ? (
-              <>
-                {asksPropose ? (
-                  <Alert role="note">
-                    <AlertDescription>{PROPOSE_ASKED_NOTE}</AlertDescription>
-                  </Alert>
-                ) : null}
-                <TokenCreateForm
-                  key={`${client}-${place}`}
-                  projects={tab.projects}
-                  presets={tab.presets}
-                  defaultPreset={tab.default_preset}
-                  defaultName={defaultTokenName(client, place)}
-                  {...(asked === null ? {} : { initialScopes: askedScopes(tab, asked) })}
-                  onCreated={(created) => {
-                    onIssued(created);
-                  }}
+            <PlaceChoice offered={offered} place={place} onChange={setPlace} />
+            {blocked ? <RemoteBlocker /> : null}
+          </section>
+          {blocked ? null : (
+            <>
+              <section className="space-y-3" aria-labelledby={`${id}-token`}>
+                <h2 id={`${id}-token`} className="text-lg font-semibold">
+                  3. Create an access token
+                </h2>
+                {!usesToken(client) ? (
+                  <p className="text-sm">
+                    {label} signs in to MIA with your panel password instead of a token.
+                  </p>
+                ) : issued === null ? (
+                  <>
+                    {asksPropose ? (
+                      <Alert role="note">
+                        <AlertDescription>{PROPOSE_ASKED_NOTE}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                    <TokenCreateForm
+                      key={`${client}-${place}`}
+                      projects={tab.projects}
+                      presets={tab.presets}
+                      defaultPreset={tab.default_preset}
+                      defaultName={defaultTokenName(client, place)}
+                      {...(asked === null ? {} : { initialScopes: askedScopes(tab, asked) })}
+                      onCreated={(created) => {
+                        onIssued(created);
+                      }}
+                    />
+                  </>
+                ) : (
+                  <ShownOnceToken
+                    issued={issued}
+                    onDone={() => {
+                      onIssued(null);
+                    }}
+                  />
+                )}
+              </section>
+              <section className="space-y-3" aria-labelledby={`${id}-steps`}>
+                <h2 id={`${id}-steps`} className="text-lg font-semibold">
+                  {SETUP_STEP}. Set up {label}
+                </h2>
+                <ClientSteps
+                  client={client}
+                  tab={tab}
+                  token={issued?.token ?? null}
+                  tokenId={issued?.info.token_id ?? null}
+                  replacesHelper={asksPropose}
                 />
-              </>
-            ) : (
-              <ShownOnceToken
-                issued={issued}
-                onDone={() => {
-                  onIssued(null);
-                }}
-              />
-            )}
-          </section>
-          <section className="space-y-3" aria-labelledby={`${id}-steps`}>
-            <h2 id={`${id}-steps`} className="text-lg font-semibold">
-              {SETUP_STEP}. Set up {label}
-            </h2>
-            <ClientSteps
-              client={client}
-              tab={tab}
-              token={issued?.token ?? null}
-              replacesHelper={asksPropose}
-            />
-          </section>
-          {handOver ? <HandOver client={client} endpoint={tab.endpoint} /> : null}
+              </section>
+              {handOver ? <HandOver client={client} endpoint={tab.endpoint} /> : null}
+            </>
+          )}
         </>
       )}
       {tryAsking ? (

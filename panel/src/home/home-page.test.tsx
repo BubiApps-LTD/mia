@@ -396,7 +396,8 @@ describe("Home at / (P24.02)", () => {
     );
     await waitFor(() => {
       expect(screen.getByTestId("home-headline")).toHaveTextContent(
-        "Three items need you. Connect your agent; it does the rest.",
+        // P24.94: the headline counts the two rows it stands above, not the three items behind them
+        "Two items need you. Connect your agent; it does the rest.",
       );
     });
     expect(screen.getByRole("heading", { name: "Connect your agent" })).toBeInTheDocument();

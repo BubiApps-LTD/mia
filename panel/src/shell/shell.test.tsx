@@ -355,6 +355,28 @@ describe("app shell (P13.04)", () => {
     expect(nav).not.toHaveTextContent("without a project");
   });
 
+  it("keeps the count readable on the active item: ink on bone, never bone on bone (P24.94)", async () => {
+    renderAt(new FakePanel(), "/actions");
+    const nav = await sidebarNav();
+    const link = within(nav).getByRole("link", { name: "Approvals" });
+    await waitFor(() => {
+      expect(link.closest("li")).toHaveTextContent("2 waiting for you");
+    });
+    expect(link).toHaveAttribute("aria-current", "page");
+    const count = link.closest("li")?.querySelector('[data-sidebar="menu-badge"]') as HTMLElement;
+    // the badge's own base classes turn its text bone when the button is active or hovered; the count
+    // keeps the ink text on its bone fill in every state of the button
+    const classes = count.className.split(/\s+/);
+    expect(classes).toContain("bg-sidebar-foreground");
+    expect(classes).toContain("text-sidebar");
+    expect(classes).toContain("peer-data-[active=true]/menu-button:text-sidebar");
+    expect(classes).toContain("peer-hover/menu-button:text-sidebar");
+    expect(classes).not.toContain(
+      "peer-data-[active=true]/menu-button:text-sidebar-accent-foreground",
+    );
+    expect(classes).not.toContain("peer-hover/menu-button:text-sidebar-accent-foreground");
+  });
+
   it("badges Agents & access with the access tokens that end within a week (P24.60)", async () => {
     const panel = new FakePanel();
     const inDays = (d: number) =>

@@ -9,6 +9,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { blockingFindings } from "./axe";
 import { primaryMarksOutsideActions } from "./primary-fill";
 import { demoAccountName } from "./readme-fixture";
+import { CAMPAIGN_NAME, REVIEW_ACTION, WRITE_SETTINGS } from "./review-fixture";
 
 // P24.07: the single-use pages an agent sends the human to (credential entry, the per-action review, the
 // confirm page and the admin setup page) on a phone, at 390 x 844 and 320 x 640, in both themes. Every
@@ -82,58 +83,8 @@ const CONFIRM_FORM = {
 /** P24.54: the sentence a demo connection's change carries on the review page. */
 const DEMO_SANDBOX = "Demo sandbox: nothing is sent to Meta Ads.";
 
-// P24.54: the change is on the demo Meta connection (`mia demo`'s conn-meta_ads, named as identity.py names it)
-const ACTION = {
-  action_id: "act_budget",
-  seq: 1,
-  source: "meta_ads",
-  connection_id: "conn-meta_ads",
-  connection_name: demoAccountName("meta_ads"),
-  demo_sandbox: true,
-  entity: "adset/120208841234567890",
-  entity_kind: "adset",
-  campaign_id: "120208841234500000",
-  action_type: "set_daily_budget",
-  params: { amount: "45.00", currency: "USD" },
-  status: "pending_approval",
-  updated_at: "2026-12-21T09:00:00Z",
-  // P24.25: the shapes the Meta budget plan writes (connectors/meta_ads/writes.py): a plain decimal diff,
-  // the currency among the touched fields read before the change
-  diff: [{ field: "daily_budget", before: "30.00", after: "45.00" }],
-  before: { daily_budget: "30.00", daily_budget_minor: "3000", currency: "USD" },
-  inverse: { action_type: "set_daily_budget", params: { amount: "30.00", currency: "USD" } },
-  warnings: ["The ad set re-enters the learning phase after a budget change above 20 percent."],
-  live_read_at: "2026-12-21T09:00:00Z",
-  guardrails: [
-    { rule: "budget_increase_per_action", value: "50.0%", limit: "100%", result: "pass" },
-  ],
-  reauthentication_required: true,
-  approve_all_eligible: false,
-  undo_available: false,
-  platform_notes: [],
-  manual_link: null,
-};
-
-/** The fixture campaign's synced name: the review page names the change by it (P24.26, P24.52). */
-const CAMPAIGN_NAME = "Willow Fern android sea";
-
-/** `GET /api/actions/settings` as the review page reads it: the synced campaigns of the change's account. */
-const WRITE_SETTINGS = {
-  master_switch: true,
-  reauthentication:
-    "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends.",
-  platforms: [
-    {
-      platform: "meta_ads",
-      accounts: [
-        {
-          connection_id: "conn-meta_ads",
-          campaigns: [{ campaign_id: "120208841234500000", name: CAMPAIGN_NAME }],
-        },
-      ],
-    },
-  ],
-};
+// P24.54: the change is on the demo Meta connection, named as identity.py names it
+const ACTION = { ...REVIEW_ACTION, connection_name: demoAccountName("meta_ads") };
 
 const REVIEW_FORM = {
   project_id: "prj-a",
@@ -141,7 +92,7 @@ const REVIEW_FORM = {
   proposal_id: "prop_1",
   action: ACTION,
   rationale:
-    "The ad set spends its whole budget by 14:00 UTC each day with stable cost per install.",
+    "The campaign spends its whole budget by 14:00 UTC each day with stable cost per install.",
   evidence: [
     {
       sql: "select day, spend from core.fact_ad_spend_daily",

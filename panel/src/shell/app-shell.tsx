@@ -462,7 +462,9 @@ function NavLink({
         </Link>
       </SidebarMenuButton>
       {badge === undefined ? null : (
-        <SidebarMenuBadge className="bg-sidebar-foreground text-sidebar">
+        // P24.94: the base badge turns its text bone on an active or hovered button; the count keeps its
+        // ink text on the bone fill in every state, or the active item's number disappears
+        <SidebarMenuBadge className="bg-sidebar-foreground text-sidebar peer-hover/menu-button:text-sidebar peer-data-[active=true]/menu-button:text-sidebar">
           {badge}
           <span className="sr-only"> {BADGE_WORDS[item.key]}</span>
         </SidebarMenuBadge>

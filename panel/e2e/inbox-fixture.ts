@@ -6,6 +6,8 @@
 // walk's project. Every value is synthetic; the details are the engine's own strings (approval.py) and the
 // read-backs the values it keeps for each diff (P24.28).
 
+import { FIXTURE_BUDGET_INCREASE_LIMIT } from "./review-fixture";
+
 const AT = "2026-12-21T10:40:00Z";
 const LATER = "2026-12-21T14:11:00Z";
 
@@ -55,6 +57,8 @@ export const INBOX_STATES: {
   status: string;
   /** `outcome_kind` (P24.49): what the newest event says beyond the status. */
   kind?: "not_confirmed" | "guardrail";
+  /** The new daily budget when it is not 45.00 (P24.94: the guardrail refusal needs a change past the limit). */
+  after?: string;
   event?: {
     to_status: string;
     actor: string;
@@ -93,11 +97,12 @@ export const INBOX_STATES: {
     name: "blocked-guardrail",
     status: "failed",
     kind: "guardrail",
+    // P24.94: 40.00 -> 70.00 is the engine's 75.0% (guardrails.py), past the limit the review page names too
+    after: "70.00",
     event: {
       to_status: "failed",
       actor: "system",
-      detail:
-        "guardrail: the budget increase of 60.0% exceeds the limit of 50% per action; nothing was sent",
+      detail: `guardrail: the budget increase of 75.0% exceeds the limit of ${String(FIXTURE_BUDGET_INCREASE_LIMIT)}% per action; nothing was sent`,
     },
   },
   {
@@ -174,7 +179,7 @@ export const INBOX_STATES: {
   },
 ];
 
-function action(id: string, seq: number, status: string, kind: string | null) {
+function action(id: string, seq: number, status: string, kind: string | null, after = "45.00") {
   return {
     action_id: id,
     seq,
@@ -185,10 +190,10 @@ function action(id: string, seq: number, status: string, kind: string | null) {
     entity_kind: "campaign",
     campaign_id: `4041773620${String(seq)}`,
     action_type: "set_daily_budget",
-    params: { amount: "45.00", currency: "USD" },
+    params: { amount: after, currency: "USD" },
     status,
     updated_at: LATER,
-    diff: [{ field: "daily_budget", before: "40.00", after: "45.00" }],
+    diff: [{ field: "daily_budget", before: "40.00", after }],
     before: {
       daily_budget: "40.00",
       budget_resource: `customers/1/campaignBudgets/${String(seq)}`,
@@ -244,7 +249,9 @@ export function captureAccount() {
 
 /** The routed answers for the walk's project. */
 export function inboxFixture(projectId: string, projectName: string) {
-  const actions = INBOX_STATES.map((s, n) => action(s.id, n + 1, s.status, s.kind ?? null));
+  const actions = INBOX_STATES.map((s, n) =>
+    action(s.id, n + 1, s.status, s.kind ?? null, s.after),
+  );
   const review = {
     proposal_id: "prop_inbox",
     project_id: projectId,

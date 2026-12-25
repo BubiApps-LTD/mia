@@ -420,7 +420,7 @@ describe("single-use action review page (P17.27)", () => {
         diff: [{ field: "daily_budget", before: "30.00", after: "45.00" }],
         before: { daily_budget: "30.00", currency: "USD" },
         guardrails: [
-          { rule: "budget_increase_per_action", limit: "100%", value: "50.0%", result: "pass" },
+          { rule: "budget_increase_per_action", limit: "50%", value: "50.0%", result: "pass" },
         ],
       },
     };
@@ -458,7 +458,7 @@ describe("single-use action review page (P17.27)", () => {
     expect(screen.getByText(/link expires/)).toHaveTextContent("Waiting for you");
     expect(document.body).not.toHaveTextContent("Waiting for approval");
     expect(screen.getByText(/Max budget increase per change/)).toHaveTextContent(
-      "Max budget increase per change: 50.0% (limit 100%) · within the limit",
+      "Max budget increase per change: 50.0% (limit 50%) · within the limit",
     );
     expect(screen.getByRole("heading", { name: "The agent's account" })).toBeInTheDocument();
     expect(screen.queryByText("The agent's rationale")).toBeNull();

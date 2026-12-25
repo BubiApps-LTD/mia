@@ -26,7 +26,7 @@ import { AllowAgent } from "@/mcp/allow-agent";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
 import type { Permission } from "@/mcp/requested";
-import { liveGrant, PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
+import { type ClientId, liveGrant, PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
 import { UtcTime } from "@/components/utc-time";
 import { expiresSoonText, utcText } from "@/lib/time";
 
@@ -184,6 +184,8 @@ export function McpPage({
   const tab = useMcpTab();
   const queryClient = useQueryClient();
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
+  // P24.94: no client is preselected; the pick outlives a switch to Access tokens and back
+  const [client, setClient] = useState<ClientId | null>(null);
   // P24.60: `/agents?section=tokens` (Home's expiring-token row, the palette) opens on Access tokens
   const [section, setSection] = useState<Section>(initialSection);
   const [asked, setAsked] = useState(initialSection);
@@ -221,6 +223,8 @@ export function McpPage({
               tab={data}
               issued={issued}
               handOver
+              client={client}
+              onClient={setClient}
               requested={requested}
               onIssued={(created) => {
                 setIssued(created);

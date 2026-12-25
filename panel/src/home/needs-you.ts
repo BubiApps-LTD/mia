@@ -2,9 +2,10 @@
 
 // Home's one selector (P24.02, ADR-0060, J-20, J-40): what needs the owner, the per project x source
 // freshness and the agent activity count. The Home headline, the Needs you rows and the sidebar badges
-// all read `needsYou`, so the headline equals the number of rows and the sum of the badges. A badge is
-// only given once every query it counts has answered (no badge while loading). Counts only: MIA
-// computes no business number here (U-01).
+// all read `needsYou`: the headline counts the rows Home shows (P24.94), and each badge counts the items
+// its own page lists, so they are the same number unless one row stands for several items (the
+// unassigned row, the ad changes past the list's page). A badge is only given once every query it counts
+// has answered (no badge while loading). Counts only: MIA computes no business number here (U-01).
 
 import type {
   ActionsList,
@@ -16,7 +17,7 @@ import type {
   UnassignedList,
 } from "@/api/client";
 import type { HeldWrites } from "@/api/queries";
-import { actionTitle, type CampaignNames } from "@/actions/shared";
+import { actionTitle, type CampaignNames, platformLabel } from "@/actions/shared";
 import { connectionHealth } from "@/connections/state";
 import { expiresSoonText, utcText } from "@/lib/time";
 import { unassignedText } from "@/projects/overview-state";
@@ -51,8 +52,53 @@ export const BADGE_OF: Readonly<Record<NeedsYouKind, BadgeNav>> = {
   token: "agents",
 };
 
-/** How far ahead an access token's end becomes a Needs you row (P24.60, OPS-03): one week. */
-const TOKEN_WARN_MS = 7 * 86_400_000;
+/**
+ * How far ahead an access token's end becomes a Needs you row (P24.94, was a week in P24.60): 3 days, or the
+ * last quarter of the token's lifetime when that is shorter, so a 7-day token is no warning when it is made.
+ */
+const TOKEN_WARN_MS = 3 * 86_400_000;
+
+function tokenWarnMs(createdAt: string, ends: number): number {
+  const made = Date.parse(createdAt);
+  if (Number.isNaN(made) || made >= ends) return TOKEN_WARN_MS;
+  return Math.min(TOKEN_WARN_MS, (ends - made) / 4);
+}
+
+/**
+ * The unassigned items in words (P24.94): distinct names as they are; once a name repeats, each name once
+ * with its networks ("Website traffic on Google Ads and Meta Ads"), a name repeated on one network
+ * with its count ("Website traffic (2) on Google Ads"), never "Website traffic, Website traffic".
+ */
+function unassignedDetail(
+  items: readonly {
+    name?: string | null;
+    account_id?: string | null;
+    kind: string;
+    source: string;
+  }[],
+): string {
+  const groups = new Map<string, Map<string, number>>();
+  for (const item of items) {
+    const name = item.name ?? item.account_id ?? item.kind;
+    const sources = groups.get(name) ?? new Map<string, number>();
+    sources.set(item.source, (sources.get(item.source) ?? 0) + 1);
+    groups.set(name, sources);
+  }
+  const listed = (words: string[]) =>
+    words.length <= 1
+      ? (words[0] ?? "")
+      : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1] ?? ""}`;
+  // distinct names read as before; once a name repeats, every name says where it is
+  const repeats = groups.size < items.length;
+  return [...groups.entries()]
+    .map(([name, sources]) => {
+      if (!repeats) return name;
+      const total = [...sources.values()].reduce((n, c) => n + c, 0);
+      const many = total > sources.size ? ` (${String(total)})` : "";
+      return `${name}${many} on ${listed([...sources.keys()].map(platformLabel))}`;
+    })
+    .join(", ");
+}
 
 export type NeedsYouLink =
   | { to: "/actions/$proposalId"; proposalId: string }
@@ -104,7 +150,10 @@ export interface NeedsYou {
   rows: NeedsYouRow[];
   /** Every query answered: the headline may say a number. */
   complete: boolean;
-  /** The sum of the rows' `count` (equals `rows.length` unless the ad list was cut at its page). */
+  /**
+   * What the headline counts: the rows Home shows (P24.94). The badges count items, so a row that stands for
+   * several (the unassigned row, the ad changes past the list's page) counts once here.
+   */
   total: number;
   /** Per sidebar item; present only when every query it counts answered and the count is above 0. */
   badges: Partial<Record<BadgeNav, number>>;
@@ -226,7 +275,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
         key: "unassigned",
         kind: "unassigned",
         title,
-        detail: items.map((i) => i.name ?? i.account_id ?? i.kind).join(", "),
+        detail: unassignedDetail(items),
         project: null,
         verb: "Assign",
         link: { to: "/connections/unassigned" },
@@ -244,7 +293,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
     const ends = Date.parse(at);
     if (Number.isNaN(ends)) continue;
     const ahead = ends - now.getTime();
-    if (ahead <= 0 || ahead > TOKEN_WARN_MS) continue;
+    if (ahead <= 0 || ahead > tokenWarnMs(token.created_at, ends)) continue;
     rows.push({
       key: `token.${token.token_id}`,
       kind: "token",
@@ -277,7 +326,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
   return {
     rows,
     complete: answered.approvals && answered.connections && answered.agents,
-    total: rows.reduce((n, r) => n + r.count, 0),
+    total: rows.length,
     badges,
   };
 }

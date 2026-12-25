@@ -2409,7 +2409,7 @@ function readBackServer(): FakeActions {
       "act_rb_guardrail",
       8,
       "failed",
-      "guardrail: the budget increase of 60.0% exceeds the limit of 50% per action; nothing was sent",
+      "guardrail: the budget increase of 12.5% exceeds the limit of 10% per action; nothing was sent",
       null,
       [budget],
       { kind: "guardrail" },
@@ -2560,7 +2560,7 @@ describe("A sent change says per field what is live now (P24.49)", () => {
     expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Blocked");
     expect(inboxRow("Campaign c8")).toHaveTextContent("Blocked");
     expect(detail).toHaveTextContent(
-      "A guardrail stopped it before anything was sent: the budget increase of 60.0% exceeds the limit of 50% per action.",
+      "A guardrail stopped it before anything was sent: the budget increase of 12.5% exceeds the limit of 10% per action.",
     );
     expect(detail).toHaveTextContent("MIA changed nothing on Google Ads.");
     expect(detail).not.toHaveTextContent("What MIA recorded");

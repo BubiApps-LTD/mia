@@ -262,13 +262,24 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function renderPanel(server: FakeMcp, path = "/agents") {
+/**
+ * Renders the panel at `path`. P24.94: the Agents page preselects no client, so on its Connect tab this
+ * picks `pick` first (Claude Desktop, the client these tests were written against); null picks nothing.
+ */
+async function renderPanel(
+  server: FakeMcp,
+  path = "/agents",
+  pick: string | null = "Claude Desktop",
+) {
   const client = createApiClient({
     baseUrl: "http://panel.test",
     fetch: server.fetch,
     csrfToken: getCsrfToken,
   });
-  return render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+  const result = render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+  const connectTab = path === "/agents" || path.startsWith("/agents?section=connect");
+  if (pick !== null && connectTab) await choose(pick);
+  return result;
 }
 
 let copied: string[] = [];
@@ -324,7 +335,7 @@ describe("Agents page (P13.11)", () => {
   // Regression (P25.16): the API returned the VS Code `code --add-mcp` line but the Connect tab had no
   // VS Code client, so after setup the line the quick start promises could not be copied anywhere.
   it("offers VS Code and fills its code --add-mcp line with the new token (P25.16)", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await choose("VS Code");
     expect(screen.getByLabelText("Token name")).toHaveValue("VS Code on this computer");
     const steps = await screen.findByRole("list", { name: "VS Code steps" });
@@ -363,7 +374,7 @@ describe("Agents page (P13.11)", () => {
   });
 
   it("has the two tabs and opens on Connect your agent", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     // P24.06 (ADR-0060): the page carries the sidebar's label
     await screen.findByRole("heading", { level: 1, name: "Agents & access" });
     const tabs = within(await screen.findByRole("tablist", { name: "Agents sections" }));
@@ -380,7 +391,7 @@ describe("Agents page (P13.11)", () => {
 
 describe("Agent connection starts with the client; the place follows it (P13.21, P20.04)", () => {
   it("asks for the client first, in the order client, place, token, steps", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     const headings = await screen.findAllByRole("heading", { level: 2 });
     expect(headings.map((h) => h.textContent)).toEqual([
       "1. Pick your client",
@@ -400,10 +411,66 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
     ).toEqual(["Claude Desktop", "Claude Code", "Codex", "ChatGPT", "Cursor", "VS Code", "Other"]);
   });
 
+  // P24.94 (second clean-install walk): the picker opened on Claude Desktop, and its "Check the connection"
+  // said "Last call … · Local agent" for a client the owner never set up.
+  it("preselects no client on the Agents page; the steps follow the owner's pick (P24.94)", async () => {
+    await renderPanel(new FakeMcp(), "/agents", null);
+    const clients = await screen.findByRole("group", { name: "Client" });
+    for (const radio of within(clients).getAllByRole("radio")) expect(radio).not.toBeChecked();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "1. Pick your client",
+      "Try asking",
+    ]);
+    expect(
+      screen.getByText("Pick the client you want to connect; its steps follow here."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Token name")).toBeNull();
+    await choose("Claude Code");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "1. Pick your client",
+      "2. Where does it run?",
+      "3. Create an access token",
+      "4. Set up Claude Code",
+      "Hand over to your agent",
+      "Try asking",
+    ]);
+  });
+
+  it("checks the connection without the local agent's calls, then by the new token alone (P24.94)", async () => {
+    const server = new FakeMcp();
+    server.tokens = [
+      ...server.tokens,
+      token({ token_id: "tok_helper", name: "Local agent", kind: "helper" }),
+    ];
+    server.calls = [
+      {
+        call_id: 3,
+        called_at: "2026-10-31T09:10:00Z",
+        token_id: "tok_helper",
+        token_name: "Local agent",
+        tool: "setup_status",
+        arguments: "{}",
+        duration_ms: 5,
+        row_count: null,
+        error: null,
+      },
+      ...server.calls,
+    ];
+    await renderPanel(server, "/agents", "Claude Code");
+    const steps = await screen.findByRole("list", { name: "Claude Code steps" });
+    const last = await within(steps).findByText(/^Last call /);
+    expect(last).toHaveTextContent(/^Last call .* · ci$/);
+    expect(steps).not.toHaveTextContent("Local agent");
+    await createToken("laptop 3");
+    const after = screen.getByRole("list", { name: "Claude Code steps" });
+    expect(await within(after).findByText("Waiting for first call…")).toBeInTheDocument();
+    expect(after).not.toHaveTextContent(/Last call/);
+  });
+
   // Regression (P20.04, X-26): the first screen paired Claude Desktop with "On this server" and showed an
   // orange warning that contradicted the default.
   it("shows no warning on its first render without a public address", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await screen.findByLabelText("Token name");
     expect(screen.queryByRole("note")).toBeNull();
     expect(screen.queryByText(/public HTTPS address first/)).toBeNull();
@@ -411,7 +478,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("asks for the public HTTPS address only when the chosen place needs it (V-02)", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await choose("On another computer");
     expect(
       screen.getByText(
@@ -452,7 +519,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("defaults to another computer with a public address and offers ChatGPT without a token", async () => {
-    renderPanel(remoteServer());
+    await renderPanel(remoteServer());
     expect(await screen.findByRole("radio", { name: /^On another computer/ })).toBeChecked();
     expect(screen.getByLabelText("Token name")).toHaveValue("Claude Desktop on another computer");
     await choose("ChatGPT");
@@ -467,7 +534,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("names the token after the client and the place (U-28)", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     expect(await screen.findByLabelText("Token name")).toHaveValue(
       "Claude Desktop on this computer",
     );
@@ -477,7 +544,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
 
   it("disables Copy on any block that still holds the placeholder, then fills the token in (V-07)", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     await choose("Claude Code");
     expect(screen.getByRole("region", { name: "Claude Code command" })).toHaveTextContent(
       TOKEN_PLACEHOLDER,
@@ -532,7 +599,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("shows the endpoint once, inside the chosen client's steps (V-26)", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await screen.findByLabelText("Token name");
     expect(screen.queryByRole("region", { name: "MCP endpoint" })).toBeNull();
     const withEndpoint = screen
@@ -549,7 +616,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("downloads the Claude Desktop extension from the panel; the command line is optional (V-02)", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     const steps = await screen.findByRole("list", { name: "Claude Desktop steps" });
     const download = within(steps).getByRole("link", { name: "Download mia.mcpb" });
     expect(download).toHaveAttribute("href", "/api/mcp/bundle");
@@ -575,7 +642,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   it("says Waiting for first call… until the call log has one, then Last call N min ago", async () => {
     const server = new FakeMcp();
     server.calls = [];
-    renderPanel(server);
+    await renderPanel(server);
     await choose("Claude Code");
     expect(await screen.findByText("Waiting for first call…")).toBeInTheDocument();
     expect(lastCallText(null)).toBe("Waiting for first call…");
@@ -586,7 +653,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("shows the newest call from the existing call log on the check step", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await choose("Cursor");
     const steps = await screen.findByRole("list", { name: "Cursor steps" });
     const last = await within(steps).findByText(/^Last call /);
@@ -632,7 +699,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("puts the try-asking prompts under the line that MIA stores and the agent computes (U-01)", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     const heading = await screen.findByRole("heading", { level: 2, name: "Try asking" });
     const section = heading.closest("section") as HTMLElement;
     expect(section).toHaveTextContent("MIA stores the data; your agent does the math.");
@@ -660,7 +727,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
         needs: i === 0 ? "all_projects" : "project",
       })),
     };
-    renderPanel(server);
+    await renderPanel(server);
     const list = await screen.findByRole("list", { name: "Try asking" });
     await waitFor(() => {
       expect(
@@ -680,7 +747,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
       demo: { status: "idle", error: null },
       starter_questions: [],
     };
-    renderPanel(server);
+    await renderPanel(server);
     const list = await screen.findByRole("list", { name: "Try asking" });
     await waitFor(() => {
       expect(
@@ -692,7 +759,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
   });
 
   it("renders terminal blocks in the foreground-on-muted pair and wraps long lines", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await choose("Claude Code");
     const block = await screen.findByRole("region", { name: "Claude Code command" });
     // the rendered-contrast e2e holds foreground on muted to AA in both themes
@@ -711,7 +778,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
 
 describe("Agents page tokens and calls", () => {
   it("lists the tokens without the token itself", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await openTab("Access tokens");
     const list = await screen.findByRole("list", { name: "Tokens" });
     const rows = within(list).getAllByRole("listitem");
@@ -744,7 +811,7 @@ describe("Agents page tokens and calls", () => {
         active: false,
       }),
     );
-    renderPanel(fake);
+    await renderPanel(fake);
     await openTab("Access tokens");
     const own = await screen.findByRole("list", { name: "Tokens" });
     expect(within(own).getAllByRole("listitem")).toHaveLength(2);
@@ -783,7 +850,7 @@ describe("Agents page tokens and calls", () => {
         }),
       ),
     );
-    renderPanel(fake);
+    await renderPanel(fake);
     await openTab("Access tokens");
     const grant = await screen.findByRole("list", { name: "Local agent access" });
     expect(within(grant).getAllByRole("listitem")).toHaveLength(1);
@@ -806,7 +873,7 @@ describe("Agents page tokens and calls", () => {
   // agent-header makes no token instead of hiding the section.
   it("always lists the local agent's access, allowed or not (P24.59)", async () => {
     const none = new FakeMcp();
-    const { unmount } = renderPanel(none);
+    const { unmount } = await renderPanel(none);
     await openTab("Access tokens");
     expect(await screen.findByRole("heading", { name: "Local agent" })).toBeInTheDocument();
     expect(
@@ -820,7 +887,7 @@ describe("Agents page tokens and calls", () => {
     allowed.tokens.push(
       token({ token_id: "grant_local", name: "Local agent (agent-header)", kind: "grant" }),
     );
-    renderPanel(allowed);
+    await renderPanel(allowed);
     await openTab("Access tokens");
     const grants = await screen.findByRole("list", { name: "Local agent access" });
     expect(within(grants).getAllByRole("listitem")[0]).toHaveTextContent("grant_local");
@@ -842,7 +909,7 @@ describe("Agents page tokens and calls", () => {
         kind: "grant",
       }),
     );
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     const own = await screen.findByRole("list", { name: "Tokens" });
     expect(within(own).queryByText("Local agent (agent-header)")).toBeNull();
@@ -880,7 +947,7 @@ describe("Agents page tokens and calls", () => {
 
   it("creates a token for selected projects with validation", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     const name = await screen.findByLabelText("Token name");
     fireEvent.change(name, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
@@ -913,7 +980,7 @@ describe("Agents page tokens and calls", () => {
 
   it("offers a sync-only permission (ADR-0039, P11.58)", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "agent" } });
     const permissions = screen.getByRole("group", { name: "Permissions" });
     expect(within(permissions).getAllByRole("checkbox")).toHaveLength(7); // memory: P18.12
@@ -939,7 +1006,7 @@ describe("Agents page tokens and calls", () => {
 
   it("offers the configure, secrets and admin permissions (ADR-0045, P16.06)", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "setup" } });
     const permissions = screen.getByRole("group", { name: "Permissions" });
     onlyRead();
@@ -966,7 +1033,7 @@ describe("Agents page tokens and calls", () => {
 
   it("offers the memory permission after Suggest ad changes (ADR-0051, P18.12)", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "notes" } });
     const permissions = screen.getByRole("group", { name: "Permissions" });
     onlyRead();
@@ -996,7 +1063,7 @@ describe("Agents page tokens and calls", () => {
 
   it("opens on the Set up MIA preset with its five permissions ticked (P20.04, X-25)", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     await screen.findByLabelText("Token name");
     const presets = screen.getByRole("group", { name: "What the agent may do" });
     expect(
@@ -1056,7 +1123,7 @@ describe("Agents page tokens and calls", () => {
   });
 
   it("shows why a token was refused", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "taken" } });
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("unknown project(s): p-gone");
@@ -1064,7 +1131,7 @@ describe("Agents page tokens and calls", () => {
 
   it("revokes a token", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     const list = await screen.findByRole("list", { name: "Tokens" });
     // revoking asks first; Cancel sends nothing (P20.04)
@@ -1092,7 +1159,7 @@ describe("Agents page tokens and calls", () => {
 
   // P24.06 (ADR-0060, X-22): the raw Recent calls tab is gone; what agents did is the Activity page
   it("leaves the calls to the Activity page instead of a calls tab", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await openTab("Access tokens");
     const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Activity" })).toHaveAttribute(
@@ -1108,7 +1175,7 @@ describe("Agents page tokens and calls", () => {
   });
 
   it("is linked from the sidebar (P13.04)", async () => {
-    renderPanel(new FakeMcp(), "/");
+    await renderPanel(new FakeMcp(), "/");
     const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Agents & access" })).toHaveAttribute(
       "href",
@@ -1144,7 +1211,7 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
         last_call_at: "2026-12-02T09:00:00Z",
       }),
     ];
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     const rows = within(await screen.findByRole("list", { name: "Tokens" })).getAllByRole(
       "listitem",
@@ -1175,7 +1242,7 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
       token({ last_call_at: "2026-12-20T18:34:00Z" }),
       token({ token_id: "tok_new", name: "fresh" }),
     ];
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     const list = await screen.findByRole("list", { name: "Tokens" });
     fireEvent.click(within(list).getByRole("button", { name: "Revoke laptop" }));
@@ -1202,7 +1269,7 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
   });
 
   it("opens the create form on Set up MIA with my agent", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await screen.findByLabelText("Token name");
     const presets = screen.getByRole("group", { name: "What the agent may do" });
     expect(within(presets).getByRole("radio", { name: /^Set up MIA with my agent/ })).toBeChecked();
@@ -1210,7 +1277,7 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
 
   it("copies a hand-over prompt that names the MCP URL and the client, never a token", async () => {
     const server = remoteServer();
-    renderPanel(server);
+    await renderPanel(server);
     await screen.findByLabelText("Token name");
     await choose("Codex");
     await createToken("ci box");
@@ -1240,7 +1307,7 @@ describe("Token expiry from the create form (P24.42, P24.60)", () => {
   it("starts on In 90 days and sends 90; Never stays a choice and sends none (P24.60)", async () => {
     // P24.60 (OPS-03, owner decision a): replaces the P24.42 "Never by default" expectation
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "quarter" } });
     onlyRead();
     const expires = screen.getByLabelText("Expires");
@@ -1276,7 +1343,7 @@ describe("Token expiry from the create form (P24.42, P24.60)", () => {
 
   it("sends nothing for Never", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "forever" } });
     onlyRead();
     fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "never" } });
@@ -1293,7 +1360,7 @@ describe("Token expiry from the create form (P24.42, P24.60)", () => {
 
   it("sends expires_in_days for a chosen expiry", async () => {
     const server = new FakeMcp();
-    renderPanel(server);
+    await renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "month" } });
     onlyRead();
     const expires = screen.getByLabelText("Expires");
@@ -1334,7 +1401,7 @@ describe("Token expiry from the create form (P24.42, P24.60)", () => {
         expires_at: "2027-01-01T00:00:00Z",
       }),
     ];
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     const rows = within(await screen.findByRole("list", { name: "Tokens" })).getAllByRole(
       "listitem",
@@ -1370,7 +1437,7 @@ describe("Token expiry from the create form (P24.42, P24.60)", () => {
       }),
       token({ token_id: "tok_never", name: "never" }),
     ];
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     const rows = within(await screen.findByRole("list", { name: "Tokens" })).getAllByRole(
       "listitem",
@@ -1383,7 +1450,7 @@ describe("Token expiry from the create form (P24.42, P24.60)", () => {
 
 describe("MCP tab OAuth section (P10.02)", () => {
   it("shows one line instead of the registration form while OAuth is off (V-16)", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await openTab("Access tokens");
     const line = await screen.findByText(/^Using claude\.ai or ChatGPT\?/);
     expect(line).toHaveTextContent(
@@ -1399,14 +1466,14 @@ describe("MCP tab OAuth section (P10.02)", () => {
   });
 
   it("puts manual registration under an Advanced disclosure while OAuth is on (V-16)", async () => {
-    renderPanel(remoteServer());
+    await renderPanel(remoteServer());
     await openTab("Access tokens");
     const summary = await screen.findByText("Advanced: register an OAuth client manually");
     expect(summary.closest("details")).not.toHaveAttribute("open");
   });
 
   it("lists registered clients as text and the connected clients", async () => {
-    renderPanel(remoteServer());
+    await renderPanel(remoteServer());
     await openTab("Access tokens");
     const clients = await screen.findByRole("list", { name: "Registered clients" });
     const row = within(clients).getAllByRole("listitem")[0] as HTMLElement;
@@ -1421,7 +1488,7 @@ describe("MCP tab OAuth section (P10.02)", () => {
 
   it("registers a confidential client and shows its secret once", async () => {
     const server = remoteServer();
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     await openAdvanced();
     fireEvent.click(await screen.findByRole("button", { name: "Register client" }));
@@ -1457,7 +1524,7 @@ describe("MCP tab OAuth section (P10.02)", () => {
   });
 
   it("shows why a client was refused", async () => {
-    renderPanel(remoteServer());
+    await renderPanel(remoteServer());
     await openTab("Access tokens");
     await openAdvanced();
     fireEvent.change(await screen.findByLabelText("Client name"), { target: { value: "bad" } });
@@ -1470,7 +1537,7 @@ describe("MCP tab OAuth section (P10.02)", () => {
 
   it("revokes a client and a connection, and switches DCR", async () => {
     const server = remoteServer();
-    renderPanel(server);
+    await renderPanel(server);
     await openTab("Access tokens");
     const clients = await screen.findByRole("list", { name: "Registered clients" });
     fireEvent.click(
@@ -1497,7 +1564,7 @@ describe("MCP tab OAuth section (P10.02)", () => {
 
 describe("MCP tab accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on every tab", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await screen.findByRole("heading", { level: 2, name: "Try asking" });
     await expectAccessible();
     await openTab("Access tokens");
@@ -1506,7 +1573,7 @@ describe("MCP tab accessibility (P2.10)", () => {
   });
 
   it("has no critical or serious axe findings with a client secret shown", async () => {
-    renderPanel(remoteServer());
+    await renderPanel(remoteServer());
     await openTab("Access tokens");
     await openAdvanced();
     fireEvent.change(await screen.findByLabelText("Client name"), { target: { value: "x" } });
@@ -1520,7 +1587,7 @@ describe("MCP tab accessibility (P2.10)", () => {
   });
 
   it("has no critical or serious axe findings with a token shown", async () => {
-    renderPanel(new FakeMcp());
+    await renderPanel(new FakeMcp());
     await createToken("x");
     await expectAccessible();
   });
@@ -1546,7 +1613,7 @@ describe("An agent's link asks for Suggest ad changes (P24.79)", () => {
 
   it("opens the form on Custom with the grant's permissions plus Suggest ad changes; nothing is sent first", async () => {
     const server = withGrant();
-    renderPanel(server, "/agents?section=connect&permissions=propose");
+    await renderPanel(server, "/agents?section=connect&permissions=propose");
     await choose("Claude Code");
     expect(await screen.findByText(ASKED)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /^Custom/ })).toBeChecked();
@@ -1579,7 +1646,7 @@ describe("An agent's link asks for Suggest ad changes (P24.79)", () => {
   });
 
   it("starts from Read data plus Suggest ad changes without a grant", async () => {
-    renderPanel(new FakeMcp(), "/agents?section=connect&permissions=propose");
+    await renderPanel(new FakeMcp(), "/agents?section=connect&permissions=propose");
     await screen.findByText(ASKED);
     const ticked = (label: RegExp) =>
       screen.getByRole<HTMLInputElement>("checkbox", { name: label }).checked;
@@ -1589,7 +1656,7 @@ describe("An agent's link asks for Suggest ad changes (P24.79)", () => {
   });
 
   it("keeps the usual form and command without the parameter", async () => {
-    renderPanel(withGrant(), "/agents?section=connect");
+    await renderPanel(withGrant(), "/agents?section=connect");
     await choose("Claude Code");
     await screen.findByLabelText("Token name");
     expect(screen.queryByText(ASKED)).toBeNull();
