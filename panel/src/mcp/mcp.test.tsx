@@ -670,18 +670,18 @@ describe("Agents page tokens and calls", () => {
     expect(document.body).not.toHaveTextContent(SECRET);
   });
 
-  it("lists header helper tokens in their own group with their expiry (P21.03)", async () => {
+  it("folds header helper tokens under the Local agent entry as its sessions (P21.03, P24.80)", async () => {
     const fake = new FakeMcp();
     fake.tokens.push(
       token({
-        token_id: "tok_helper_live",
+        token_id: "hlp_helper_live",
         name: "agent-header",
         scopes: ["configure", "secrets"],
         kind: "helper",
         expires_at: "2026-10-30T20:00:00Z",
       }),
       token({
-        token_id: "tok_helper_old",
+        token_id: "hlp_helper_old",
         name: "agent-header",
         scopes: ["configure", "secrets"],
         kind: "helper",
@@ -694,15 +694,57 @@ describe("Agents page tokens and calls", () => {
     const own = await screen.findByRole("list", { name: "Tokens" });
     expect(within(own).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByRole("heading", { name: "Tokens (2)" })).toBeInTheDocument();
-    const helpers = screen.getByRole("list", { name: "Header helper tokens" });
+    expect(screen.getByTestId("local-agent-sessions")).toHaveTextContent("Sessions: 1 live");
+    const helpers = screen.getByRole("list", { name: "Session tokens" });
+    expect(helpers.closest("details")).not.toHaveAttribute("open");
+    expect(helpers.closest("details")).toHaveTextContent("Show the 2 session tokens");
     const rows = within(helpers).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("tok_helper_live");
+    expect(rows[0]).toHaveTextContent("hlp_helper_live");
     expect(rows[0]).toHaveTextContent("StatusActive");
     expect(rows[0]).toHaveTextContent("Expires");
     expect(rows[1]).toHaveTextContent("StatusExpired");
     // only the live helper token can still be revoked
     expect(within(helpers).getAllByRole("button", { name: /Revoke/ })).toHaveLength(1);
+  });
+
+  it("shows 50 helper tokens as one Local agent entry with the grant's last call (P24.80)", async () => {
+    const fake = new FakeMcp();
+    fake.tokens.push(
+      token({
+        token_id: "grant_local",
+        name: "Local agent (agent-header)",
+        kind: "grant",
+        scopes: ["read", "sync", "memory"],
+        last_call_at: "2026-12-21T14:05:00Z",
+      }),
+      ...Array.from({ length: 50 }, (_, n) =>
+        token({
+          token_id: `hlp_${String(n).padStart(16, "0")}`,
+          name: "agent-header",
+          scopes: ["read", "sync", "memory"],
+          kind: "helper",
+          expires_at: "2027-01-01T00:00:00Z",
+        }),
+      ),
+    );
+    renderPanel(fake);
+    await openTab("Access tokens");
+    const grant = await screen.findByRole("list", { name: "Local agent access" });
+    expect(within(grant).getAllByRole("listitem")).toHaveLength(1);
+    expect(grant).toHaveTextContent("2026-12-21");
+    expect(screen.getByTestId("local-agent-sessions")).toHaveTextContent("Sessions: 50 live");
+    expect(screen.queryByText(/Header helper tokens/)).not.toBeInTheDocument();
+    const sessions = screen.getByRole("list", { name: "Session tokens" });
+    expect(within(sessions).getAllByRole("listitem")).toHaveLength(50);
+    const details = sessions.closest("details");
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toHaveTextContent("Show the 50 session tokens");
+    // every helper row sits inside the collapsed details, none outside it
+    for (const row of within(sessions).getAllByRole("listitem")) {
+      expect(details?.contains(row)).toBe(true);
+    }
   });
 
   // P24.59 (OPS-16): the Local agent section always renders, so an install without the grant says that
@@ -1251,7 +1293,7 @@ describe("Token expiry from the create form (P24.42, P24.60)", () => {
     const grant = await screen.findByRole("list", { name: "Local agent access" });
     expect(grant).toHaveTextContent("ExpiresNever");
     expect(grant).not.toHaveTextContent("Never expires");
-    expect(screen.getByRole("list", { name: "Header helper tokens" })).not.toHaveTextContent(
+    expect(screen.getByRole("list", { name: "Session tokens" })).not.toHaveTextContent(
       "Never expires",
     );
     expect(document.querySelectorAll("[data-never-expires]")).toHaveLength(1);

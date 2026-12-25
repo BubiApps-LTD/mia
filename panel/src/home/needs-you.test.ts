@@ -532,4 +532,10 @@ describe("agentActivityLabel", () => {
     expect(agentActivityLabel([session("1", "t-1", 1)])).toBe("1 agent · 1 call");
     expect(agentActivityLabel([])).toBe("0 agents · 0 calls");
   });
+
+  it("counts the local agent once however many sessions its helper tokens made (P24.80)", () => {
+    const local = { actor: "Local agent (agent-header)" };
+    const sessions = ["1", "2", "3", "4", "5"].map((id) => session(id, "local_agent", 1, local));
+    expect(agentActivityLabel(sessions)).toBe("1 agent · 5 calls");
+  });
 });

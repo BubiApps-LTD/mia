@@ -7,13 +7,17 @@
 (``exportActivity``) and of ``activity_list(export_format=...)``. Nine kinds of event merge, newest first:
 
 - ``agent``: MCP calls (``mcp_calls``). Calls of one token on one project whose gaps are under
-  ``SESSION_GAP`` (15 minutes) form one session row; a call at exactly 15 minutes starts a new one.
+  ``SESSION_GAP`` (15 minutes) form one session row; a call at exactly 15 minutes starts a new one. Every
+  helper token of ``mia agent-header`` is one agent, the local agent (P24.80): its calls group as
+  ``token_id`` ``local_agent``, actor ``Local agent (agent-header)``, also after the sweep removed the
+  token row (known by its ``hlp_`` ID).
 - ``action``: transitions of an ad action (``action_events``), with the reject reason code (P24.12).
 - ``memory``: memory revisions (``memory_revisions``), held writes and their decisions (``memory_proposals``).
 - ``pull``: scheduled and manual pulls that finished or failed (``jobs``).
 - ``publish``: data generations published for agents (``generations``); installation-wide.
 - ``write_setting``: write-setting changes (``write_setting_events``); an access event.
-- ``token``: agent tokens created and revoked (``mcp_tokens``); an access event.
+- ``token``: agent tokens created and revoked (``mcp_tokens``); an access event. Helper tokens make none;
+  the local agent grant reads "Local agent allowed" / "Local agent access revoked", with no detail (P24.80).
 - ``sign_in``: panel sign-ins (``panel_sessions``), actor "Admin"; an access event.
 - ``human_link``: outcomes of single-use human links (``human_links``); an access event.
 
@@ -44,7 +48,7 @@ import io
 import json
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal, get_args
 
@@ -52,6 +56,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine, select
 
 from mia.mcp.secret_guard import secret_shapes
+from mia.mcp.tokens import GRANT_KIND, GRANT_NAME, HELPER_ID_PREFIX
 from mia.memory.screen import vault_matcher
 from mia.state.schema import (
     action_events,
@@ -122,6 +127,10 @@ ADMIN: Final = "Admin"
 MIA: Final = "MIA"
 OTHER_AGENT: Final = "Another agent"
 NO_TOKEN: Final = "No token"  # noqa: S105 - a label, not a secret
+LOCAL_AGENT_KEY: Final = "local_agent"
+"""The ``token_id`` of every event of a helper token (P24.80): its many short-lived tokens are one agent."""
+LOCAL_AGENT_NAME: Final = GRANT_NAME
+"""The actor of a helper token's events, ``Local agent (agent-header)`` (P24.80)."""
 LINK_PURPOSES: Final = {
     "credential": "Key entry link",
     "oauth": "Sign-in link",
@@ -267,6 +276,17 @@ class _Lookup:
     connection_projects: dict[str, list[tuple[str, str]]]
     """Per connection: (project, since) pairs; an owner's since is "" (always), a binding's its creation."""
     source_projects: dict[str, list[tuple[str, str]]]
+    helper_tokens: frozenset[str] = frozenset()
+    """The ``kind=helper`` token IDs still stored; a swept one is known by ``HELPER_ID_PREFIX`` (P24.80)."""
+
+    def is_helper(self, token_id: str | None) -> bool:
+        return token_id is not None and (
+            token_id in self.helper_tokens or token_id.startswith(HELPER_ID_PREFIX)
+        )
+
+    def group(self, token_id: str | None) -> str | None:
+        """The agent a call belongs to: ``LOCAL_AGENT_KEY`` for every helper token, else the token itself."""
+        return LOCAL_AGENT_KEY if self.is_helper(token_id) else token_id
 
     def pull_projects(self, source_id: str, queued: str | None) -> list[str]:
         """The projects of a pull queued at ``queued`` (``_norm``): owners, and bindings made before it.
@@ -288,13 +308,15 @@ class _Lookup:
     def token(self, token_id: str | None) -> str:
         if token_id is None:
             return NO_TOKEN
+        if token_id == LOCAL_AGENT_KEY or self.is_helper(token_id):
+            return LOCAL_AGENT_NAME
         return self.token_names.get(token_id, "Agent")
 
     def actor(self, actor: str) -> tuple[ActivityActor, str, str | None]:
         """``token:<id>`` / ``panel:<session>`` / ``cli`` / ``system`` as kind, name, token; no session ID."""
         if actor.startswith("token:"):
             token_id = actor.removeprefix("token:")
-            return "agent", self.token(token_id), token_id
+            return "agent", self.token(token_id), self.group(token_id)
         if actor.startswith("panel") or actor == "cli":
             return "admin", ADMIN, None
         return "mia", MIA, None
@@ -303,7 +325,12 @@ class _Lookup:
 def _lookup(engine: Engine) -> _Lookup:
     with engine.connect() as conn:
         names = {r.project_id: r.name for r in conn.execute(select(projects.c.project_id, projects.c.name))}
-        tokens = {r.token_id: r.name for r in conn.execute(select(mcp_tokens.c.token_id, mcp_tokens.c.name))}
+        tokens: dict[str, str] = {}
+        helpers: set[str] = set()
+        for t in conn.execute(select(mcp_tokens.c.token_id, mcp_tokens.c.name, mcp_tokens.c.kind)):
+            tokens[t.token_id] = t.name
+            if t.kind == "helper":
+                helpers.add(t.token_id)
         clients = {
             r.client_id: r.name for r in conn.execute(select(oauth_clients.c.client_id, oauth_clients.c.name))
         }
@@ -338,6 +365,7 @@ def _lookup(engine: Engine) -> _Lookup:
         token_projects=token_projects,
         connection_projects={k: sorted(v) for k, v in conn_projects.items()},
         source_projects={k: sorted(v) for k, v in source_projects.items()},
+        helper_tokens=frozenset(helpers),
     )
 
 
@@ -355,10 +383,11 @@ class _Call:
 
 
 def _sessions(calls: list[_Call], look: _Lookup) -> list[ActivityEvent]:
-    """One row per run of calls of one token on one project whose gaps are under ``SESSION_GAP``."""
+    """One row per run of calls of one agent on one project whose gaps are under ``SESSION_GAP``; every
+    helper token is the one local agent (P24.80), so its client's next token continues the session."""
     runs: dict[tuple[str | None, str | None], list[list[_Call]]] = {}
     for call in sorted(calls, key=lambda c: (c.at, c.call_id)):
-        key = (call.token_id, call.project_id)
+        key = (look.group(call.token_id), call.project_id)
         groups = runs.setdefault(key, [])
         if groups and call.at - groups[-1][-1].at < SESSION_GAP:
             groups[-1].append(call)
@@ -488,7 +517,7 @@ def _memory_actor(
     look: _Lookup, author_kind: str, actor: str | None
 ) -> tuple[ActivityActor, str, str | None]:
     if author_kind == "agent":
-        return "agent", look.token(actor), actor
+        return "agent", look.token(actor), look.group(actor)
     if author_kind in ("owner", "import"):
         return "admin", ADMIN, None
     return "mia", MIA, None
@@ -644,26 +673,39 @@ def _access_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
                     detail=r.value,
                 )
             )
-        for r in conn.execute(
-            select(mcp_tokens.c.token_id, mcp_tokens.c.name, mcp_tokens.c.created_at, mcp_tokens.c.revoked_at)
-        ):
+        tokens = select(
+            mcp_tokens.c.token_id,
+            mcp_tokens.c.name,
+            mcp_tokens.c.kind,
+            mcp_tokens.c.created_at,
+            mcp_tokens.c.revoked_at,
+        )
+        for r in conn.execute(tokens):
+            if r.kind == "helper":
+                continue  # P24.80: helper tokens are the local agent's sessions, not tokens a person made
+            grant = r.kind == GRANT_KIND
             owned = look.projects(look.token_projects.get(r.token_id, []))
             for verb, when in (("created", r.created_at), ("revoked", r.revoked_at)):
                 at = _norm(when)
-                if at is not None:
-                    events.append(
-                        ActivityEvent(
-                            event_id=f"token_{verb}:{r.token_id}",
-                            at=at,
-                            kind="token",
-                            actor_kind="admin",
-                            actor=ADMIN,
-                            token_id=r.token_id,
-                            projects=owned,
-                            summary=f"Agent token {verb}",
-                            detail=r.name,
-                        )
+                if at is None:
+                    continue
+                if grant:
+                    summary = "Local agent allowed" if verb == "created" else "Local agent access revoked"
+                else:
+                    summary = f"Agent token {verb}"
+                events.append(
+                    ActivityEvent(
+                        event_id=f"token_{verb}:{r.token_id}",
+                        at=at,
+                        kind="token",
+                        actor_kind="admin",
+                        actor=ADMIN,
+                        token_id=LOCAL_AGENT_KEY if grant else r.token_id,
+                        projects=owned,
+                        summary=summary,
+                        detail=None if grant else r.name,
                     )
+                )
         for r in conn.execute(select(panel_sessions.c.session_id, panel_sessions.c.created_at)):
             at = _norm(r.created_at)
             if at is not None:
@@ -714,8 +756,7 @@ def _access_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
     return events
 
 
-def _all_events(engine: Engine, filters: ActivityFilters) -> list[ActivityEvent]:
-    look = _lookup(engine)
+def _all_events(engine: Engine, filters: ActivityFilters, look: _Lookup) -> list[ActivityEvent]:
     loaders = {
         "agent": lambda: _agent_events(engine, look),
         "action": lambda: _action_events(engine, look),
@@ -845,8 +886,12 @@ def activity_events(
     filters = filters or ActivityFilters()
     after = decode_cursor(cursor) if cursor is not None else None
     matchers = tuple(matchers)
+    look = _lookup(engine)
+    if viewer.token_id is not None and look.is_helper(viewer.token_id):
+        # P24.80: a helper token sees every local-agent session as its own, not only its own token's calls
+        viewer = replace(viewer, token_id=LOCAL_AGENT_KEY)
     shown = []
-    for event in _all_events(engine, filters):
+    for event in _all_events(engine, filters, look):
         seen = _visible(event, viewer)
         if seen is not None and _matches(seen, filters) and (after is None or _key(seen) < after):
             shown.append(_scrubbed(seen, matchers))

@@ -215,3 +215,29 @@ async def test_token_info_has_expiry_and_last_call(site: TestClient) -> None:
     panel = {t["token_id"]: t for t in site.get("/api/mcp").json()["tokens"]}
     assert panel[used]["last_call_at"] == by_id[used]["last_call_at"]
     assert panel[unused]["last_call_at"] is None
+
+
+async def test_the_grant_carries_the_newest_helper_call(site: TestClient) -> None:
+    """P24.80: helper tokens are the local agent's sessions, so the live grant's ``last_call_at`` is the
+    newest call of any helper token, swept ones included; ``tokens_list`` and the panel agree."""
+    from datetime import UTC, datetime
+
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.tokens import grant_local_agent, issue_helper_token
+
+    engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    grant = grant_local_agent(engine, scopes=["read"], projects=None, session_id="sess")
+    first = issue_helper_token(engine).info.token_id
+    second = issue_helper_token(engine).info.token_id
+    audit = AuditLog(engine)
+    audit.record(tool="catalog_list", arguments={}, token_id=first,
+                 duration_ms=1, called_at=datetime(2026, 12, 21, 9, 0, tzinfo=UTC))  # fmt: skip
+    audit.record(tool="catalog_list", arguments={}, token_id=second,
+                 duration_ms=1, called_at=datetime(2026, 12, 21, 14, 5, tzinfo=UTC))  # fmt: skip
+    audit.record(tool="catalog_list", arguments={}, token_id="hlp_0000000000000000",  # noqa: S106 - swept
+                 duration_ms=1, called_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC))  # fmt: skip
+    _, listed = await _data(site, ADMIN_ALL, "tokens_list", {})
+    by_id = {t["token_id"]: t for t in listed["tokens"]}
+    assert by_id[grant.grant_id]["last_call_at"] == "2026-12-21T14:05:00Z"
+    panel = {t["token_id"]: t for t in site.get("/api/mcp").json()["tokens"]}
+    assert panel[grant.grant_id]["last_call_at"] == "2026-12-21T14:05:00Z"

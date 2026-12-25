@@ -272,6 +272,31 @@ describe("who wrote the quoted text (P24.37)", () => {
   });
 });
 
+describe("the local agent (P24.80)", () => {
+  it("shows the grant event as Local agent allowed by Admin with no token name box", async () => {
+    const server = new FakeActivity();
+    server.pages = [
+      {
+        events: [
+          event({
+            event_id: "token_created:grant_1",
+            kind: "token",
+            token_id: "local_agent",
+            summary: "Local agent allowed",
+            detail: null,
+          }),
+        ],
+        next_cursor: null,
+      },
+    ];
+    renderPanel(server);
+    const row = (await screen.findByText("Local agent allowed")).closest("li");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent("Admin");
+    expect(screen.queryByText("Token name you typed")).not.toBeInTheDocument();
+  });
+});
+
 describe("a repeated quote shows once (P24.66)", () => {
   function memoryEvent(n: number, overrides: Partial<ActivityEvent> = {}): ActivityEvent {
     return event({

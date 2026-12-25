@@ -20,6 +20,9 @@
 
 The models keep their names; P20.04 added ``McpPreset`` and the two preset fields of ``McpTab``; P24.06 added
 ``McpTokenInfo.last_call_at`` (the token's newest ``mcp_calls`` row, computed when the list is read).
+P24.80: the live grant's ``last_call_at`` is the newest call of any helper token (setup-principal ones and
+ones the sweep already removed, known by ``HELPER_ID_PREFIX``): the helper's tokens are the local agent's
+sessions, so the grant carries their newest call. Field and schema are unchanged.
 
 Token reveal (P17.21, ADR-0045): ``mcp_token_create`` never returns a token. It seals the request (name,
 scopes, projects, tables, the user-level tables switch and whether the setup token asked) in the vault under
@@ -45,11 +48,13 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, or_, select
 
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import (
     DEFAULT_PRESET,
+    GRANT_KIND,
+    HELPER_ID_PREFIX,
     TOKEN_PRESETS,
     TokenInfo,
     TokenStore,
@@ -58,6 +63,7 @@ from mia.mcp.tokens import (
 )
 from mia.state.human_links import sealed_record_id
 from mia.state.projects import ProjectStore
+from mia.state.schema import mcp_calls
 from mia.state.settings import public_url
 from mia.vault import Vault, VaultError
 
@@ -199,14 +205,13 @@ def token_info(token: TokenInfo) -> McpTokenInfo:
 def mcp_tab(engine: Engine) -> McpTab:
     """The endpoint, every token (never the token itself) and the projects a token can be limited to."""
     configured = public_url(engine)
+    # the tokens a person made, then the local agent grant (P21.08), then the helper tokens (P21.03), each
+    # group oldest first
+    tokens = [token_info(t) for t in sorted(TokenStore(engine).list(), key=lambda t: _GROUP.get(t.kind, 0))]
     return McpTab(
         endpoint=endpoint_url(configured),
         public_url=configured,
-        # the tokens a person made, then the local agent grant (P21.08), then the helper tokens (P21.03), each
-        # group oldest first
-        tokens=[
-            token_info(t) for t in sorted(TokenStore(engine).list(), key=lambda t: _GROUP.get(t.kind, 0))
-        ],
+        tokens=_grant_with_helper_calls(engine, tokens),
         projects=[
             McpProjectChoice(project_id=p.project_id, name=p.name)
             for p in ProjectStore(engine).snapshot().projects
@@ -214,6 +219,26 @@ def mcp_tab(engine: Engine) -> McpTab:
         presets=token_presets(),
         default_preset=DEFAULT_PRESET,
     )
+
+
+def _grant_with_helper_calls(engine: Engine, tokens: list[McpTokenInfo]) -> list[McpTokenInfo]:
+    """The live grant carries the newest call of any helper token (P24.80); the other rows are unchanged."""
+    live = [t for t in tokens if t.kind == GRANT_KIND and t.revoked_at is None]
+    if not live:
+        return tokens
+    grant = max(live, key=lambda t: (t.created_at, t.token_id))
+    helpers = [t.token_id for t in tokens if t.kind == "helper"]
+    with engine.connect() as conn:
+        newest = conn.execute(
+            select(func.max(mcp_calls.c.called_at)).where(
+                or_(
+                    mcp_calls.c.token_id.in_(helpers),
+                    mcp_calls.c.token_id.startswith(HELPER_ID_PREFIX, autoescape=True),
+                )
+            )
+        ).scalar_one_or_none()
+    rolled = max(filter(None, (grant.last_call_at, newest)), default=None)
+    return [t.model_copy(update={"last_call_at": rolled}) if t is grant else t for t in tokens]
 
 
 def set_agent_grant(

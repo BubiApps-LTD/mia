@@ -197,6 +197,7 @@ export function McpPage({
   const ownTokens = data?.tokens.filter((t) => t.kind === "token") ?? [];
   const grants = data?.tokens.filter((t) => t.kind === "grant") ?? [];
   const helperTokens = data?.tokens.filter((t) => t.kind === "helper") ?? [];
+  const liveHelperCount = helperTokens.filter((t) => t.active).length;
   return (
     <section className="space-y-6">
       <h1 className="text-2xl font-semibold">Agents &amp; access</h1>
@@ -253,7 +254,7 @@ export function McpPage({
                 >
                   {helperTokens.length === 0
                     ? "MIA refuses every agent request until a token exists."
-                    : "Only the header helper tokens below reach MIA."}
+                    : "Only the local agent's session tokens below reach MIA."}
                 </EmptyState>
               ) : (
                 <ul className="space-y-2" aria-label="Tokens">
@@ -305,24 +306,30 @@ export function McpPage({
                   ))}
                 </ul>
               )}
+              {/* P24.80: each run of agent-header mints one token; they are the local agent's sessions, so
+                  the grant row above carries their newest call and the tokens fold away under it */}
+              {helperTokens.length === 0 ? null : (
+                <>
+                  <p className="text-sm" data-testid="local-agent-sessions">
+                    Sessions: {liveHelperCount} live
+                  </p>
+                  <details className="space-y-2">
+                    <summary className="cursor-pointer text-sm">
+                      Show the {helperTokens.length} session tokens
+                    </summary>
+                    <p className="text-sm text-muted-foreground">
+                      Each run of agent-header makes one; it expires after 12 hours, and the agent
+                      runs the helper again.
+                    </p>
+                    <ul className="space-y-2" aria-label="Session tokens">
+                      {helperTokens.map((token) => (
+                        <TokenRow key={token.token_id} token={token} projects={data.projects} />
+                      ))}
+                    </ul>
+                  </details>
+                </>
+              )}
             </section>
-            {helperTokens.length === 0 ? null : (
-              // P21.03: tokens minted by `docker exec mia agent-header` for a local agent's header helper
-              <section className="space-y-3" aria-labelledby="mcp-helper-tokens">
-                <h2 id="mcp-helper-tokens" className="text-lg font-semibold">
-                  Header helper tokens ({helperTokens.length})
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  Each run of agent-header makes one; it expires after 12 hours, and the agent runs
-                  the helper again.
-                </p>
-                <ul className="space-y-2" aria-label="Header helper tokens">
-                  {helperTokens.map((token) => (
-                    <TokenRow key={token.token_id} token={token} projects={data.projects} />
-                  ))}
-                </ul>
-              </section>
-            )}
             <OAuthClientsSection />
           </TabsContent>
         </Tabs>

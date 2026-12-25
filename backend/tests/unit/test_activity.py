@@ -689,3 +689,65 @@ def test_a_stored_credential_field_in_an_old_reject_note_is_masked_in_every_read
     for text in texts:
         assert refresh not in text
         assert "wrong account, use [REDACTED] instead" in text
+
+
+# --- P24.80: helper tokens are the local agent's sessions ------------------------------------------------
+
+
+def _helper(engine: Engine, at: datetime) -> str:
+    from mia.mcp.tokens import HELPER_TOKEN_NAME, HELPER_TOKEN_TTL, TokenStore
+
+    store = TokenStore(engine, clock=lambda: at)
+    return store.create(HELPER_TOKEN_NAME, scopes=["read"], ttl=HELPER_TOKEN_TTL, kind="helper").info.token_id
+
+
+def test_calls_of_several_helper_tokens_are_one_local_agent_session(engine: Engine) -> None:
+    for minute in range(3):
+        token = _helper(engine, T0 + timedelta(minutes=minute))
+        _call(engine, token, T0 + timedelta(minutes=minute), project="p1")
+    events = activity_page(engine, filters=ActivityFilters(kind="agent")).events
+    assert [(e.actor, e.token_id, e.call_count) for e in events] == [
+        ("Local agent (agent-header)", "local_agent", 3)
+    ]
+
+
+def test_helper_tokens_make_no_token_events_and_the_grant_reads_as_the_local_agent(engine: Engine) -> None:
+    from mia.mcp.tokens import TokenStore, grant_local_agent
+
+    for minute in range(3):
+        _helper(engine, T0 + timedelta(minutes=minute))
+    grant_local_agent(engine, scopes=["read"], projects=None, session_id="sess-1")
+    TokenStore(engine, clock=lambda: T0).create("ci-bot", scopes=["read"])
+    events = activity_page(engine, filters=ActivityFilters(kind="token")).events
+    assert sorted((e.summary, e.actor, e.detail) for e in events) == [
+        ("Agent token created", "Admin", "ci-bot"),
+        ("Local agent allowed", "Admin", None),
+    ]
+
+
+def test_a_revoked_grant_reads_as_local_agent_access_revoked(engine: Engine) -> None:
+    from mia.mcp.tokens import TokenStore, grant_local_agent
+
+    grant = grant_local_agent(engine, scopes=["read"], projects=None, session_id="sess-1")
+    assert TokenStore(engine).revoke(grant.grant_id)
+    events = activity_page(engine, filters=ActivityFilters(kind="token")).events
+    assert [(e.summary, e.actor, e.detail) for e in events] == [
+        ("Local agent access revoked", "Admin", None),
+        ("Local agent allowed", "Admin", None),
+    ]
+
+
+def test_a_swept_helper_tokens_calls_still_show_the_local_agent(engine: Engine) -> None:
+    from mia.mcp.tokens import sweep_expired_tokens
+
+    old = _helper(engine, T0)
+    assert old.startswith("hlp_")
+    _call(engine, old, T0 + timedelta(minutes=1), project="p1", sql="SELECT old")
+    assert sweep_expired_tokens(engine, now=T0 + timedelta(days=30)) == 1
+    mine = _helper(engine, T0 + timedelta(days=30))
+    events = activity_page(engine, filters=ActivityFilters(kind="agent")).events
+    assert [(e.actor, e.token_id) for e in events] == [("Local agent (agent-header)", "local_agent")]
+    viewer = Viewer(projects=None, admin=False, token_id=mine)
+    seen = activity_page(engine, viewer, ActivityFilters(kind="agent")).events
+    assert seen[0].actor == "Local agent (agent-header)"
+    assert "SELECT old" in (seen[0].calls[0].arguments or "")

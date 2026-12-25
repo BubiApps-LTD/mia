@@ -518,3 +518,13 @@ def test_a_helper_token_never_holds_propose_from_any_grant(engine: Engine) -> No
         found = TokenStore(engine).verify(helper.token)
         assert found is not None
         assert not {"propose", "admin"} & set(found.scopes)
+
+
+def test_helper_token_ids_start_hlp_and_other_tokens_tok(engine: Engine) -> None:
+    """P24.80: a helper token's ID says it is the local agent's, so its calls stay attributable after the
+    sweep removes the row; every other token keeps ``tok_``."""
+    helper = issue_helper_token(engine)
+    assert helper.info.token_id.startswith("hlp_")
+    assert helper.info.kind == "helper"
+    made = TokenStore(engine).create("laptop", scopes=["read"], kind="token")
+    assert made.info.token_id.startswith("tok_")

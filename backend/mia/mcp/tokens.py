@@ -157,6 +157,9 @@ HELPER_TOKEN_NAME: Final = "agent-header"  # noqa: S105 - a token's display name
 EXPIRED_KEEP: Final = timedelta(days=7)
 """How long an expired token stays listed before the writer's sweep removes it (P21.03)."""
 TOKEN_KINDS: Final = ("token", "helper")
+HELPER_ID_PREFIX: Final = "hlp_"
+"""The ID prefix of a ``kind=helper`` token (P24.80); other tokens start ``tok_``. ``mcp_calls`` keeps the ID
+after ``sweep_expired_tokens`` removed the row, so the prefix still says the call was the local agent's."""
 GRANT_KIND: Final = "grant"
 """The ``mcp_tokens.kind`` of the local agent grant row (P21.08); never a bearer, never made by ``create``."""
 GRANT_NAME: Final = "Local agent (agent-header)"
@@ -375,7 +378,8 @@ class TokenStore:
         if restricted is not None and not restricted:
             raise TokenError("a project-restricted token needs at least one project")
         token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-        token_id = f"tok_{uuid.uuid4().hex[:16]}"
+        # P24.80: a helper token's ID says so, so its calls stay the local agent's after the sweep removes it
+        token_id = f"{HELPER_ID_PREFIX if kind == 'helper' else 'tok_'}{uuid.uuid4().hex[:16]}"
         now = self._clock()
         created_at = _iso(now)
         expires_at = None if ttl is None else _iso(now + ttl)

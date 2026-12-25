@@ -35,6 +35,8 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
   of ``mia agent-header`` (``kind=helper``, P21.03) come last as their own group, each with ``expires_at``;
   the local agent grant (``kind=grant``, P21.08) comes between the two groups. Each token carries
   ``expires_at`` and ``last_call_at``, its newest ``mcp_calls`` row (P24.06; a revoked token keeps it).
+  Calls of helper tokens are the local agent's (P24.80): the live grant carries their newest call, and
+  ``activity_list`` names them actor ``Local agent (agent-header)``, ``token_id`` ``local_agent``.
   Never a token or its hash (U-08). Token and project names are typed by people: untrusted (S-08), served
   escaped.
 - **token_revoke(token_id)** (scope ``admin``, all-projects token): ``mia.manage.tokens.revoke_token``, the
