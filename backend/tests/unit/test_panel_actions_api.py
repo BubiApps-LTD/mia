@@ -42,8 +42,11 @@ from mia.panel_api.security import (
 from mia.state.human_links import HumanLinkStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
+from mia.state.records import SqliteRecordStore
 from mia.state.schema import action_approvals, action_dispatches, action_events, mcp_tokens, part_names
 from mia.supervisor import NoGeneration, QueryResult
+from mia.vault import MasterKey
+from mia.vault.rotate import rotate_records
 from tests._admin_setup import setup_code
 from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
 from tests.unit.test_approval_service import (
@@ -1000,6 +1003,26 @@ async def test_a_session_from_before_the_length_record_rejects_an_ordinary_punct
     note = 'Too costly; ROAS fell (week 3) - "pause" it now, ok?!'
     answer = panel.post(f"/api/actions/{action_id}/reject", {"reason_code": "other", "reason": note})
     assert answer.status_code == 200, answer.text
+
+
+async def test_a_password_confirmed_approval_works_after_a_key_rotation(
+    panel: Panel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pre-merge review: after ``mia rotate-key`` and before the restart the vault refuses the length write
+    of the password check; the re-authentication still passes, and a wrong password is still a 403."""
+    monkeypatch.setattr(panel.client._transport, "raise_server_exceptions", False)  # a 500, as in production
+    auth = panel.client.app.state.panel_auth  # type: ignore[attr-defined]
+    auth._vault.put(f"connection_write.{CONN}", "fake")  # the fixture seals it under a key of its own
+    rotate_records(SqliteRecordStore(panel.engine), auth._vault._master, MasterKey.generate())
+    _allow_increase(panel)
+    proposal = await panel.propose(INCREASE_C3)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    path = f"/api/actions/{action_id}/approve"
+    assert panel.post(path, {"password": "not the password"}).status_code == 403
+    assert panel.status(action_id) == "pending_approval"
+    approved = panel.post(path, {"password": PASSWORD})
+    assert approved.status_code == 200, approved.text
+    assert panel.status(action_id) == "applied"
 
 
 # --- P24.49: per-field outcomes and the outcome kind -------------------------------------------------------

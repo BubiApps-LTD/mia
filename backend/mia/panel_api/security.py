@@ -16,8 +16,10 @@
 """
 
 import base64
+import contextlib
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import struct
@@ -34,6 +36,7 @@ from urllib.parse import quote, urlencode
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from sqlalchemy import Connection, Engine, delete, exists, insert, literal, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from mia.state.records import SqliteRecordStore
 from mia.state.schema import panel_admin, panel_sessions
@@ -56,6 +59,8 @@ __all__ = [
     "totp_code",
     "word_window_count",
 ]
+
+_log = logging.getLogger(__name__)
 
 SESSION_COOKIE: Final = "mia_session"
 CSRF_HEADER: Final = "X-CSRF-Token"
@@ -360,6 +365,7 @@ class PanelAuth:
         self._vault = Vault(master, SqliteRecordStore(engine))
         self.limiter = limiter if limiter is not None else LoginRateLimiter()
         self.now = now
+        self._length_warned = False
 
     # admin ------------------------------------------------------------------------------------------------
 
@@ -448,7 +454,8 @@ class PanelAuth:
         return hashed
 
     def _password_length(self) -> int | None:
-        """The length kept by :meth:`_remember_length`; ``None`` when missing or not readable."""
+        """The length kept by :meth:`_remember_length`; ``None`` when missing or not readable (a record
+        sealed under another master key after a rotation included)."""
         try:
             if not self._vault.exists(PASSWORD_LENGTH_RECORD):
                 return None
@@ -459,9 +466,25 @@ class PanelAuth:
         return int(digits) if value.startswith(_LENGTH_LABEL) and digits.isdigit() else None
 
     def _remember_length(self, password: str) -> None:
-        """Keep the password's length in the vault (P24.13); written only when it changed."""
-        if self._password_length() != len(password):
-            self._vault.put(PASSWORD_LENGTH_RECORD, f"{_LENGTH_LABEL}{len(password)}")
+        """Keep the password's length in the vault (P24.13); written only when it changed.
+
+        Best effort: it never decides a sign-in or a password change. The vault refuses the write while a
+        master key rotation runs and until the restart after it; the length is then not kept, and a stored
+        one is dropped, because the length of an earlier password would hide the current one from
+        :meth:`text_holds_password`, while a missing one only makes it check every word window."""
+        try:
+            if self._password_length() != len(password):
+                self._vault.put(PASSWORD_LENGTH_RECORD, f"{_LENGTH_LABEL}{len(password)}")
+        except (VaultError, SQLAlchemyError) as exc:
+            with contextlib.suppress(SQLAlchemyError):
+                self._vault.delete(PASSWORD_LENGTH_RECORD)
+            if not self._length_warned:  # once per process, the error's type only: never a value
+                self._length_warned = True
+                _log.warning(
+                    "the panel password's length was not kept in the vault (%s); sign-in and password "
+                    "changes go on. After `mia rotate-key`, restart MIA with the new master key",
+                    type(exc).__name__,
+                )
 
     def text_holds_password(self, text: str) -> bool:
         """Whether ``text`` holds the admin password (P24.13): its candidate spans are checked against the

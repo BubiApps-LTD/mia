@@ -7,25 +7,38 @@ the note's word-bounded spans against the hash: only spans of the password's len
 every set, change and successful check), or, before the length is known, every window of whole words
 (P24.44), each also without the punctuation at its ends; a note with more windows than
 ``UNKNOWN_LENGTH_WINDOWS`` is refused with ``PasswordCheckTooLongError`` until the next sign-in.
+Keeping the length is best effort: a vault that refuses the write (a rotated master key) never decides a
+sign-in, a re-authentication or a password change.
 """
 
+import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from mia import cli
+from mia.app import create_app
 from mia.panel_api.security import (
+    CSRF_HEADER,
     PASSWORD_LENGTH_RECORD,
+    SESSION_COOKIE,
     UNKNOWN_LENGTH_CANDIDATES,
     UNKNOWN_LENGTH_WINDOWS,
     PanelAuth,
     PasswordCheckTooLongError,
+    csrf_token,
     password_candidates,
     reset_admin_password,
     word_window_count,
 )
 from mia.state import open_state, state_path
-from mia.vault import load_master_key
+from mia.state.records import SqliteRecordStore
+from mia.vault import KeyFence, MasterKey, load_master_key
+from mia.vault.rotate import rotate_records
+from tests._admin_setup import setup_code
 
 WORDS = "correct horse " + "battery staple"  # split so the secret scanner sees no literal password
 SINGLE = "Tr0ub4dor" + "-and-3"
@@ -245,3 +258,120 @@ def test_without_a_known_length_a_note_with_too_many_variants_is_refused(auth: P
     assert len(password_candidates(note, None)) > UNKNOWN_LENGTH_CANDIDATES
     with pytest.raises(PasswordCheckTooLongError):
         auth.text_holds_password(note)
+
+
+# --- pre-merge review: keeping the length never decides a sign-in or a password change ------------------
+
+
+def _rotate(auth: PanelAuth) -> MasterKey:
+    """What ``mia rotate-key`` leaves until the restart: the store is under the new key, ``auth`` is not."""
+    new = MasterKey.generate()
+    rotate_records(SqliteRecordStore(auth.engine), auth._vault._master, new)
+    return new
+
+
+def _fence(auth: PanelAuth) -> None:
+    """A rotation that is still running: the records open under the old key, no write is allowed."""
+    old = auth._vault.key_id
+    SqliteRecordStore(auth.engine).set_fence(KeyFence(old, rotating_to=MasterKey.generate().key_id))
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    """The running app with its admin password set; an unhandled error answers 500, as in production."""
+    with TestClient(create_app(), raise_server_exceptions=False) as c:
+        body = {"password": WORDS, "code": setup_code(c)}
+        assert c.post("/api/auth/setup", json=body).status_code == 201
+        yield c
+
+
+def _panel_auth(client: TestClient) -> PanelAuth:
+    auth = client.app.state.panel_auth  # type: ignore[attr-defined]
+    assert isinstance(auth, PanelAuth)
+    return auth
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["length stored", "no length stored"])
+def test_sign_in_works_after_a_key_rotation(client: TestClient, stored: bool) -> None:
+    auth = _panel_auth(client)
+    if not stored:
+        assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+    _rotate(auth)
+    for _ in range(2):
+        assert client.post("/api/auth/login", json={"password": WORDS}).status_code == 200
+    assert client.post("/api/auth/login", json={"password": SINGLE}).status_code == 401
+    assert auth.text_holds_password(f"typed {WORDS} here")  # the no-length path
+
+
+def test_a_password_change_works_after_a_key_rotation(client: TestClient) -> None:
+    auth = _panel_auth(client)
+    _rotate(auth)
+    token = client.cookies[SESSION_COOKIE]
+    changed = client.post(
+        "/api/auth/password",
+        json={"current_password": WORDS, "new_password": SINGLE},
+        headers={CSRF_HEADER: csrf_token(token)},
+    )
+    assert changed.status_code == 200
+    assert client.post("/api/auth/login", json={"password": SINGLE}).status_code == 200
+    assert client.post("/api/auth/login", json={"password": WORDS}).status_code == 401
+
+
+def test_the_first_password_is_set_under_a_rotated_key(auth: PanelAuth) -> None:
+    _rotate(auth)
+    auth.set_initial_password(WORDS)
+    assert auth.check_password(WORDS) is not None
+
+
+def test_a_length_that_cannot_be_replaced_is_never_used_for_the_new_password(auth: PanelAuth) -> None:
+    """While the rotation runs the old length still opens: kept, it would hide the new password."""
+    auth.set_initial_password(WORDS)
+    _fence(auth)
+    auth.change_password(SINGLE)
+    assert auth._password_length() is None
+    assert auth.text_holds_password(f"new one {SINGLE} here")
+
+
+def test_after_the_restart_the_length_is_unknown_until_the_next_sign_in(auth: PanelAuth) -> None:
+    """The panel session outlives the restart, so a length of the old password must not come back."""
+    auth.set_initial_password(WORDS)
+    new = _rotate(auth)
+    assert auth._password_length() is None  # sealed under another key: unknown, not an error
+    auth.change_password(SINGLE)
+    restarted = PanelAuth(auth.engine, new)
+    assert restarted._password_length() is None
+    assert restarted.text_holds_password(f"new one {SINGLE} here")
+    assert restarted.check_password(SINGLE) is not None
+    assert restarted._password_length() == len(SINGLE)
+
+
+def test_a_length_not_kept_is_logged_once_without_the_length(
+    auth: PanelAuth, caplog: pytest.LogCaptureFixture
+) -> None:
+    auth.set_initial_password(WORDS)
+    _rotate(auth)
+    with caplog.at_level(logging.DEBUG):
+        for _ in range(3):
+            assert auth.check_password(WORDS) is not None
+    (record,) = [r for r in caplog.records if r.name == "mia.panel_api.security"]
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is None
+    line = record.getMessage()
+    assert "VaultError" in line
+    assert not any(ch.isdigit() for ch in line)
+    assert WORDS not in caplog.text
+
+
+def test_a_state_database_error_while_keeping_the_length_does_not_refuse_the_sign_in(
+    auth: PanelAuth, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    auth.set_initial_password(WORDS)
+    assert auth._vault.delete(PASSWORD_LENGTH_RECORD)
+
+    def locked(*_args: object) -> None:
+        raise OperationalError("INSERT", {"value": "bound-value"}, Exception("database is locked"))
+
+    monkeypatch.setattr(auth._vault, "put", locked)
+    monkeypatch.setattr(auth._vault, "delete", locked)
+    assert auth.check_password(WORDS) is not None
+    assert "bound-value" not in caplog.text
