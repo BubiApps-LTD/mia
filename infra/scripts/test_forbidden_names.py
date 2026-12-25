@@ -110,12 +110,14 @@ def path_hits(rel):
 def test_file_name_stem_decides_whatever_the_extension():
     # P23.08: a dotted acronym in a file name is matched on the stem as well as on the whole name, so no
     # extension changes the result; `.c` and `.h` used to join the match (`X.Q.Z.c` read as `XQZc`)
-    suffixes = ('.md', '.c', '.h', '.tar.gz', '')
-    for stem in ('X.Q.Z', 'XQZ', 'XQZ-notes', 'notes-X.Q.Z', 'X.Q.Z.a'):
+    # P23.09: an uppercase one-letter suffix is an extension like its lowercase form (`.C`, `.H`, `.R`, `.S`),
+    # so `X.Q.Z.C` hits as `X.Q.Z.c` does; the accepted over-match is that `X.Q.Z.A` hits through its stem
+    suffixes = ('.md', '.c', '.h', '.C', '.H', '.R', '.S', '.tar.gz', '.TAR.GZ', '')
+    for stem in ('X.Q.Z', 'XQZ', 'XQZ-notes', 'notes-X.Q.Z', 'X.Q.Z.a', 'X.Q.Z.A'):
         for ext in suffixes:
             for rel in (f'docs/{stem}{ext}', f'docs/.{stem}{ext}', f'{stem}{ext}/inner.txt'):
                 assert path_hits(rel) == [(rel, 0)], f'not found in path {rel!r}'
-    for stem in ('X.Q.Z.A', 'XQZA', 'xqz', 'x.q.z', 'aX.Q.Z', 'X.Q.Zmd', 'notes'):
+    for stem in ('XQZA', 'xqz', 'x.q.z', 'aX.Q.Z', 'X.Q.Zmd', 'X.Q.ZA', 'notes'):
         for ext in suffixes:
             for rel in (f'docs/{stem}{ext}', f'docs/.{stem}{ext}'):
                 assert path_hits(rel) == [], f'false hit in path {rel!r}'

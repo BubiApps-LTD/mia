@@ -12,7 +12,8 @@ infra/scripts/forbidden-names.sha256 as hashes only: each line is `<kind> <sha25
            also in dotted form (`X.Y.Z.` reads as `XYZ`, also before a file extension: `X.Y.Z.md`). In a
            path every component is matched whole and on each stem left by stripping its extensions one at
            a time (`X.Y.Z.tar.gz` -> `X.Y.Z.tar`, `X.Y.Z`), so no extension changes the result (P23.08); a
-           single uppercase letter after a dot is part of the name, not an extension (`X.Y.Z.A`).
+           one-letter suffix is an extension in either case (`X.Y.Z.C` reads as `X.Y.Z.c`), so a path
+           `X.Y.Z.A` hits through its stem, an accepted over-match (P23.09). In text `X.Y.Z.A` stays one token.
   cjk      names in scripts written without spaces: every substring of 2-12 characters inside a run of
            CJK, Hangul or Kana characters, normalised by NFKC.
 Every tracked or new (not ignored) text file and every file path is scanned (a path reports line 0); binary
@@ -165,11 +166,12 @@ def _read_text(path):
 
 def _stems(component):
     """The stems of one path component, longest first, without the component itself: each one drops one more
-    trailing extension (a dot and a non-empty run, not a lone uppercase letter); a stem is never empty."""
+    trailing extension (a dot and a non-empty run, a one-letter one in either case: `.c` and `.C` alike, so a
+    dotted acronym before `.C`, `.H`, `.R` or `.S` still hits, P23.09); a stem is never empty."""
     stem = component
     while True:
         head, dot, ext = stem.rpartition('.')
-        if not dot or not head or not ext or (len(ext) == 1 and ext.isupper()):
+        if not dot or not head or not ext:
             return
         stem = head
         yield stem
