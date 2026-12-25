@@ -461,6 +461,9 @@ RUNLOG_APPEND_RATCHET = 1797034452
 # P24.01: 12607d12 (P24.12 review) shortened the row 873d0197 added (2,091 bytes) to the line budget
 # P24: a39d57ec (P24 phase record) replaced a stray " | " cell break of the PHASE row 6932f56e added with "; "
 # P24.63: 17ee8da4 (P24.64) shortened the row 1bb19f68 added (2,295 bytes) to the line budget instead of appending
+# P24.79: 30a227ab (P24.80) shortened the row c10f9cdc added (2,502 bytes) and 93b8b80b put it back; a tuple
+# names each commit forgiven for one row
+# P24.80: 93b8b80b removed the second copy of the row e886157b added twice
 REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
                          ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f',
                          ('P18.19', '2026-12-21T21:38Z'): 'e4e21532',
@@ -469,7 +472,9 @@ REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05',
                          ('P23.03', '2026-12-22T22:01Z'): 'e7206ac9',
                          ('P24.01', '2026-12-22T23:56Z'): '12607d12',
                          ('P24', '2026-12-24T03:44Z'): 'a39d57ec',
-                         ('P24.63', '2026-12-24T13:29Z'): '17ee8da4'}
+                         ('P24.63', '2026-12-24T13:29Z'): '17ee8da4',
+                         ('P24.79', '2026-12-25T00:11Z'): ('30a227ab', '93b8b80b'),
+                         ('P24.80', '2026-12-25T00:25Z'): '93b8b80b'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
@@ -535,6 +540,19 @@ def test_a_rewrite_exemption_covers_only_the_named_commit():
              '-| 2026-12-21T12:20Z | s | P16.10 | DONE | short |\n+| 2026-12-21T12:20Z | s | P16.10 | DONE | shorter |\n')
     assert runlog_rows_rewritten(patch) == ['dddddddd rewrote the P16.10 row stamped 2026-12-21T12:20Z'], \
         runlog_rows_rewritten(patch)
+
+
+def test_a_rewrite_exemption_may_name_several_commits_and_no_other():
+    # P24.80 review regression: 30a227ab shortened the P24.79 row and 93b8b80b put it back; both are named
+    patch = ('commit 30a227ab 1798158600\n'
+             '-| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n+| 2026-12-25T00:11Z | s | P24.79 | DONE | short |\n'
+             'commit 93b8b80b 1798158700\n'
+             '-| 2026-12-25T00:11Z | s | P24.79 | DONE | short |\n+| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n'
+             'commit eeeeeeee 1798158800\n'
+             '-| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n')
+    rewritten = {('P24.79', '2026-12-25T00:11Z'): ('30a227ab', '93b8b80b')}
+    assert runlog_rows_rewritten(patch, rewritten=rewritten) == [
+        'eeeeeeee rewrote the P24.79 row stamped 2026-12-25T00:11Z'], runlog_rows_rewritten(patch, rewritten=rewritten)
 
 
 def test_exempted_row_check_survives_runlog_rotation():
