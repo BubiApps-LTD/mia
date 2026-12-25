@@ -534,8 +534,9 @@ def test_default_end_is_yesterday_in_utc(now: datetime, end: date) -> None:
 def test_build_world_stays_within_its_budgets() -> None:
     """public-readiness-demo-brand-tasks.md#story-dates: <= 5 s, <= 450 pulls, <= 250,000 rows.
 
-    The 5 s is the generator's own CPU time (process time): in the parallel K2 batch on a loaded dev box the
-    wall clock measured other processes (P24 review r1: 5.86 s and 7.99 s wall for about 3.5 s of CPU)."""
+    Here the 5 s is the generator's own CPU time (process time): in the parallel K1/K2 lanes the wall clock
+    measured other processes (P24 review r1: 5.86 s and 7.99 s wall for about 3.5 s of CPU). The spec's 5 s
+    wall-clock limit is held by tests/perf/test_demo_generator_budget.py, which K2 runs alone (P24.77)."""
     started = time.process_time()
     world = build_world(end=date(2026, 9, 30))
     elapsed = time.process_time() - started
