@@ -25,7 +25,6 @@ import {
   REJECT_TEXT_MAX,
   type RejectCode,
   sourceWord,
-  statusLabel,
   UNDO_NOTICE,
   useCampaignNames,
   useWritesOff,
@@ -144,12 +143,15 @@ export function RejectForm({
   );
 }
 
-/** An outcome in the one state word, with the engine's note as a sentence (P24.25). */
+/**
+ * An outcome in the one state word, with the engine's note as a sentence (P24.25); the word follows the
+ * engine's `outcome_kind` ("Not confirmed", "Blocked"), as in the approval box (P24.72).
+ */
 function outcomeText(
   outcome: ActionOutcome,
   action: { source: string; demo_sandbox?: boolean } | undefined,
 ): string {
-  const status = statusLabel(outcome.status);
+  const status = adState(outcome.status, outcome.outcome_kind).word;
   // the outcome detail is the engine's own note (read-back, refusal): its instants read as UTC (P24.23);
   // a demo connection's change was read back from the demo sandbox (P24.54)
   return outcome.detail === null
@@ -466,7 +468,7 @@ function ActionCard({
         </h3>
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="sr-only">Status: </span>
-          <StatusBadge status={action.status} />
+          <StatusBadge status={action.status} kind={action.outcome_kind} />
           {action.reauthentication_required ? (
             <span className="text-muted-foreground">needs re-authentication</span>
           ) : null}

@@ -132,6 +132,11 @@ class FakeActions {
   requests: { method: string; path: string; body: unknown }[] = [];
   /** Two-factor sign-in, as `/api/auth/status` reports it (P24.51). */
   totp = false;
+  /** The approve answer for an action, when it is not a plain `applied` (P24.72). */
+  approveAnswers: Record<
+    string,
+    { status: string; detail: string | null; outcome_kind: "not_confirmed" | "guardrail" | null }
+  > = {};
   settings = settings();
   proposals: Record<string, ProposalReview> = {
     prop_1: {
@@ -342,8 +347,18 @@ class FakeActions {
         if (risky && (given.password ?? "") !== "right password") {
           return json({ detail: "wrong password" }, 403);
         }
+        const answer = this.approveAnswers[id];
+        if (answer !== undefined) {
+          this.setStatus(id, answer.status);
+          for (const p of Object.values(this.proposals)) {
+            p.actions = p.actions.map((a) =>
+              a.action_id === id ? { ...a, outcome_kind: answer.outcome_kind } : a,
+            );
+          }
+          return json({ action_id: id, ...answer });
+        }
         this.setStatus(id, "applied", true);
-        return json({ action_id: id, status: "applied", detail: null });
+        return json({ action_id: id, status: "applied", detail: null, outcome_kind: null });
       }
       if (verb === "reject") {
         this.setStatus(id, "rejected");
@@ -2528,6 +2543,53 @@ describe("A sent change says per field what is live now (P24.49)", () => {
       "Changes already sent are still read back; nothing new is sent.",
     );
     expect(masterOffCallout(0)).not.toContain("still read back");
+  });
+});
+
+describe("The proposal page and the approve answer read 'Not confirmed' and 'Blocked' (P24.72)", () => {
+  it("shows a moved budget's chip as 'Not confirmed' and a guardrail block as 'Blocked'", async () => {
+    renderPanel(readBackServer(), "/actions/prop_rb");
+    const moved = (await screen.findByText(/^Action 4:/)).closest("li") as HTMLElement;
+    expect(moved).toHaveTextContent("Not confirmed");
+    expect(moved).not.toHaveTextContent("Partially applied");
+    const blocked = screen.getByText(/^Action 8:/).closest("li") as HTMLElement;
+    expect(blocked).toHaveTextContent("Blocked");
+    expect(blocked).not.toHaveTextContent("Apply failed");
+    // a real partial and a plain failure keep their own words
+    const partial = screen.getByText(/^Action 6:/).closest("li") as HTMLElement;
+    expect(partial).toHaveTextContent("Partially applied");
+    const failed = screen.getByText(/^Action 1:/).closest("li") as HTMLElement;
+    expect(failed).toHaveTextContent("Apply failed");
+  });
+
+  it("reads the approve answer by its outcome_kind, not the raw status", async () => {
+    const server = new FakeActions();
+    server.settings.master_switch = true;
+    server.approveAnswers.act_pause = {
+      status: "partially_applied",
+      detail:
+        "read-back at 2026-10-31T10:00:00Z: applied none; daily_budget read through the moved budget_resource, not confirmed",
+      outcome_kind: "not_confirmed",
+    };
+    renderPanel(server, "/actions/prop_1");
+    fireEvent.click(await screen.findByRole("button", { name: "Approve action 1" }));
+    const answers = await screen.findAllByText(/^Not confirmed\./);
+    expect(answers.length).toBeGreaterThan(0);
+    expect(document.body).not.toHaveTextContent("Partially applied");
+  });
+
+  it("reads a guardrail refusal in the approve answer as 'Blocked'", async () => {
+    const server = new FakeActions();
+    server.settings.master_switch = true;
+    server.approveAnswers.act_pause = {
+      status: "failed",
+      detail: "guardrail: pausing is limited to 3 campaigns a day; nothing was sent",
+      outcome_kind: "guardrail",
+    };
+    renderPanel(server, "/actions/prop_1");
+    fireEvent.click(await screen.findByRole("button", { name: "Approve action 1" }));
+    expect((await screen.findAllByText(/^Blocked\./)).length).toBeGreaterThan(0);
+    expect(document.body).not.toHaveTextContent("Apply failed");
   });
 });
 

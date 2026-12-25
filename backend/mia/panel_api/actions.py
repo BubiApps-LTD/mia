@@ -42,7 +42,13 @@ from mia.actions import catalog, state_machine
 from mia.actions.approval import REJECT_TEXT_REFUSED, ApprovalError, ApprovalService, RejectTextError
 from mia.actions.guardrails import GuardrailError
 from mia.actions.manual import MANUAL, Outcome
-from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalService, Proposer
+from mia.actions.proposals import (
+    EVIDENCE_ACCESS,
+    ProposalError,
+    ProposalService,
+    Proposer,
+    latest_outcome,
+)
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.manage.guardrails import WriteSettings, write_settings
 from mia.panel_api.auth import reauthenticate, require_session
@@ -274,6 +280,9 @@ class ActionOutcome(_Body):
     action_id: str
     status: str
     detail: str | None
+    outcome_kind: OutcomeKind | None = None
+    """As ``ActionReview.outcome_kind`` (P24.72): the approve answer names a moved dependency or a guardrail
+    refusal the way the approval box does."""
 
 
 class ApproveRequest(_Body):
@@ -505,6 +514,20 @@ def _action(request: Request, action_id: str) -> ActionRecord:
     return record
 
 
+def _kind(request: Request, action_id: str) -> OutcomeKind | None:
+    """The action's ``outcome_kind`` from its newest event, as the views serve it (P24.49)."""
+    store = ProposalStore(_engine(request))
+    record = store.action(action_id)
+    return None if record is None else latest_outcome(store, record)[1]
+
+
+async def with_kind(request: Request, outcome: ActionOutcome) -> ActionOutcome:
+    """An approve or execute answer with the engine's ``outcome_kind`` (P24.72): "Not confirmed" and
+    "Blocked" read the same in the answer as in the approval box."""
+    kind = await anyio.to_thread.run_sync(_kind, request, outcome.action_id)
+    return outcome.model_copy(update={"outcome_kind": kind})
+
+
 async def execute_outcome(approvals: ApprovalService, action_id: str, approval_id: str) -> ActionOutcome:
     """Execute an approval; a refusal that kept the approval unused leaves the action ``approved``."""
     try:
@@ -668,7 +691,7 @@ async def approve_action(
         )
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-    return await execute_outcome(approvals, action_id, approval_id)
+    return await with_kind(request, await execute_outcome(approvals, action_id, approval_id))
 
 
 @router.post("/proposals/{proposal_id}/approve-all", operation_id="approveAllActions")
@@ -720,7 +743,7 @@ async def approve_all(
             continue
         approved.append((action_id, approval_id))
     for action_id, approval_id in approved:
-        outcomes.append(await execute_outcome(approvals, action_id, approval_id))
+        outcomes.append(await with_kind(request, await execute_outcome(approvals, action_id, approval_id)))
     order = {a: n for n, a in enumerate(eligible)}
     return ApproveAllResult(outcomes=sorted(outcomes, key=lambda o: order[o.action_id]))
 
@@ -756,7 +779,7 @@ async def execute_action(action_id: str, request: Request) -> ActionOutcome:
     approval_id = await anyio.to_thread.run_sync(approvals.approval_of, action_id)
     if approval_id is None:  # pragma: no cover - an approved action always has its approval
         raise HTTPException(status.HTTP_409_CONFLICT, "the action has no approval")
-    return await execute_outcome(approvals, action_id, approval_id)
+    return await with_kind(request, await execute_outcome(approvals, action_id, approval_id))
 
 
 @router.post("/{action_id}/verify-manual", operation_id="verifyManualAction")
@@ -768,7 +791,7 @@ async def verify_manual(action_id: str, session: Session, request: Request) -> A
         outcome = await approvals.verify_manual(action_id, session_id=session.session_id)
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-    return _outcome(outcome)
+    return await with_kind(request, _outcome(outcome))
 
 
 @router.post("/{action_id}/dismiss-manual", operation_id="dismissManualAction")

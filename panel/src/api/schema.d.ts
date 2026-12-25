@@ -2489,6 +2489,8 @@ export interface components {
             action_id: string;
             /** Detail */
             detail: string | null;
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Status */
             status: string;
         };

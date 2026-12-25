@@ -1003,6 +1003,7 @@ async def test_list_and_review_carry_the_outcome_kind_and_each_field_s_outcome(
     panel.platform.fault = "move"
     sent = panel.post(f"/api/actions/{moved}/approve", {"password": PASSWORD})
     assert sent.json()["status"] == "partially_applied", sent.text
+    assert sent.json()["outcome_kind"] == "not_confirmed"  # P24.72: the approve answer names it too
     listed = panel.client.get("/api/actions", params={"view": "history"}).json()
     briefs = {a["action_id"]: a for p in listed["proposals"] for a in p["actions"]}
     assert briefs[moved]["outcome_kind"] == "not_confirmed"
@@ -1018,9 +1019,8 @@ async def test_list_and_review_carry_the_outcome_kind_and_each_field_s_outcome(
     panel.platform.fault = "partial"
     proposal = await panel.propose(TWO_FIELDS_S1)
     (partial,) = [a["action_id"] for a in proposal["actions"]]
-    assert panel.post(f"/api/actions/{partial}/approve", {"password": PASSWORD}).json()["status"] == (
-        "partially_applied"
-    )
+    answer = panel.post(f"/api/actions/{partial}/approve", {"password": PASSWORD}).json()
+    assert (answer["status"], answer["outcome_kind"]) == ("partially_applied", None)
     review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
     assert review["actions"][0]["outcome_kind"] is None
     kept = [e for e in review["events"] if e["action_id"] == partial][-1]["read_back"]
@@ -1036,7 +1036,7 @@ async def test_a_guardrail_refusal_reads_as_the_guardrail_kind(panel: Panel) -> 
     (action_id,) = [a["action_id"] for a in proposal["actions"]]
     panel.proposals.guardrails().set_account_limit(CONN, "0.5", "USD", actor="test")  # lowered meanwhile
     done = panel.post(f"/api/actions/{action_id}/approve", {"password": PASSWORD}).json()
-    assert done["status"] == "failed"
+    assert (done["status"], done["outcome_kind"]) == ("failed", "guardrail")  # P24.72
     listed = panel.client.get("/api/actions", params={"view": "history"}).json()
     briefs = {a["action_id"]: a for p in listed["proposals"] for a in p["actions"]}
     assert briefs[action_id]["outcome_kind"] == "guardrail"

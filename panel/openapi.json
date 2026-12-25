@@ -376,6 +376,21 @@
             ],
             "title": "Detail"
           },
+          "outcome_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_confirmed",
+                  "guardrail"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Kind"
+          },
           "status": {
             "title": "Status",
             "type": "string"
