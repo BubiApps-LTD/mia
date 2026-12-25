@@ -558,12 +558,16 @@ test("Agents connects a client with numbered steps and waits for the first call 
     "Connect your agent",
     "Access tokens",
   ]);
+  // P24.94: Agents & access preselects no client, so nothing past the client choice shows yet
+  const clients = page.getByRole("group", { name: "Client" });
+  await expect(clients.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(
+    page.getByText("Pick the client you want to connect; its steps follow here."),
+  ).toBeVisible();
+  await expect(page.getByRole("radio", { name: /^On this computer/ })).toHaveCount(0);
   // P20.04 (X-26): the client comes first and the place follows it
+  await clients.getByText("Claude Code", { exact: true }).click();
   await expect(page.getByRole("radio", { name: /^On this computer/ })).toBeChecked();
-  await page
-    .getByRole("group", { name: "Client" })
-    .getByText("Claude Code", { exact: true })
-    .click();
   const steps = page.getByRole("list", { name: "Claude Code steps" });
   await expect(steps.getByRole("heading", { level: 3 })).toHaveText([
     "4a. Add MIA to Claude Code",
