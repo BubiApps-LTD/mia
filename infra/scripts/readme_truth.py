@@ -17,6 +17,10 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
     before its first section, and the landing grid's `soon` flags and the hero's `soon_ids` name exactly them;
   - has "What can I ask?" followed directly by "## Install", "Who is it for" once and "Not for you if" before
     Install, and at most WORD_SHARE of the round-2 draft's words (DRAFT_WORDS, J-30);
+  - says in its Install requirements "Tested on Linux" and that macOS with Docker Desktop or OrbStack and Windows
+    with WSL2 are not tested yet, with a text claim backed by the "Not tested yet" line of
+    docs/operations/deployment.md, and one line "Each source needs its own credential" that links the source
+    catalog docs/connectors/README.md (P25.26);
   - carries the trust-boundary sentence and its link (J-27), the `tools/list` size of docs/mcp/tool-schemas.md
     and its `analyst` row (what that token hands a model, P25.22) in the paragraph that names a client other
     than Claude Code (J-28), the client line
@@ -169,6 +173,36 @@ def trust_problems(text):
         p.append(f'{README}: the trust-boundary sentence "{TRUST_SENTENCE}" is missing')
     if f'({TRUST_LINK})' not in text:
         p.append(f'{README}: must link the trust boundary ({TRUST_LINK})')
+    return p
+
+
+DEPLOYMENT = 'docs/operations/deployment.md'
+TESTED = 'Tested on Linux'
+UNTESTED = 'Not tested yet'
+REQUIREMENTS = ('Tested on Linux', 'macOS with Docker Desktop or OrbStack', 'Windows with WSL2', 'not tested yet')
+CREDENTIALS = 'Each source needs its own credential'
+CATALOG_LINK = 'docs/connectors/README.md'
+
+
+def requirements_problems(text, claims):
+    """P25.26: the Install requirements say what was tested and what was not, backed by deployment.md's tested
+    environments line, and one line says each source needs its own credential and links the source catalog."""
+    sec = _section(text, 'Install')
+    if sec is None:
+        return []  # order_problems names the missing section
+    flat = _flat(sec.split('\n### ', 1)[0])
+    p = [f'{README}: the Install requirements lack {n!r} (what was tested, P25.26)' for n in REQUIREMENTS
+         if n not in flat]
+    if CREDENTIALS not in flat:
+        p.append(f'{README}: the Install requirements lack {CREDENTIALS!r} (one credentials line, P25.26)')
+    elif f'({CATALOG_LINK})' not in flat:
+        p.append(f'{README}: the line {CREDENTIALS!r} must link the source catalog ({CATALOG_LINK})')
+    mine = [c for c in claims.get('claims', []) if c.get('page') == README
+            and any(TESTED in t for t in c.get('text') or [])]
+    if TESTED in flat and not any(c.get('source', '').startswith(f'file:{DEPLOYMENT}')
+                                  and any(UNTESTED in e for e in c.get('evidence') or []) for c in mine):
+        p.append(f'{README}: "{TESTED}" needs a text claim sourced from {DEPLOYMENT} whose evidence holds '
+                 f'"{UNTESTED}" (P25.26)')
     return p
 
 
@@ -558,6 +592,7 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += doc_claims.check(root, [README], claims, {README: text})
     p += count_problems(text, connector_counts(root))
     p += order_problems(text) + length_problems(text, draft_words) + trust_problems(text)
+    p += requirements_problems(text, claims)
     p += context_problems(text, read(root, TOOL_SCHEMAS)) + client_problems(text)
     p += install_problems(text, install.project_version(root), install.released(root))
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)

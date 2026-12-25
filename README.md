@@ -50,7 +50,9 @@ Each has a recorded answer on the demo data: [what to ask](docs/questions.md). R
 
 ## Install
 
-You need Docker with Compose v2 (Linux, macOS with Docker Desktop or OrbStack, Windows with WSL2) and 2 vCPU, 2 GB RAM and 10 GB disk. MIA listens on `127.0.0.1:8790` only.
+You need Docker and 2 vCPU, 2 GB RAM and 10 GB disk; the hardened compose path also needs Compose v2. Tested on Linux; macOS with Docker Desktop or OrbStack and Windows with WSL2 are not tested yet. On our 24-core Linux test host the build and first start took under 2 minutes, with part of Docker's layer cache warm; a cold build and the 2 vCPU minimum are not measured. MIA listens on `127.0.0.1:8790` only.
+
+Each source needs its own credential from its console: an API key, a service account or your own Google OAuth client. Some take a wait or a paid plan: App Store Connect's analytics reports arrive 24 to 48 hours after the first connection, Google Ads access above its Explorer level needs Google's review, and AppsFlyer's free plan has no attribution data (raw data comes only with some paid packages). What each source needs: [source catalog](docs/connectors/README.md).
 
 ### 1. Start MIA
 

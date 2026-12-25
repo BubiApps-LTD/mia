@@ -194,6 +194,74 @@
   {
    "page": "README.md",
    "values": [
+    "24",
+    "2"
+   ],
+   "text": [
+    "On our 24-core Linux test host the build and first start took under 2 minutes, with part of Docker's layer cache warm; a cold build and the 2 vCPU minimum are not measured."
+   ],
+   "evidence": [
+    "on a 24-core, 40 GB Linux host",
+    "returned after 116 s, with the apt and Python dependency layers already in Docker's cache",
+    "A cold build and the 2 vCPU minimum are not measured."
+   ],
+   "source": "file:docs/operations/deployment.md:128",
+   "note": "the measured build time of the clean walkthrough of 2026-12-25: 116 s, written as under 2 minutes (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Tested on Linux; macOS with Docker Desktop or OrbStack and Windows with WSL2 are not tested yet."
+   ],
+   "evidence": [
+    "Linux (Ubuntu with Docker Engine)",
+    "Not tested yet: macOS with Docker Desktop or OrbStack, Windows with WSL2"
+   ],
+   "source": "file:docs/operations/deployment.md:129",
+   "note": "the tested environments (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "24",
+    "48"
+   ],
+   "text": [
+    "App Store Connect's analytics reports arrive 24 to 48 hours after the first connection"
+   ],
+   "evidence": [
+    "At connection time an `ONGOING` request is created (first data within 24-48 hours)"
+   ],
+   "source": "file:docs/connectors/app-store-connect.md:15",
+   "note": "the Analytics Reports wait after the first connection (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Google Ads access above its Explorer level needs Google's review"
+   ],
+   "evidence": [
+    "Explorer:",
+    "Standard: unlimited; manual review."
+   ],
+   "source": "file:docs/connectors/google-ads.md:10-12",
+   "note": "the Google Ads API access levels (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "AppsFlyer's free plan has no attribution data (raw data comes only with some paid packages)"
+   ],
+   "evidence": [
+    "does not measure attribution",
+    "Raw Pull API data is accessible only if the package includes it."
+   ],
+   "source": "file:docs/connectors/appsflyer.md:6",
+   "note": "the AppsFlyer plan fact (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "values": [
     "8790"
    ],
    "source": "file:deploy/compose.yaml:45",

@@ -464,6 +464,7 @@ RUNLOG_APPEND_RATCHET = 1797034452
 # P24.79: 30a227ab (P24.80) shortened the row c10f9cdc added (2,502 bytes) and 93b8b80b put it back; a tuple
 # names each commit forgiven for one row
 # P24.80: 93b8b80b removed the second copy of the row e886157b added twice
+# P25.25: b4e30ec1 shortened the row 5c2b329a added (over 2,000 bytes) to the line budget instead of appending
 REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
                          ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f',
                          ('P18.19', '2026-12-21T21:38Z'): 'e4e21532',
@@ -474,7 +475,8 @@ REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05',
                          ('P24', '2026-12-24T03:44Z'): 'a39d57ec',
                          ('P24.63', '2026-12-24T13:29Z'): '17ee8da4',
                          ('P24.79', '2026-12-25T00:11Z'): ('30a227ab', '93b8b80b'),
-                         ('P24.80', '2026-12-25T00:25Z'): '93b8b80b'}
+                         ('P24.80', '2026-12-25T00:25Z'): '93b8b80b',
+                         ('P25.25', '2026-12-25T07:29Z'): 'b4e30ec1'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):

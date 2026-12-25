@@ -136,6 +136,26 @@ def test_changelog():
     assert re.search(r'^\[Unreleased\]: https://', text, flags=re.M), 'no compare link for [Unreleased]'
 
 
+def test_the_catalog_names_every_real_account_source():
+    """P25.26: the catalog's "Real-account verification" paragraph names exactly the sources whose connector.yaml
+    says `verification: account` (plus ECB FX, reference data), and none of them as still to come in the pilot."""
+    sys.path.insert(0, HERE)
+    import source_status
+    text = read('docs/connectors/README.md')
+    para = text.split('## Real-account verification', 1)[1].split('\n## ', 1)[0]
+    flat = ' '.join(para.split())
+    assert 'follow in the pilot' not in flat, 'the catalog still says some sources follow in the pilot'
+    m = re.search(r'Checked on a real BubiApps account(.*?)The rest ship', flat)
+    assert m, 'the paragraph lacks the "Checked on a real BubiApps account ... The rest ship" sentences'
+    checked = m.group(1)
+    for src in source_status.data_sources(REPO):
+        names = {src['name'], src['name'].split(' (')[0]}
+        named = any(re.search(r'(?<!\w)' + re.escape(n) + r'(?!\w)', checked) for n in names)
+        assert named == (src['verification'] == 'account'), \
+            f'{src["name"]} ({src["verification"]}) is {"" if named else "not "}named as checked on a real account'
+    assert 'ECB FX' in checked, 'ECB FX is checked on a real account'
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

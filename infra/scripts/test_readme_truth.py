@@ -404,6 +404,39 @@ def test_text_claims():
         assert has(run(rec), 'has no recording REC-404'), run(rec)
 
 
+def test_the_requirements_say_what_was_tested_and_what_each_source_needs():
+    """P25.26: the Install requirements say tested Linux, untested macOS/WSL2 and the measured build time, backed
+    by docs/operations/deployment.md; one line says each source needs its own credential and links the catalog."""
+    text = readme()
+    install = rt._section(text, 'Install').split('\n### ', 1)[0]
+    flat = rt._flat(install)
+    for needle in ('Tested on Linux', 'macOS with Docker Desktop or OrbStack', 'Windows with WSL2', 'not tested yet',
+                   'Each source needs its own credential', '(docs/connectors/README.md)'):
+        assert needle in flat, f'the Install requirements lack {needle!r}'
+    assert rt.problems(REPO) == []
+    # the old wording that lists macOS and WSL2 as supported fails
+    found = changed('Tested on Linux; macOS with Docker Desktop or OrbStack and Windows with WSL2 are not tested yet.',
+                    'Runs on Linux, macOS with Docker Desktop or OrbStack and Windows with WSL2.')
+    assert has(found, 'Tested on Linux'), found
+    # a text claim that points at a deployment.md line without "Not tested yet" fails
+    claims = doc_claims.load(REPO)
+    mine = [c for c in claims['claims'] if c.get('page') == rt.README
+            and any('Tested on Linux' in t for t in c.get('text') or [])]
+    assert len(mine) == 1 and mine[0]['source'].startswith('file:docs/operations/deployment.md'), mine
+    assert rt.requirements_problems(text, claims) == []
+    wrong = dict(mine[0], evidence=['Minimum hardware'])
+    other = dict(claims, claims=[wrong if c is mine[0] else c for c in claims['claims']])
+    assert has(rt.requirements_problems(text, other), 'Not tested yet'), rt.requirements_problems(text, other)
+    moved = dict(mine[0], source='file:docs/operations/deployment.md:1')
+    assert has(doc_claims.source_problems(REPO, moved), 'Not tested yet'), doc_claims.source_problems(REPO, moved)
+    # a README naming the raw 116 s without a claim fails
+    found = changed('took under 2 minutes', 'took 116 seconds')
+    assert has(found, 'the number 116 has no claims entry'), found
+    # the credentials line must link the source catalog
+    found = changed('What each source needs: [source catalog](docs/connectors/README.md).', 'What each source needs.')
+    assert has(found, 'Each source needs its own credential'), found
+
+
 def changed_text(old, new):
     text = readme()
     assert old in text, old
