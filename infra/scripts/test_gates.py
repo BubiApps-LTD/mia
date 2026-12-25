@@ -712,6 +712,29 @@ def test_verify_task_demo_names(root):
     code, out, summary, _spans = _k1(root, 4, fail='test_demo_identity')
     assert code == 1 and 'FAIL demo:names' in [ln.rsplit(' (', 1)[0] for ln in summary], summary
 
+def test_verify_task_panel_target(root):
+    # P24.76 (P24 review): `verify:task panel` passed `panel` to the backend pytest, which ended "file or directory
+    # not found: panel", so the panel checks had no K1 receipt. The target `panel` (or `panel/`) queues the panel
+    # steps (install, lint, typecheck, test, budget) even when no panel file changed, and is not a pytest target.
+    _k1_repo(root)
+    subprocess.run(['git', '-C', root, 'checkout', '-q', '--', 'panel/package.json'], check=True)
+    for target in ('panel', 'panel/'):
+        log = os.path.join(root, f'calls-panel-{len(target)}.log')
+        env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'], FAKE_LOG=log,
+                   FAKE_FAIL='^$', FAKE_SLOW='^$', VERIFY_JOBS='4')
+        r = subprocess.run(['bash', os.path.join(root, 'infra/scripts/verify.sh'), 'task', target,
+                            'backend/tests/unit/test_x.py'], capture_output=True, text=True, env=env, timeout=120)
+        assert r.returncode == 0, r.stdout + r.stderr
+        names = [ln.rsplit(' (', 1)[0] for ln in r.stdout.splitlines() if ln.split(' ', 1)[0] in ('PASS', 'FAIL', 'SKIP')]
+        for step in ('panel install', 'panel lint', 'panel typecheck', 'panel test', 'panel budget'):
+            assert f'PASS {step}' in names, (target, names)
+        assert 'PASS pytest backend/tests/unit/test_x.py' in names, (target, names)
+        assert not any('pytest' in n and 'panel' in n for n in names), (target, names)
+    # Without the target an unchanged panel queues no panel step.
+    _code, out, summary, _spans = _k1(root, 4)
+    assert not any(ln.startswith('PASS panel') for ln in summary), summary
+
+
 # An `echo` that writes multi-line text as two writes with a pause between them, as a loaded machine can: a reader
 # that stops at the first line (`grep -q`) has exited by the second write, which then dies of SIGPIPE.
 SPLIT_ECHO_SHIM = """echo() { local s="$*"
@@ -804,7 +827,7 @@ def main():
                  test_commands, test_triggers,
                  test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
                  test_verify_task_dead_lane, test_verify_task_changed_list_sigpipe, test_verify_task_empty_result,
-                 test_verify_task_demo_names,
+                 test_verify_task_demo_names, test_verify_task_panel_target,
                  test_verify_batch_lanes):
         with tempfile.TemporaryDirectory() as root:
             test(root)

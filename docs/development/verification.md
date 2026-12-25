@@ -1,6 +1,6 @@
 # Verification layers
 
-> Last updated: 2026-12-22 — P21.07 (`verify:smoke` runs the pinned one-liner path and the throwaway demo line); 2026-12-21 — P17.32 (`scn_mcp_only_setup`); 2026-12-21 — P16.02 (M32 decided); 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
+> Last updated: 2026-12-25 — P24.76 (`verify:task panel`); 2026-12-22 — P21.07 (`verify:smoke` runs the pinned one-liner path and the throwaway demo line); 2026-12-21 — P17.32 (`scn_mcp_only_setup`); 2026-12-21 — P16.02 (M32 decided); 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
 
 Every task closes with a real test; expensive checks run once per phase. Code leaves the machine only after the full set and a real run are green.
 
@@ -18,6 +18,7 @@ Every task closes with a real test; expensive checks run once per phase. Code le
 | Connector | Its contract + golden tests and `scn_connect_source_fixture` |
 | Warehouse model | `warehouse:rebuild` for the model + `metrics:guard` + `catalog:check` |
 | Panel screen | Its component test (not the whole suite) |
+| Panel receipt with no panel file changed | `gate verify:task panel` (lint, typecheck, test, budget; P24.76) |
 | Docs only | `docs:check` |
 | `.github/` | `invariants:check` (`ci:guard`, triggers) |
 | Critical path | The area gate from the [AGENTS.md table](../../AGENTS.md#critical-paths) |

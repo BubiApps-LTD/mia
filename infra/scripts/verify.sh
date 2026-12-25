@@ -223,7 +223,13 @@ case "$mode" in
       run "mypy" bash -c "cd backend && uv run mypy"
       run "import-linter" bash -c "cd backend && uv run lint-imports"
     fi
-    if [ -f panel/package.json ] && changed_has '^panel/'; then panel_steps; fi
+    # P24.76: the target `panel` (or `panel/`) runs the panel steps even when no panel file changed (the panel
+    # K1 receipt); it is not a pytest target.
+    want_panel=; targets=()
+    for t in "$@"; do case $t in panel|panel/) want_panel=1 ;; *) targets+=("$t") ;; esac; done
+    set -- ${targets[@]+"${targets[@]}"}
+    if [ -f panel/package.json ] && { [ -n "$want_panel" ] || changed_has '^panel/'; }; then panel_steps
+    elif [ -n "$want_panel" ]; then skip "panel (not present yet)"; fi
     if [ $# -gt 0 ]; then
       if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q ${*#backend/}"
       else skip "pytest $* (backend/ not present yet)"; fi
