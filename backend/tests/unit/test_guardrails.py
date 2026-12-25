@@ -106,6 +106,7 @@ def _money(value: object) -> Decimal:
 
 class Status:
     source, action_type = "meta_ads", "set_status"
+    params = frozenset({"status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         wanted = {"paused": "PAUSED", "active": "ACTIVE"}[str(params["status"])]
@@ -122,6 +123,7 @@ class Status:
 
 class Budget:
     source, action_type = "meta_ads", "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         before, after = _money(live.fields["daily_budget"]), _money(params["amount"])
@@ -137,6 +139,7 @@ class Budget:
 
 class Bid:
     source, action_type = "meta_ads", "set_bid_target"
+    params = frozenset({"field", "value"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         current = live.fields.get("bid")
@@ -148,6 +151,7 @@ class Bid:
 
 class Countries:
     source, action_type = "meta_ads", "targeting_countries"
+    params = frozenset({"add", "remove"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         current = list(live.fields["countries"])

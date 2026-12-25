@@ -578,7 +578,10 @@ class ActionArg(BaseModel):
     source: str = Field(description="google_ads, meta_ads, apple_ads or tiktok_ads.")
     entity: str = Field(description="<kind>/<id>, e.g. campaign/123, adset/456, keyword/789.")
     action_type: str = Field(description="One of the action types actions_capabilities lists.")
-    params: dict[str, Any] = Field(default_factory=dict, description="The action's values.")
+    params: dict[str, Any] = Field(
+        default_factory=dict,
+        description="The action's values, only the keys its action type takes. Other keys are refused.",
+    )
     connection_id: str | None = Field(
         default=None, description="Needed only when the project has several connections of the platform."
     )

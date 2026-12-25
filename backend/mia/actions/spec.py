@@ -66,6 +66,8 @@ class Change:
 class WriteSpec(Protocol):
     source: str
     action_type: str
+    params: frozenset[str]
+    """The top-level ``params`` keys the spec reads; a proposal with any other key is refused (P24.87)."""
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         """The planned change of ``params`` on the live entity of ``kind``; ``ActionRejectedError``

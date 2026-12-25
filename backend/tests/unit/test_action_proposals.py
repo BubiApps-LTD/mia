@@ -20,7 +20,8 @@ Against a real ``state.sqlite`` and a fake ad platform (no real account, U-02):
 """
 
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -131,6 +132,7 @@ class FakePlatform:
 class SetStatus:
     source = "meta_ads"
     action_type = "set_status"
+    params = frozenset({"status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         wanted = {"paused": "PAUSED", "active": "ACTIVE"}.get(str(params.get("status")))
@@ -143,6 +145,7 @@ class SetStatus:
 class SetBudget:
     source = "meta_ads"
     action_type = "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         amount = str(params.get("amount"))
@@ -726,3 +729,99 @@ def test_outcome_kind_names_the_moved_budget_and_the_guardrail_refusal_only() ->
     }
     assert _kind(before, after, "changed on the platform since the proposal: daily_budget", stale) is None
     assert _kind(before, after, None, None) is None
+
+
+# --- params outside the action type (P24.87) ---------------------------------------------------------------
+
+
+async def test_params_outside_the_action_type_are_refused_and_nothing_is_recorded(site: Site) -> None:
+    """An agent-chosen key such as ``approved`` never sits in a pending proposal (U-02 hygiene)."""
+    from mia.actions.platforms import WRITE_SPECS
+
+    service = ProposalService(
+        lambda: site.engine,
+        site.platform.live_read,
+        lambda source, campaign: LINK.get((source, campaign)),
+        specs=WRITE_SPECS,
+        clock=site.clock,
+    )
+    action = ActionInput(
+        "apple_ads", "campaign/c1", "set_status", {"status": "paused", "approved": True, "apply_now": True}
+    )
+    with pytest.raises(ProposalError) as info:
+        await service.propose(ALL, "p1", [action], "Spend rose without installs.")
+    assert str(info.value) == (
+        "proposal refused, nothing recorded: action 1: params of set_status on apple_ads take only: "
+        "keywords, negative_keywords, status; not taken: apply_now, approved"
+    )
+    assert site.platform.reads == []  # refused before any live read
+    for table in ("action_proposals", "proposal_actions", "action_events"):
+        assert rows(site.engine, table) == 0
+    # the test site's own specs refuse the same way: params of a fake spec are its declared keys
+    extra = ActionInput("meta_ads", "campaign/c1", "set_status", {"status": "paused", "approved": True})
+    assert "set_status on meta_ads take only: status; not taken: approved" in await refused(site, extra)
+    assert rows(site.engine, "proposal_actions") == 0
+    assert (await propose(site, PAUSE_C1))["actions"][0]["status"] == "pending_approval"
+
+
+async def test_every_spec_declares_its_params_and_its_inverse_fits_them(tmp_path: Path) -> None:
+    """Undo stays possible: the inverse params of a planned change on each connector's fake API are keys
+    the inverse action takes."""
+    from mia.actions.platforms import WRITE_SPECS
+    from mia.connectors.apple_ads import fake as apple_fake
+    from mia.connectors.meta_ads import fake as meta_fake
+    from mia.connectors.tiktok_ads import fake as tiktok_fake
+    from tests.unit.test_apple_ads_writes import NEW_KEYWORDS, apple_ads_site
+    from tests.unit.test_google_ads_writes import google_ads_site
+    from tests.unit.test_meta_ads_writes import meta_ads_site
+    from tests.unit.test_tiktok_ads_writes import ADGROUP_DEEP, tiktok_ads_site
+
+    for spec in WRITE_SPECS.values():
+        assert spec.params, (spec.source, spec.action_type)
+        assert all(isinstance(k, str) and k for k in spec.params)
+    a_campaign, a_adgroup = f"campaign/{apple_fake.CAMPAIGN_IOS}", f"adgroup/{apple_fake.ADGROUP_IOS}"
+    m_campaign, m_adset = f"campaign/{meta_fake.CAMPAIGN_ANDROID}", f"adset/{meta_fake.ADSET_ANDROID}"
+    t_campaign, t_adgroup = f"campaign/{tiktok_fake.CAMPAIGN_ANDROID}", f"adgroup/{tiktok_fake.ADGROUP_IOS}"
+    plan_type = list[tuple[str, str, dict[str, Any]]]
+    sites: dict[str, tuple[Callable[[Path], AbstractContextManager[Any]], plan_type]] = {
+        "apple_ads": (apple_ads_site, [
+            (a_campaign, "set_status", {"status": "paused"}),
+            (a_adgroup, "set_status",
+             {"status": "paused", "keywords": [{"text": "weather app", "match_type": "exact"}]}),
+            (a_campaign, "set_daily_budget", {"amount": "60", "currency": "USD"}),
+            (a_adgroup, "set_bid_target", {"field": "bid", "value": "1.80"}),
+            (a_campaign, "targeting_countries", {"add": ["GB"], "remove": ["TR"]}),
+            (a_adgroup, "keywords_add", {"keywords": NEW_KEYWORDS}),
+            (a_campaign, "negative_keywords_add",
+             {"keywords": [{"text": "free radar", "match_type": "exact"}]}),
+        ]),
+        "google_ads": (google_ads_site, [
+            ("campaign/111", "set_status", {"status": "paused"}),
+            ("campaign/111", "set_daily_budget", {"amount": "60", "currency": "USD"}),
+            ("campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.75"}),
+            ("campaign/222", "set_bid_target", {"field": "target_roas", "value": "2.8"}),
+            ("campaign/222", "targeting_countries", {"add": ["GB"], "remove": ["US"]}),
+        ]),
+        "meta_ads": (meta_ads_site, [
+            (m_campaign, "set_status", {"status": "paused"}),
+            (m_adset, "set_daily_budget", {"amount": "30", "currency": "USD"}),
+            (m_adset, "set_bid_target", {"field": "bid_amount", "value": "1.70"}),
+            (m_adset, "targeting_countries", {"add": ["TR", "GB"]}),
+        ]),
+        "tiktok_ads": (tiktok_ads_site, [
+            (t_campaign, "set_status", {"status": "paused"}),
+            (t_adgroup, "set_daily_budget", {"amount": "50", "currency": "USD"}),
+            (t_adgroup, "set_bid_target", {"field": "conversion_bid_price", "value": "2.6"}),
+            (f"adgroup/{ADGROUP_DEEP}", "targeting_countries", {"add": ["GB", "TR"]}),
+        ]),
+    }  # fmt: skip
+    covered: set[tuple[str, str]] = set()
+    for source, (make, plan) in sites.items():
+        for n, (entity, action_type, params) in enumerate(plan):
+            with make(tmp_path / f"{source}-{n}") as built:
+                planned = await built.propose(ActionInput(source, entity, action_type, params))
+            inverse = planned["inverse"]
+            taken = WRITE_SPECS[(source, inverse["action_type"])].params
+            assert set(inverse["params"]) <= taken, (source, action_type, inverse)
+            covered.add((source, action_type))
+    assert covered == set(WRITE_SPECS)

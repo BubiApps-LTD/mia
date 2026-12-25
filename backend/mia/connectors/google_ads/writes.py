@@ -152,6 +152,7 @@ def _campaign(kind: str, action_type: str) -> None:
 class SetStatus:
     source = SOURCE
     action_type = "set_status"
+    params = frozenset({"status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         if kind not in ("campaign", "ad_group", "ad"):
@@ -192,6 +193,7 @@ class SetStatus:
 class SetDailyBudget:
     source = SOURCE
     action_type = "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _campaign(kind, self.action_type)
@@ -225,6 +227,7 @@ class SetDailyBudget:
 class SetBidTarget:
     source = SOURCE
     action_type = "set_bid_target"
+    params = frozenset({"currency", "field", "value"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _campaign(kind, self.action_type)
@@ -272,6 +275,7 @@ class SetBidTarget:
 class TargetingCountries:
     source = SOURCE
     action_type = "targeting_countries"
+    params = frozenset({"add", "remove"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _campaign(kind, self.action_type)

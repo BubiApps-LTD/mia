@@ -577,6 +577,12 @@ class ProposalService:
         spec = self._specs.get((source, action_type))
         if spec is None:
             raise ProposalError(f"{action_type} on {source} is not supported by this version yet")
+        extra = sorted(str(k) for k in set(action.params) - spec.params)
+        if extra:  # P24.87: a pending record holds only the keys its action type defines (U-02 hygiene)
+            raise ProposalError(
+                f"params of {action_type} on {source} take only: {', '.join(sorted(spec.params))}; "
+                f"not taken: {', '.join(extra)}"
+            )
         try:
             rules.check_enabled(source, action_type)
         except GuardrailViolation as exc:

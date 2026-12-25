@@ -49,6 +49,7 @@ class SetBudget:
 
     source = "meta_ads"
     action_type = "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         before, after = Decimal(str(live.fields["daily_budget"])), Decimal(str(params["amount"]))
@@ -66,6 +67,7 @@ class BudgetOnResource:
 
     source = "meta_ads"
     action_type = "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         before, after = Decimal(str(live.fields["daily_budget"])), Decimal(str(params["amount"]))
@@ -83,6 +85,7 @@ class Rename:
 
     source = "meta_ads"
     action_type = "targeting_countries"
+    params = frozenset({"add", "remove"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         return Change(

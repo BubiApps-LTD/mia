@@ -1746,7 +1746,7 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
           },
           "params": {
             "additionalProperties": true,
-            "description": "The action's values.",
+            "description": "The action's values, only the keys its action type takes. Other keys are refused.",
             "title": "Params",
             "type": "object"
           },
