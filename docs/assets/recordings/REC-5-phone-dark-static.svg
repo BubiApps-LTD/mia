@@ -194,27 +194,21 @@
 <text class="p" x="12" y="81">  week? Last week is 2026-09-21 to</text>
 <text class="p" x="12" y="100">  2026-09-27; use as_of to show</text>
 <text class="p" x="12" y="119">  what MIA knew before and after.</text>
-<text class="t" x="12" y="157">● mia - 12 tool calls: project_res…</text>
-<text class="a" x="12" y="195">● Last week, Cedar Ritual shipped</text>
-<text class="a" x="12" y="214">  iOS 3.8.0. MIA learned almost</text>
-<text class="a" x="12" y="233">  nothing about the week's numbers</text>
-<text class="a" x="12" y="252">  during the week itself. It pulled</text>
-<text class="a" x="12" y="271">  data on 2026-09-22 and next on</text>
-<text class="a" x="12" y="290">  2026-09-29, so on 2026-09-28 it</text>
-<text class="a" x="12" y="309">  knew only 21 September. The rest</text>
-<text class="a" x="12" y="328">  of the week arrived on 29</text>
-<text class="a" x="12" y="347">  September, and that pull also</text>
-<text class="a" x="12" y="366">  revised Meta's numbers for 14–20</text>
-<text class="a" x="12" y="385">  September.</text>
-<text class="a" x="12" y="404">  </text>
-<text class="a" x="12" y="423">  To compare, I read MIA's data as</text>
-<text class="a" x="12" y="442">  it stood at three points: A =</text>
-<text class="a" x="12" y="461">  2026-09-21 00:00 UTC (start of</text>
-<text class="a" x="12" y="480">  the week), B = 2026-09-28 00:00</text>
-<text class="a" x="12" y="499">  UTC (end of the week) and C =</text>
-<text class="a" x="12" y="518">  now.</text>
-<text class="a" x="12" y="537">  </text>
-<text class="w" x="12" y="556">  …</text>
+<text class="t" x="12" y="157">● mia - 12 tool calls:</text>
+<text class="t" x="12" y="176">  project_resolve,</text>
+<text class="t" x="12" y="195">  project_overview, catalog_list,</text>
+<text class="t" x="12" y="214">  sql_query</text>
+<text class="a" x="12" y="252">● Last week, Cedar Ritual shipped</text>
+<text class="a" x="12" y="271">  iOS 3.8.0. MIA learned almost</text>
+<text class="a" x="12" y="290">  nothing about the week's numbers</text>
+<text class="a" x="12" y="309">  during the week itself. It pulled</text>
+<text class="a" x="12" y="328">  data on 2026-09-22 and next on</text>
+<text class="a" x="12" y="347">  2026-09-29, so on 2026-09-28 it</text>
+<text class="a" x="12" y="366">  knew only 21 September. The rest</text>
+<text class="a" x="12" y="385">  of the week arrived on 29</text>
+<text class="a" x="12" y="404">  September, and that pull also</text>
+<text class="a" x="12" y="423">  revised Meta's numbers for 14–20</text>
+<text class="a" x="12" y="442">  September.</text>
 </g>
 <rect y="10" width="324" height="37" fill="#0b1220"/>
 <path d="M0 10a10 10 0 0 1 10-10h304a10 10 0 0 1 10 10v16h-324z" fill="#18233a"/>

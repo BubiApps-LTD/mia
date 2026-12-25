@@ -89,14 +89,15 @@
 <g class="z">
 <text class="p" x="16" y="66">&gt; The demo data has loaded. Finish the setup, then tell me which demo app earned the most in</text>
 <text class="p" x="16" y="85">  September 2026, in two lines.</text>
-<text class="t" x="16" y="123">● mia - 12 tool calls: setup_status, setup_step, catalog_describe, projects_list, sql_query, c…</text>
-<text class="a" x="16" y="161">● Setup is finished: MIA marked the wizard complete at 07:19:21Z.</text>
-<text class="a" x="16" y="180">  </text>
-<text class="a" x="16" y="199">  Cedar Ritual earned the most in September 2026: about €10,144 net of refunds, just ahead of</text>
-<text class="a" x="16" y="218">  Mossy Riddle (€9,583) and well ahead of Saffron Ladder (€3,331).</text>
-<text class="a" x="16" y="237">  This is RevenueCat in-app revenue on UTC days, converted to euros at each day's ECB rate</text>
-<text class="a" x="16" y="256">  (weekends use the previous business day), with every customer read and no ad revenue source</text>
-<text class="a" x="16" y="275">  connected.</text>
+<text class="t" x="16" y="123">● mia - 12 tool calls: setup_status, setup_step, catalog_describe, projects_list, sql_query,</text>
+<text class="t" x="16" y="142">  catalog_list</text>
+<text class="a" x="16" y="180">● Setup is finished: MIA marked the wizard complete at 07:19:21Z.</text>
+<text class="a" x="16" y="199">  </text>
+<text class="a" x="16" y="218">  Cedar Ritual earned the most in September 2026: about €10,144 net of refunds, just ahead of</text>
+<text class="a" x="16" y="237">  Mossy Riddle (€9,583) and well ahead of Saffron Ladder (€3,331).</text>
+<text class="a" x="16" y="256">  This is RevenueCat in-app revenue on UTC days, converted to euros at each day's ECB rate</text>
+<text class="a" x="16" y="275">  (weekends use the previous business day), with every customer read and no ad revenue source</text>
+<text class="a" x="16" y="294">  connected.</text>
 </g>
 <rect y="10" width="838" height="41" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h818a10 10 0 0 1 10 10v16h-838z" fill="#dcd9cf"/>

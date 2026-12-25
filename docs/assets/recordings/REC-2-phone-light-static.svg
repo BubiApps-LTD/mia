@@ -295,25 +295,14 @@
 <text class="p" x="12" y="119">  me through the evidence: revenue,</text>
 <text class="p" x="12" y="138">  installs, trials, the store</text>
 <text class="p" x="12" y="157">  release, analytics and the code.</text>
-<text class="t" x="12" y="195">● mia - 22 tool calls: setup_statu…</text>
-<text class="a" x="12" y="233">● Saffron Ladder has two problems,</text>
-<text class="a" x="12" y="252">  and the second one is a bug you</text>
-<text class="a" x="12" y="271">  can fix.</text>
-<text class="a" x="12" y="290">  </text>
-<text class="a" x="12" y="309">  1. It has always earned less per</text>
-<text class="a" x="12" y="328">  install. Even in July, before</text>
-<text class="a" x="12" y="347">  anything broke, it made about</text>
-<text class="a" x="12" y="366">  €0.87 per install. Cedar Ritual</text>
-<text class="a" x="12" y="385">  made €1.89 and Mossy Riddle</text>
-<text class="a" x="12" y="404">  €2.18. Installs are similar</text>
-<text class="a" x="12" y="423">  across the three apps; Saffron's</text>
-<text class="a" x="12" y="442">  trial-first model just brings in</text>
-<text class="a" x="12" y="461">  less money per user.</text>
-<text class="a" x="12" y="480">  2. Since mid-August, Android</text>
-<text class="a" x="12" y="499">  users can't start the free trial.</text>
-<text class="a" x="12" y="518">  Release 4.12.0 broke the trial</text>
-<text class="a" x="12" y="537">  button on Android. That accounts</text>
-<text class="w" x="12" y="556">  …</text>
+<text class="t" x="12" y="195">● mia - 22 tool calls:</text>
+<text class="t" x="12" y="214">  setup_status, project_resolve,</text>
+<text class="t" x="12" y="233">  project_overview, catalog_list,</text>
+<text class="t" x="12" y="252">  sql_query, sync_status, repo_log,</text>
+<text class="t" x="12" y="271">  repo_read</text>
+<text class="a" x="12" y="309">● Saffron Ladder has two problems,</text>
+<text class="a" x="12" y="328">  and the second one is a bug you</text>
+<text class="a" x="12" y="347">  can fix.</text>
 </g>
 <rect y="10" width="324" height="37" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h304a10 10 0 0 1 10 10v16h-324z" fill="#dcd9cf"/>

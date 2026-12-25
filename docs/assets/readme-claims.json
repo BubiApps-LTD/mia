@@ -313,7 +313,7 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:126",
+   "source": "file:docs/operations/deployment.md:127",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
   },
   {
@@ -330,7 +330,7 @@
     "returned after 116 s, with the apt and Python dependency layers already in Docker's cache",
     "A cold build and the 2 vCPU minimum are not measured."
    ],
-   "source": "file:docs/operations/deployment.md:128",
+   "source": "file:docs/operations/deployment.md:129",
    "note": "the measured build time of the clean walkthrough of 2026-12-25: 116 s, written as under 2 minutes (P25.26)"
   },
   {
@@ -342,7 +342,7 @@
     "Linux (Ubuntu with Docker Engine)",
     "Not tested yet: macOS with Docker Desktop or OrbStack, Windows with WSL2"
    ],
-   "source": "file:docs/operations/deployment.md:129",
+   "source": "file:docs/operations/deployment.md:130",
    "note": "the tested environments (P25.26)"
   },
   {
@@ -435,7 +435,7 @@
    "evidence": [
     "This line has no `read_only`, `cap_drop` or ulimits; for those use compose."
    ],
-   "source": "file:docs/operations/deployment.md:32",
+   "source": "file:docs/operations/deployment.md:33",
    "note": "the key-volume line is not hardened (P25.25)"
   },
   {
@@ -452,8 +452,8 @@
   {
    "page": "README.md",
    "values": [
-    "507,242",
-    "169,081",
+    "508,256",
+    "169,419",
     "2026-12-25"
    ],
    "source": "file:docs/mcp/tool-schemas.md:7",
@@ -559,7 +559,7 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:126",
+   "source": "file:docs/operations/deployment.md:127",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
   },
   {
@@ -597,8 +597,8 @@
   {
    "page": "docs/product/launch-kit.md",
    "values": [
-    "507,242",
-    "169,081",
+    "508,256",
+    "169,419",
     "2026-12-25"
    ],
    "source": "file:docs/mcp/tool-schemas.md:7",
@@ -753,7 +753,7 @@
    "evidence": [
     "read only, limited to your projects"
    ],
-   "source": "file:docs/quickstart.md:105",
+   "source": "file:docs/quickstart.md:106",
    "note": "the growth lead's token (P25.28)"
   },
   {

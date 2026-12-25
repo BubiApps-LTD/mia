@@ -277,6 +277,14 @@ const OFF_TEXT: Record<NonNullable<OutboundSource["off_reason"]>, string> = {
 /** The demo's ECB row says what the demo uses instead of the real rates. */
 const DEMO_ECB_OFF_TEXT = "Off: the demo uses sample exchange rates; nothing is synced";
 
+/** A host with a break opportunity after each dot (P25.39): a narrow column wraps it between labels
+ * ("storage." / "googleapis.com"), never inside one. */
+function hostWithBreaks(host: string): ReactNode[] {
+  return host
+    .split(".")
+    .flatMap((label, i, all) => (i < all.length - 1 ? [label + ".", <wbr key={i} />] : [label]));
+}
+
 function offText(row: OutboundSource): string {
   const reason = row.off_reason ?? null;
   if (reason === null) return "Off";
@@ -318,7 +326,7 @@ function OutboundSection({ sources }: { sources: OutboundSource[] }) {
                     const reason = row.host_reasons[host];
                     return (
                       <li key={host}>
-                        <span className="font-mono break-all">{host}</span>
+                        <span className="font-mono break-words">{hostWithBreaks(host)}</span>
                         {reason ? (
                           <span data-host-reason className="block text-xs text-muted-foreground">
                             {reason}

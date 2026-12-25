@@ -444,6 +444,18 @@ describe("Outbound calls (P24.41)", () => {
     expect(rc.querySelectorAll("[data-host-reason]")).toHaveLength(1);
   });
 
+  it("wraps a host only between its labels, never inside a word (P25.39)", async () => {
+    renderPage(new FakeSystem());
+    const card = await region("Outbound calls");
+    const rc = card.querySelector('[data-outbound="revenuecat"]') as HTMLElement;
+    const host = within(rc).getByText("storage.googleapis.com");
+    expect(host.className).not.toMatch(/break-all/);
+    expect(host.className).toMatch(/break-words/);
+    expect(host.textContent).toBe("storage.googleapis.com");
+    // a break opportunity after each dot, so a narrow column wraps at "storage." and "googleapis."
+    expect(host.innerHTML).toBe("storage.<wbr>googleapis.<wbr>com");
+  });
+
   it("names a blocked call and links to its connection", async () => {
     const server = new FakeSystem();
     server.outbound = server.outbound.map((row) =>

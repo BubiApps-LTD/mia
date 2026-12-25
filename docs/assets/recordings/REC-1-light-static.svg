@@ -69,22 +69,23 @@
 <g class="z">
 <text class="p" x="16" y="66">&gt; Why is Saffron Ladder earning less than my other apps? Compare July with September 2026.</text>
 <text class="p" x="16" y="85">  Answer in at most six short lines, down to the release and the pull request behind it.</text>
-<text class="t" x="16" y="123">● mia - 14 tool calls: project_resolve, projects_list, project_overview, catalog_describe, sql…</text>
-<text class="a" x="16" y="161">● Saffron Ladder's revenue fell 26%, from €3,290 in July to €2,446 in September. Cedar Ritual</text>
-<text class="a" x="16" y="180">  dropped 2% and Mossy Riddle 20%; nearly all of Saffron's loss is on Android.</text>
-<text class="a" x="16" y="199">  Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44). iOS</text>
-<text class="a" x="16" y="218">  slipped only 8% and kept about 60 trials a week.</text>
-<text class="a" x="16" y="237">  The Android drop began the week of Aug 17. That matches Play release 4.12.0: 20% of users got</text>
-<text class="a" x="16" y="256">  it Aug 18 and everyone by Aug 21. iOS 4.12.0, live Aug 17, saw no drop.</text>
-<text class="a" x="16" y="275">  The cause is PR #212, "paywall: preselect the annual trial plan" (commit 3c5d1e4). It looks</text>
-<text class="a" x="16" y="294">  for the product ID saffron_premium_annual (src/paywall/usePaywallPackages.ts:6). On Play that</text>
-<text class="a" x="16" y="313">  ID is saffron_premium_annual:annual-p1y, so no plan gets selected.</text>
-<text class="a" x="16" y="332">  With no plan selected, tapping "Start free trial" does nothing</text>
-<text class="a" x="16" y="351">  (src/paywall/PaywallScreen.tsx:22). Android users have to pick a plan by hand first. 4.12.1</text>
-<text class="a" x="16" y="370">  (Sep 10) didn't fix it, and the current code still has the bug.</text>
-<text class="a" x="16" y="389">  Caveats: the data stops at the Oct 1 pull. Amounts use ECB rates, with weekends taking</text>
-<text class="a" x="16" y="408">  Friday's rate. Events in currencies the ECB doesn't publish are left out. The link to #212 is</text>
-<text class="a" x="16" y="427">  inferred from timing and the code; I haven't reproduced it on a device.</text>
+<text class="t" x="16" y="123">● mia - 14 tool calls: project_resolve, projects_list, project_overview, catalog_describe,</text>
+<text class="t" x="16" y="142">  sql_query, catalog_list, repo_log, repo_read, repo_search</text>
+<text class="a" x="16" y="180">● Saffron Ladder's revenue fell 26%, from €3,290 in July to €2,446 in September. Cedar Ritual</text>
+<text class="a" x="16" y="199">  dropped 2% and Mossy Riddle 20%; nearly all of Saffron's loss is on Android.</text>
+<text class="a" x="16" y="218">  Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44). iOS</text>
+<text class="a" x="16" y="237">  slipped only 8% and kept about 60 trials a week.</text>
+<text class="a" x="16" y="256">  The Android drop began the week of Aug 17. That matches Play release 4.12.0: 20% of users got</text>
+<text class="a" x="16" y="275">  it Aug 18 and everyone by Aug 21. iOS 4.12.0, live Aug 17, saw no drop.</text>
+<text class="a" x="16" y="294">  The cause is PR #212, "paywall: preselect the annual trial plan" (commit 3c5d1e4). It looks</text>
+<text class="a" x="16" y="313">  for the product ID saffron_premium_annual (src/paywall/usePaywallPackages.ts:6). On Play that</text>
+<text class="a" x="16" y="332">  ID is saffron_premium_annual:annual-p1y, so no plan gets selected.</text>
+<text class="a" x="16" y="351">  With no plan selected, tapping "Start free trial" does nothing</text>
+<text class="a" x="16" y="370">  (src/paywall/PaywallScreen.tsx:22). Android users have to pick a plan by hand first. 4.12.1</text>
+<text class="a" x="16" y="389">  (Sep 10) didn't fix it, and the current code still has the bug.</text>
+<text class="a" x="16" y="408">  Caveats: the data stops at the Oct 1 pull. Amounts use ECB rates, with weekends taking</text>
+<text class="a" x="16" y="427">  Friday's rate. Events in currencies the ECB doesn't publish are left out. The link to #212 is</text>
+<text class="a" x="16" y="446">  inferred from timing and the code; I haven't reproduced it on a device.</text>
 </g>
 <rect y="10" width="838" height="41" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h818a10 10 0 0 1 10 10v16h-838z" fill="#dcd9cf"/>

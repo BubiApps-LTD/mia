@@ -266,6 +266,11 @@ class DemoLoader:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
+    @property
+    def folder(self) -> Path:
+        """The data folder the demo is written to (its known truths: ``folder / TRUTHS_FILE``)."""
+        return self._folder
+
     def running(self) -> bool:
         with self._lock:
             return self._thread is not None and self._thread.is_alive()

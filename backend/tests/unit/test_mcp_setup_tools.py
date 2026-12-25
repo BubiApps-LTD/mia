@@ -411,6 +411,33 @@ async def test_the_connect_path_never_returns_starter_questions(fresh: TestClien
     assert done["state"]["starter_questions"] == []
 
 
+# --- P25.39: setup_status names where the demo's known truths are ---------------------------------------
+
+
+async def test_setup_status_names_the_known_truths_file_after_a_done_demo_load(
+    fresh: TestClient, data_dir: Path
+) -> None:
+    before = await _data(fresh, READ_ONLY, "setup_status")
+    assert before["demo_known_truths"] is None  # no demo chosen
+
+    def load(folder: Path, engine: Any) -> None:
+        (folder / "exports").mkdir(parents=True, exist_ok=True)
+        (folder / "exports" / "demo-known-truths.json").write_text("{}", encoding="utf-8")
+
+    fresh.app.state.clock = _Clock(DAY)  # type: ignore[attr-defined]
+    fresh.app.state.demo_loader = DemoLoader(data_dir, load=load, clock=_Clock(DAY))  # type: ignore[attr-defined]
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    done = await _data(fresh, READ_ONLY, "setup_status")
+    assert done["state"]["demo"]["status"] == "done"
+    assert done["demo_known_truths"] == str(data_dir / "exports" / "demo-known-truths.json")
+
+
+async def test_setup_status_names_no_known_truths_file_on_the_connect_path(fresh: TestClient) -> None:
+    after_mode = await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "connect"})
+    assert after_mode["demo_known_truths"] is None
+
+
 # --- P24.84: a supplied key file has nothing to download; project, app and source are agent steps --------
 
 SUPPLIED_LABEL = "Keep a copy of your key file (you supplied it)"

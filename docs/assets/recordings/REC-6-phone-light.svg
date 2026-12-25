@@ -136,24 +136,25 @@
 <text class="p" x="12" y="81">  ad spend and refunds? This week</text>
 <text class="p" x="12" y="100">  is 2026-09-24 to 2026-09-30, for</text>
 <text class="p" x="12" y="119">  each of my apps.</text>
-<text class="t" x="12" y="157">● mia - 7 tool calls: setup_status…</text>
-<text class="a" x="12" y="195">● Revenue (before  Refunds</text>
-<text class="a" x="12" y="214">  refunds)</text>
-<text class="a" x="12" y="233">  Ad spend         Left</text>
-<text class="a" x="12" y="252">  ─────────────────────────────────</text>
-<text class="a" x="12" y="271">  Cedar Ritual</text>
-<text class="a" x="12" y="290">  $2,831.25        −$363.67</text>
-<text class="a" x="12" y="309">  $1,334.66        $1,132.92</text>
-<text class="a" x="12" y="328">  Mossy Riddle</text>
-<text class="a" x="12" y="347">  $2,644.07        −$185.91</text>
-<text class="a" x="12" y="366">  $2,202.70        $255.47</text>
-<text class="a" x="12" y="385">  Saffron Ladder</text>
-<text class="a" x="12" y="404">  $965.84          −$28.55</text>
-<text class="a" x="12" y="423">  $506.96          $430.33</text>
-<text class="a" x="12" y="442">  Not assigned to an app</text>
-<text class="a" x="12" y="461">  –                –</text>
-<text class="a" x="12" y="480">  $543.87          −$543.87</text>
-<text class="w" x="12" y="499">  …</text>
+<text class="t" x="12" y="157">● mia - 7 tool calls: setup_status,</text>
+<text class="t" x="12" y="176">  projects_list, catalog_list,</text>
+<text class="t" x="12" y="195">  catalog_describe, sql_query</text>
+<text class="a" x="12" y="233">● Revenue (before  Refunds</text>
+<text class="a" x="12" y="252">  refunds)</text>
+<text class="a" x="12" y="271">  Ad spend         Left</text>
+<text class="a" x="12" y="290">  ─────────────────────────────────</text>
+<text class="a" x="12" y="309">  Cedar Ritual</text>
+<text class="a" x="12" y="328">  $2,831.25        −$363.67</text>
+<text class="a" x="12" y="347">  $1,334.66        $1,132.92</text>
+<text class="a" x="12" y="366">  Mossy Riddle</text>
+<text class="a" x="12" y="385">  $2,644.07        −$185.91</text>
+<text class="a" x="12" y="404">  $2,202.70        $255.47</text>
+<text class="a" x="12" y="423">  Saffron Ladder</text>
+<text class="a" x="12" y="442">  $965.84          −$28.55</text>
+<text class="a" x="12" y="461">  $506.96          $430.33</text>
+<text class="a" x="12" y="480">  Not assigned to an app</text>
+<text class="a" x="12" y="499">  –                –</text>
+<text class="a" x="12" y="518">  $543.87          −$543.87</text>
 </g>
 <rect y="10" width="324" height="37" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h304a10 10 0 0 1 10 10v16h-324z" fill="#dcd9cf"/>

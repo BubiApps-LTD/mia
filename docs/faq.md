@@ -1,6 +1,6 @@
 # FAQ
 
-> Last updated: 2026-12-23 — P25.05 · Source: [philosophy](product/philosophy.md), [storage](data/storage.md), [open source](product/open-source.md), [ADR-0017](architecture/adr/0017-agpl-plus-cla.md), [demo story](research/public-readiness-2026-12/demo-story.md)
+> Last updated: 2026-12-25 — P25.39 (where the demo's known truths are; the throwaway demo link); 2026-12-23 — P25.05 · Source: [philosophy](product/philosophy.md), [storage](data/storage.md), [open source](product/open-source.md), [ADR-0017](architecture/adr/0017-agpl-plus-cla.md), [demo story](research/public-readiness-2026-12/demo-story.md)
 
 The project site's FAQ links here; each answer lives on this page once.
 
@@ -26,7 +26,15 @@ So that BubiApps can also offer MIA under a commercial licence later, for exampl
 
 ## What is in the demo data?
 
-Three fictional apps (Cedar Ritual, Saffron Ladder and Mossy Riddle) on iOS and Android, with a year of synthetic ad, store, subscription and analytics data, one sample repository and a few memory notes. Each demo question has a cause planted in the data and written down, so you can check your agent's answer. The wording of the answer changes from run to run. Try it in the [throwaway container](quickstart.md#throwaway-demo-after-the-first-release).
+Three fictional apps (Cedar Ritual, Saffron Ladder and Mossy Riddle) on iOS and Android, with a year of synthetic ad, store, subscription and analytics data, one sample repository and a few memory notes. Each demo question has a cause planted in the data and written down, so you can check your agent's answer. The wording of the answer changes from run to run. Try it in the [throwaway container](quickstart.md#throwaway-demo-today).
+
+The planted causes are in the known truths file `/data/exports/demo-known-truths.json` inside the container, written by the demo generator and never computed by MIA. Read it on the Docker host (in the throwaway container, use its name `mia-demo` in place of `mia`):
+
+```bash
+docker exec mia cat /data/exports/demo-known-truths.json
+```
+
+After a demo load, your agent's `setup_status` names the same file (`demo_known_truths`).
 
 ## Does it work without an agent?
 

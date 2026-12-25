@@ -158,28 +158,27 @@
 <text class="p" x="12" y="62">&gt; What should I change in Saffron</text>
 <text class="p" x="12" y="81">  Ladder's ads this week? This week</text>
 <text class="p" x="12" y="100">  is 2026-09-24 to 2026-09-30.</text>
-<text class="t" x="12" y="138">● mia - 11 tool calls: setup_statu…</text>
-<text class="a" x="12" y="176">● Pause both Android campaigns this</text>
-<text class="a" x="12" y="195">  week and leave the three iOS</text>
-<text class="a" x="12" y="214">  campaigns as they are. The</text>
-<text class="a" x="12" y="233">  Android paywall's main button has</text>
-<text class="a" x="12" y="252">  been doing nothing since mid-</text>
-<text class="a" x="12" y="271">  August, so Android ad money is</text>
-<text class="a" x="12" y="290">  buying installs that almost never</text>
-<text class="a" x="12" y="309">  turn into trials.</text>
-<text class="a" x="12" y="328">  </text>
-<text class="a" x="12" y="347">  The data was last pulled</text>
-<text class="a" x="12" y="366">  2026-10-01 00:00 UTC, and 24–30</text>
-<text class="a" x="12" y="385">  Sep is the last week it covers.</text>
-<text class="a" x="12" y="404">  Ad figures can still be revised</text>
-<text class="a" x="12" y="423">  for 28 days, so this week's</text>
-<text class="a" x="12" y="442">  numbers aren't final.</text>
-<text class="a" x="12" y="461">  </text>
-<text class="a" x="12" y="480">  ## 1. Pause the Android campaigns</text>
-<text class="a" x="12" y="499">  Google Ads "Saffron Ladder</text>
-<text class="a" x="12" y="518">  android eu"</text>
-<text class="a" x="12" y="537">    Spend 24–30 Sep: €51.49</text>
-<text class="w" x="12" y="556">  …</text>
+<text class="t" x="12" y="138">● mia - 11 tool calls:</text>
+<text class="t" x="12" y="157">  setup_status, project_resolve,</text>
+<text class="t" x="12" y="176">  project_overview, catalog_list,</text>
+<text class="t" x="12" y="195">  sql_query, memory_read</text>
+<text class="a" x="12" y="233">● Pause both Android campaigns this</text>
+<text class="a" x="12" y="252">  week and leave the three iOS</text>
+<text class="a" x="12" y="271">  campaigns as they are. The</text>
+<text class="a" x="12" y="290">  Android paywall's main button has</text>
+<text class="a" x="12" y="309">  been doing nothing since mid-</text>
+<text class="a" x="12" y="328">  August, so Android ad money is</text>
+<text class="a" x="12" y="347">  buying installs that almost never</text>
+<text class="a" x="12" y="366">  turn into trials.</text>
+<text class="a" x="12" y="385">  </text>
+<text class="a" x="12" y="404">  The data was last pulled</text>
+<text class="a" x="12" y="423">  2026-10-01 00:00 UTC, and 24–30</text>
+<text class="a" x="12" y="442">  Sep is the last week it covers.</text>
+<text class="a" x="12" y="461">  Ad figures can still be revised</text>
+<text class="a" x="12" y="480">  for 28 days, so this week's</text>
+<text class="a" x="12" y="499">  numbers aren't final.</text>
+<text class="a" x="12" y="518">  </text>
+<text class="a" x="12" y="537">  ## 1. Pause the Android campaigns</text>
 </g>
 <rect y="10" width="324" height="37" fill="#0b1220"/>
 <path d="M0 10a10 10 0 0 1 10-10h304a10 10 0 0 1 10 10v16h-324z" fill="#18233a"/>

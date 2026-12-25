@@ -1,6 +1,6 @@
 # Quick start
 
-> Last updated: 2026-12-25 — P24.95 (the throwaway demo banner names mia-demo); 2026-12-25 — P25.37 (new: let your agent suggest ad changes); 2026-12-25 — P25.28 (the Cursor, Gemini CLI and VS Code lines are generated only); 2026-12-25 — P25.27 (the trust boundary names both fixes: a scoped token and a shell kept from the Docker socket); 2026-12-25 — P25.25 (today's path builds `mia:local` and runs it on the key volume, no key file or `sudo`; the demo works on today's build); 2026-12-23 — P25.11 (`mia setup-token` prints the Cursor, Gemini CLI and VS Code lines); 2026-12-23 — P25.05 · Source: [deployment](operations/deployment.md#install-paths), [remote access](operations/remote-access.md), [MCP server](mcp/server.md#authentication), [threat model](security/threat-model.md#trust-boundary)
+> Last updated: 2026-12-25 — P25.39 (the key backup goes to the home folder); 2026-12-25 — P24.95 (the throwaway demo banner names mia-demo); 2026-12-25 — P25.37 (new: let your agent suggest ad changes); 2026-12-25 — P25.28 (the Cursor, Gemini CLI and VS Code lines are generated only); 2026-12-25 — P25.27 (the trust boundary names both fixes: a scoped token and a shell kept from the Docker socket); 2026-12-25 — P25.25 (today's path builds `mia:local` and runs it on the key volume, no key file or `sudo`; the demo works on today's build); 2026-12-23 — P25.11 (`mia setup-token` prints the Cursor, Gemini CLI and VS Code lines); 2026-12-23 — P25.05 · Source: [deployment](operations/deployment.md#install-paths), [remote access](operations/remote-access.md), [MCP server](mcp/server.md#authentication), [threat model](security/threat-model.md#trust-boundary)
 
 MIA is one container on your machine or server. It listens on `127.0.0.1:8790` only and needs Docker. This page is the short path; every option, the hardware and the failure cases are in [deployment](operations/deployment.md#install-paths).
 
@@ -23,8 +23,9 @@ docker logs mia
 Back up the key apart from the data; without it, saved keys cannot be opened:
 
 ```bash
-(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup \
-  && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)
+(umask 077 && touch ~/mia_master_key.backup \
+  && chmod 600 ~/mia_master_key.backup \
+  && docker exec mia cat /keys/mia_master_key > ~/mia_master_key.backup)
 ```
 
 ### Throwaway demo (today)

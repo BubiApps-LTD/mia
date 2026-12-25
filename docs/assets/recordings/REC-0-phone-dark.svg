@@ -131,21 +131,24 @@
 <text class="p" x="12" y="81">  the setup, then tell me which</text>
 <text class="p" x="12" y="100">  demo app earned the most in</text>
 <text class="p" x="12" y="119">  September 2026, in two lines.</text>
-<text class="t" x="12" y="157">● mia - 12 tool calls: setup_statu…</text>
-<text class="a" x="12" y="195">● Setup is finished: MIA marked the</text>
-<text class="a" x="12" y="214">  wizard complete at 07:19:21Z.</text>
-<text class="a" x="12" y="233">  </text>
-<text class="a" x="12" y="252">  Cedar Ritual earned the most in</text>
-<text class="a" x="12" y="271">  September 2026: about €10,144 net</text>
-<text class="a" x="12" y="290">  of refunds, just ahead of Mossy</text>
-<text class="a" x="12" y="309">  Riddle (€9,583) and well ahead of</text>
-<text class="a" x="12" y="328">  Saffron Ladder (€3,331).</text>
-<text class="a" x="12" y="347">  This is RevenueCat in-app revenue</text>
-<text class="a" x="12" y="366">  on UTC days, converted to euros</text>
-<text class="a" x="12" y="385">  at each day's ECB rate (weekends</text>
-<text class="a" x="12" y="404">  use the previous business day),</text>
-<text class="a" x="12" y="423">  with every customer read and no</text>
-<text class="a" x="12" y="442">  ad revenue source connected.</text>
+<text class="t" x="12" y="157">● mia - 12 tool calls:</text>
+<text class="t" x="12" y="176">  setup_status, setup_step,</text>
+<text class="t" x="12" y="195">  catalog_describe, projects_list,</text>
+<text class="t" x="12" y="214">  sql_query, catalog_list</text>
+<text class="a" x="12" y="252">● Setup is finished: MIA marked the</text>
+<text class="a" x="12" y="271">  wizard complete at 07:19:21Z.</text>
+<text class="a" x="12" y="290">  </text>
+<text class="a" x="12" y="309">  Cedar Ritual earned the most in</text>
+<text class="a" x="12" y="328">  September 2026: about €10,144 net</text>
+<text class="a" x="12" y="347">  of refunds, just ahead of Mossy</text>
+<text class="a" x="12" y="366">  Riddle (€9,583) and well ahead of</text>
+<text class="a" x="12" y="385">  Saffron Ladder (€3,331).</text>
+<text class="a" x="12" y="404">  This is RevenueCat in-app revenue</text>
+<text class="a" x="12" y="423">  on UTC days, converted to euros</text>
+<text class="a" x="12" y="442">  at each day's ECB rate (weekends</text>
+<text class="a" x="12" y="461">  use the previous business day),</text>
+<text class="a" x="12" y="480">  with every customer read and no</text>
+<text class="a" x="12" y="499">  ad revenue source connected.</text>
 </g>
 <rect y="10" width="324" height="37" fill="#0b1220"/>
 <path d="M0 10a10 10 0 0 1 10-10h304a10 10 0 0 1 10 10v16h-324z" fill="#18233a"/>

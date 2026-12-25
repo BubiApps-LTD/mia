@@ -97,26 +97,25 @@
 <g class="z">
 <text class="p" x="16" y="66">&gt; What should I change in Saffron Ladder's ads this week? This week is 2026-09-24 to</text>
 <text class="p" x="16" y="85">  2026-09-30.</text>
-<text class="t" x="16" y="123">● mia - 11 tool calls: setup_status, project_resolve, project_overview, catalog_list, sql_quer…</text>
-<text class="a" x="16" y="161">● Pause both Android campaigns this week and leave the three iOS campaigns as they are. The</text>
-<text class="a" x="16" y="180">  Android paywall's main button has been doing nothing since mid-August, so Android ad money is</text>
-<text class="a" x="16" y="199">  buying installs that almost never turn into trials.</text>
-<text class="a" x="16" y="218">  </text>
-<text class="a" x="16" y="237">  The data was last pulled 2026-10-01 00:00 UTC, and 24–30 Sep is the last week it covers. Ad</text>
-<text class="a" x="16" y="256">  figures can still be revised for 28 days, so this week's numbers aren't final.</text>
-<text class="a" x="16" y="275">  </text>
-<text class="a" x="16" y="294">  ## 1. Pause the Android campaigns</text>
-<text class="a" x="16" y="313">  │ Campaign                               │ Spend 24–30 Sep │ Installs the network claims │</text>
-<text class="a" x="16" y="332">  ├────────────────────────────────────────┼─────────────────┼─────────────────────────────┤</text>
-<text class="a" x="16" y="351">  │ Google Ads "Saffron Ladder android eu" │ €51.49          │ 170                         │</text>
-<text class="a" x="16" y="370">  │ Meta "Saffron Ladder android main"     │ $58.84          │ 190                         │</text>
-<text class="a" x="16" y="389">  </text>
-<text class="a" x="16" y="408">  On Google Play, free-trial starts for the annual plan fell from 129 (20 Jul–16 Aug) to 40 (24</text>
-<text class="a" x="16" y="427">  Aug–20 Sep). This week there were only 9, and that counts every source, not just ads.</text>
-<text class="a" x="16" y="446">  Monthly-plan purchases on Play held steady (16 vs 18), so people are still installing and</text>
-<text class="a" x="16" y="465">  reaching the paywall. The trial button is what broke.</text>
-<text class="a" x="16" y="484">  </text>
-<text class="w" x="16" y="503">  …</text>
+<text class="t" x="16" y="123">● mia - 11 tool calls: setup_status, project_resolve, project_overview, catalog_list,</text>
+<text class="t" x="16" y="142">  sql_query, memory_read</text>
+<text class="a" x="16" y="180">● Pause both Android campaigns this week and leave the three iOS campaigns as they are. The</text>
+<text class="a" x="16" y="199">  Android paywall's main button has been doing nothing since mid-August, so Android ad money is</text>
+<text class="a" x="16" y="218">  buying installs that almost never turn into trials.</text>
+<text class="a" x="16" y="237">  </text>
+<text class="a" x="16" y="256">  The data was last pulled 2026-10-01 00:00 UTC, and 24–30 Sep is the last week it covers. Ad</text>
+<text class="a" x="16" y="275">  figures can still be revised for 28 days, so this week's numbers aren't final.</text>
+<text class="a" x="16" y="294">  </text>
+<text class="a" x="16" y="313">  ## 1. Pause the Android campaigns</text>
+<text class="a" x="16" y="332">  │ Campaign                               │ Spend 24–30 Sep │ Installs the network claims │</text>
+<text class="a" x="16" y="351">  ├────────────────────────────────────────┼─────────────────┼─────────────────────────────┤</text>
+<text class="a" x="16" y="370">  │ Google Ads "Saffron Ladder android eu" │ €51.49          │ 170                         │</text>
+<text class="a" x="16" y="389">  │ Meta "Saffron Ladder android main"     │ $58.84          │ 190                         │</text>
+<text class="a" x="16" y="408">  </text>
+<text class="a" x="16" y="427">  On Google Play, free-trial starts for the annual plan fell from 129 (20 Jul–16 Aug) to 40 (24</text>
+<text class="a" x="16" y="446">  Aug–20 Sep). This week there were only 9, and that counts every source, not just ads.</text>
+<text class="a" x="16" y="465">  Monthly-plan purchases on Play held steady (16 vs 18), so people are still installing and</text>
+<text class="a" x="16" y="484">  reaching the paywall. The trial button is what broke.</text>
 </g>
 <rect y="10" width="838" height="41" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h818a10 10 0 0 1 10 10v16h-838z" fill="#dcd9cf"/>

@@ -724,7 +724,8 @@ def arrow_up(x, tip, cls, half=8, tall=14):
 
 
 def phone(cfg, theme):
-    """The phone file: the agent card first (the answer is the first thing a phone shows), then the MCP
+    """The phone file: the agent card first, its question and answer above the evidence (P25.39: the first
+    screen of a 390 x 844 phone shows both), then the MCP
     channel, the nameplate on your server, and every source named in text on a trunk into MIA (J-09)."""
     c = cfg['copy']
     size = dict(grp=28, chipt=28, tt=28, srv=28, bi=28, agl=28, agn=28, mcpt=28, q=36, rd=28, ev=28, evv=28,
@@ -755,11 +756,23 @@ def phone(cfg, theme):
     for i, ln in enumerate(note):
         card.append(doc.text(IX, y + i * 36, [(ln, '', False)], IW, 'rd'))
     y += len(note) * 36
+    # P25.39: the answer right under the question, above the evidence, so a 390 x 844 phone shows both on its
+    # first screen (the file is taller than the screen)
+    y += 4
+    fl = wrap(c['finding'], size['fd'], True, IW - 22)
+    fd = [f'<rect x="{IX}" y="{y + 4}" width="6" height="{len(fl) * 44 - 8}" rx="3" fill="{pal["brass"]}"/>']
+    for i, ln in enumerate(fl):
+        fd.append(doc.text(IX + 22, y + 34 + i * 44, [(ln, '', True)], IW - 22, 'fd'))
+    y += len(fl) * 44
+    nl = wrap(c['finding_note'], size['rd'], False, IW - 22) if c.get('finding_note') else []
+    for i, ln in enumerate(nl):
+        fd.append(doc.text(IX + 22, y + 30 + i * 36, [(ln, '', False)], IW - 22, 'rd'))
+    y += len(nl) * 36 + 8 * bool(nl) + 40
     rl = wrap(c['read_line'], size['rd'], False, IW)
     for i, ln in enumerate(rl):
         card.append(doc.text(IX, y + i * 36, [(ln, '', False)], IW, 'rd'))
     y += (len(rl) - 1) * 36 + 22
-    parts = []
+    parts = [('fd', ''.join(fd))]
     EH, EP, EL = 54, 62, 34  # EL: a label's second line (P25.31: a long label wraps; the row grows, type stays)
     for k, e in enumerate(c['evidence']):
         yy = y
@@ -776,17 +789,7 @@ def phone(cfg, theme):
               + doc.text(IX + IW - 12, yy + 37 + (eh - EH) / 2, [(value, '', True)], vbox, 'evv', anchor='end'))
         parts.append((f'e{k}', el))
         y += eh + EP - EH
-    y += 16
-    fl = wrap(c['finding'], size['fd'], True, IW - 22)
-    fd = [f'<rect x="{IX}" y="{y + 4}" width="6" height="{len(fl) * 44 - 8}" rx="3" fill="{pal["brass"]}"/>']
-    for i, ln in enumerate(fl):
-        fd.append(doc.text(IX + 22, y + 34 + i * 44, [(ln, '', True)], IW - 22, 'fd'))
-    y += len(fl) * 44
-    nl = wrap(c['finding_note'], size['rd'], False, IW - 22) if c.get('finding_note') else []
-    for i, ln in enumerate(nl):
-        fd.append(doc.text(IX + 22, y + 30 + i * 36, [(ln, '', False)], IW - 22, 'rd'))
-    parts.append(('fd', ''.join(fd)))
-    y += len(nl) * 36 + 8 * bool(nl) + 38
+    y += 38
     cls = wrap(c['close'], size['cl'], False, IW)
     cl = ''.join(doc.text(IX, y + i * 36, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls))
     parts.append(('cl', cl))

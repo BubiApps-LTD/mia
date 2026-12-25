@@ -787,6 +787,67 @@ def test_no_sandbox_line_without_demo_or_applied_card():
             assert 'demo sandbox' not in svg, layout
 
 
+def _still_of(name, layout, theme='light'):
+    rec = sr.recording(sr.REPO, name)
+    with open(os.path.join(sr.REPO, rec['transcript']), encoding='utf-8') as f:
+        t = json.load(f)
+    width, height, font, _, pad, cols = sr.LAYOUTS[layout]
+    top = sr.TOP + pad + font
+    rows = (height - pad - top) // sr.LINE_H + 1
+    _, seen = _reduced_view(sr.render(t, theme, layout))
+    inside = [text for y, text in sorted(seen) if top <= y <= height - pad]
+    assert len(inside) == len(seen), (name, layout, 'a line of the reduced-motion frame is off the card')
+    return t, inside, rows, cols
+
+
+def test_rec6_still_ends_on_the_answer_not_on_a_cut_line():
+    """P25.39: REC-6's final window frame ended on a dim "…" line under the weekly table with a third of the card
+    empty. The still now ends on whole blocks of the answer (its table and the bullets that fit), never on "…"."""
+    for layout in sr.LAYOUTS:
+        for theme in ('dark', 'light'):
+            _, inside, rows, cols = _still_of('REC-6', layout, theme)
+            assert all(x.strip() != '…' for x in inside), (layout, theme, inside[-3:])
+            assert all(len(x) <= cols for x in inside), (layout, [x for x in inside if len(x) > cols])
+            assert '$430.33' in ' '.join(inside), (layout, inside)
+    _, window, rows, _ = _still_of('REC-6', 'window')
+    joined = ' '.join(' '.join(window).split())
+    for bullet in ('Mossy Riddle has the thinnest margin.', 'Cedar Ritual has the most refunds',
+                   "$544 of spend isn't linked to any app yet."):
+        assert bullet in joined, (bullet, window)  # the room under the table holds the bullets that fit
+    assert window[-1].endswith('if you like.'), window[-2:]  # the last line closes a sentence
+
+
+def test_rec4_still_names_every_tool_whole():
+    """P25.39: REC-4's still cut its tool summary at "sql_quer…". The summary wraps inside the card and names
+    each tool the turn called whole."""
+    for layout in sr.LAYOUTS:
+        t, inside, rows, cols = _still_of('REC-4', layout)
+        start = max(i for i, s in enumerate(t['steps']) if s['kind'] == 'prompt')
+        names = list(dict.fromkeys(s['name'] for s in t['steps'][start:] if s['kind'] == 'tool'))
+        first = next(i for i, x in enumerate(inside) if x.startswith('● mia - '))
+        end = next(i for i in range(first + 1, len(inside)) if not inside[i].startswith('  '))
+        summary = ' '.join(x.strip() for x in inside[first:end])
+        assert '…' not in summary, (layout, summary)
+        listed = summary.split(': ', 1)[1].split(', ')
+        assert listed == names, (layout, listed, names)
+        assert all(len(x) <= cols for x in inside), (layout, [x for x in inside if len(x) > cols])
+
+
+def test_a_still_fills_its_room_with_whole_answer_blocks():
+    """P25.39: an answer longer than the frame shows as many of its whole paragraphs and bullets as fit, and no dim
+    "…" line; a bullet that does not fit whole is left out, not cut."""
+    answer = ('First paragraph of the answer.\n\n- Bullet one is short.\n- Bullet two is short too.\n'
+              '- Bullet three runs long: ' + 'word ' * 40 + 'end.\n\nClosing paragraph.')
+    t = {'steps': [{'t': 0.0, 'kind': 'prompt', 'text': 'What changed?'},
+                   {'t': 1.0, 'kind': 'tool', 'name': 'sql_query', 'args': 'prj-x'},
+                   {'t': 2.0, 'kind': 'text', 'text': answer}]}
+    cols = 40
+    rows = 10  # prompt, blank, call, blank: six rows for the answer
+    frame = sr.still_lines(t, cols, rows)
+    assert [x for _, x in frame[4:]] == ['● First paragraph of the answer.', '  ', '  - Bullet one is short.',
+                                         '  - Bullet two is short too.'], frame
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

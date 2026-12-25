@@ -1,6 +1,6 @@
 # Why did revenue drop? Two recorded investigations
 
-> Last updated: 2026-12-25 — P25.32 · Source: the recorded sessions REC-1 and REC-2 ([REC-1 transcript](../assets/recordings/REC-1.json), [REC-2 transcript](../assets/recordings/REC-2.json), [manifest](../assets/media.json))
+> Last updated: 2026-12-25 — P25.39 (where the demo's known truths are); 2026-12-25 — P25.32 · Source: the recorded sessions REC-1 and REC-2 ([REC-1 transcript](../assets/recordings/REC-1.json), [REC-2 transcript](../assets/recordings/REC-2.json), [manifest](../assets/media.json))
 
 One question, asked in Claude Code and answered from MIA's demo data: revenue, installs, trials, store releases, analytics and the app's code, joined by the agent. This page holds REC-1 and REC-2 in full. REC-1 is the short session the README picture comes from; REC-2 is the longer investigation of the same question. MIA served the rows with their provenance; every figure below was computed by the agent, not by MIA.
 
@@ -38,6 +38,7 @@ The answer, as recorded:
 - **Client (both sessions):** Claude Code 2.1.354, model `claude-opus-5-5`, connected with the header helper (`docker exec mia agent-header`); no token was copied.
 - **Data:** MIA's demo data (three fictional apps), pinned to end on 2026-09-30, so September is the newest full month. A fresh demo ends the day before you load it, so its months and counts differ; to get this window, have your agent load the demo with `end` set to 2026-09-30 (`mia demo --end 2026-09-30`). Nothing in it is real.
 - **Human steps:** none in either session.
+- **Known truths:** the planted cause behind this question is written down in `/data/exports/demo-known-truths.json` inside the container, by the demo generator, never by MIA. Check an answer against it with `docker exec mia cat /data/exports/demo-known-truths.json` (the throwaway container: `mia-demo` in place of `mia`); after a demo load `setup_status` names the same file (`demo_known_truths`).
 
 ## The longer investigation (REC-2)
 

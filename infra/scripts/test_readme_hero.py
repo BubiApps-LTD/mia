@@ -551,6 +551,38 @@ def test_the_repository_hero_passes_and_is_fresh():
     assert 'readme_hero' in verify, 'K1 routes the generator to media:check'
 
 
+
+def _text_rows(svg):
+    """(y, text) of every <text> in an SVG, its tspans joined."""
+    import html as h
+    return [(float(y), h.unescape(re.sub(r'<[^>]+>', '', body)))
+            for y, body in re.findall(r'<text x="[^"]*" y="([^"]+)"[^>]*>(.*?)</text>', svg, re.S)]
+
+
+def test_phone_shows_the_question_and_the_answer_on_the_first_screen():
+    """P25.39: the phone hero is taller than a 390 x 844 screen and put the cause below the five evidence rows. The
+    question and the answer (the cause and its note) now come first, above the evidence, inside the top half of
+    a 390 x 844 screen at the width the phone file is shown."""
+    cfg = rh.load(REPO)
+    c = cfg['copy']
+    for variant in ('phone-dark', 'phone-light'):
+        svg = BUILT[rh.FILES[variant]]
+        width = float(re.search(r'<svg[^>]*width="([\d.]+)"', svg).group(1))
+        rows = _text_rows(svg)
+        joined = lambda ys: ' '.join(t for _, t in ys)  # noqa: E731
+
+        def last_y(text):
+            words = text.split()
+            hits = [y for y, t in rows if t.strip() and t.strip() in text]
+            assert hits and all(w in joined(rows) for w in words), (variant, text)
+            return max(hits)
+
+        question = min(y for y, t in rows if t.strip() and t.strip() in c['question'])
+        answer = max(last_y(c['finding']), last_y(c['finding_note']))
+        evidence = min(y for y, t in rows if c['evidence'][0]['label'].startswith(t.strip()) and t.strip())
+        assert question < answer < evidence, (variant, question, answer, evidence)
+        assert answer * 390 / width <= 844 / 2, (variant, answer * 390 / width)
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

@@ -50,6 +50,7 @@ from mcp.types import InputRequiredResult, ToolAnnotations
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 
+from mia.demo.generator import TRUTHS_FILE
 from mia.demo.window import DemoWindowError, parse_end
 from mia.manage.setup import (
     ALIASES_MAX,
@@ -153,6 +154,16 @@ class SetupStatusResult(BaseModel):
     panel_url: str = Field(
         description="Where the human opens a panel_page: the public URL when set, else this server's "
         "loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel."
+    )
+    demo_known_truths: str | None = Field(
+        default=None,
+        description=(
+            "After a done demo load: the path, on the MIA server, of the file where the demo's planted "
+            "causes are written down (seeded by the generator, never computed by MIA), so the human can "
+            "check an agent's answer; on the Docker host they read it with `docker exec mia cat` and this "
+            "path (the container's own name in place of mia). Null before the demo load is done and on the "
+            "connect path."
+        ),
     )
 
 
@@ -268,6 +279,14 @@ def _checklist(engine: Engine, state: SetupState) -> list[ChecklistEntry]:
     return entries
 
 
+def _known_truths(state: SetupState, loader: DemoLoader) -> str | None:
+    """The demo's known truths file once a demo load is done and the file exists (P25.39), else ``None``."""
+    if state.mode != "demo" or state.demo.status != "done":
+        return None
+    path = loader.folder / TRUTHS_FILE
+    return str(path) if path.is_file() else None
+
+
 class SetupToolService:
     """Scope and token checks around the shared wizard steps (``mia.manage.setup``)."""
 
@@ -293,7 +312,7 @@ class SetupToolService:
             raise ReadError("MIA is starting; try again in a moment")
         return engine, key, loader
 
-    def _result(self, engine: Engine, state: SetupState) -> SetupStatusResult:
+    def _result(self, engine: Engine, state: SetupState, loader: DemoLoader) -> SetupStatusResult:
         auth = admin_auth(engine)
         at = self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         return SetupStatusResult(
@@ -307,11 +326,12 @@ class SetupToolService:
             steps=_steps(state, auth.password_set),
             checklist=_checklist(engine, state),
             panel_url=escape(page_origin(engine)),
+            demo_known_truths=_known_truths(state, loader),
         )
 
     def status(self, caller: Caller) -> SetupStatusResult:
         engine, key, loader = self._open(caller, READ_SCOPE, SETUP_STATUS)
-        return self._result(engine, setup_state(engine, key, loader))
+        return self._result(engine, setup_state(engine, key, loader), loader)
 
     def step(
         self,
@@ -342,7 +362,7 @@ class SetupToolService:
                 raise ReadError("step must be mode, first_project or complete")
         except SetupError as exc:
             raise ReadError(exc.message) from None
-        return self._result(engine, state)
+        return self._result(engine, state, loader)
 
     # --- setup_admin_link (P16.15) -------------------------------------------------------------------------
 

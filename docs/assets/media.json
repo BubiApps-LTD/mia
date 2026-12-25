@@ -493,7 +493,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:aa94aa17dc126a5d43e625593d4f34e1c4c79c2b259889554929e474b1973d54",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:fd9145cfee0be8db352c2b12bd2a2992c2a2898ffc0d6845cc29689485a13545",
+    "panel/src/**/*.tsx": "sha256:c96f6aa6ffecba8235bc869370e6dbc40d435c8d236587ae995196360e451720",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -520,7 +520,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:aa94aa17dc126a5d43e625593d4f34e1c4c79c2b259889554929e474b1973d54",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:fd9145cfee0be8db352c2b12bd2a2992c2a2898ffc0d6845cc29689485a13545",
+    "panel/src/**/*.tsx": "sha256:c96f6aa6ffecba8235bc869370e6dbc40d435c8d236587ae995196360e451720",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -547,7 +547,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:aa94aa17dc126a5d43e625593d4f34e1c4c79c2b259889554929e474b1973d54",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:fd9145cfee0be8db352c2b12bd2a2992c2a2898ffc0d6845cc29689485a13545",
+    "panel/src/**/*.tsx": "sha256:c96f6aa6ffecba8235bc869370e6dbc40d435c8d236587ae995196360e451720",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",

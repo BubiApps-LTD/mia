@@ -107,24 +107,24 @@
 <text class="p" x="12" y="119">  in at most six short lines, down</text>
 <text class="p" x="12" y="138">  to the release and the pull</text>
 <text class="p" x="12" y="157">  request behind it.</text>
-<text class="t" x="12" y="195">● mia - 14 tool calls: project_res…</text>
-<text class="a" x="12" y="233">● Saffron Ladder's revenue fell</text>
-<text class="a" x="12" y="252">  26%, from €3,290 in July to</text>
-<text class="a" x="12" y="271">  €2,446 in September. Cedar Ritual</text>
-<text class="a" x="12" y="290">  dropped 2% and Mossy Riddle 20%;</text>
-<text class="a" x="12" y="309">  nearly all of Saffron's loss is</text>
-<text class="a" x="12" y="328">  on Android.</text>
-<text class="a" x="12" y="347">  Google Play revenue fell 59%</text>
-<text class="a" x="12" y="366">  (€1,127 → €466) and trial starts</text>
-<text class="a" x="12" y="385">  fell 69% (141 → 44). iOS slipped</text>
-<text class="a" x="12" y="404">  only 8% and kept about 60 trials</text>
-<text class="a" x="12" y="423">  a week.</text>
-<text class="a" x="12" y="442">  The Android drop began the week</text>
-<text class="a" x="12" y="461">  of Aug 17. That matches Play</text>
-<text class="a" x="12" y="480">  release 4.12.0: 20% of users got</text>
-<text class="a" x="12" y="499">  it Aug 18 and everyone by Aug 21.</text>
-<text class="a" x="12" y="518">  iOS 4.12.0, live Aug 17, saw no</text>
-<text class="a" x="12" y="537">  drop.</text>
+<text class="t" x="12" y="195">● mia - 14 tool calls:</text>
+<text class="t" x="12" y="214">  project_resolve, projects_list,</text>
+<text class="t" x="12" y="233">  project_overview,</text>
+<text class="t" x="12" y="252">  catalog_describe, sql_query,</text>
+<text class="t" x="12" y="271">  catalog_list, repo_log,</text>
+<text class="t" x="12" y="290">  repo_read, repo_search</text>
+<text class="a" x="12" y="328">● Saffron Ladder's revenue fell</text>
+<text class="a" x="12" y="347">  26%, from €3,290 in July to</text>
+<text class="a" x="12" y="366">  €2,446 in September. Cedar Ritual</text>
+<text class="a" x="12" y="385">  dropped 2% and Mossy Riddle 20%;</text>
+<text class="a" x="12" y="404">  nearly all of Saffron's loss is</text>
+<text class="a" x="12" y="423">  on Android.</text>
+<text class="a" x="12" y="442">  Google Play revenue fell 59%</text>
+<text class="a" x="12" y="461">  (€1,127 → €466) and trial starts</text>
+<text class="a" x="12" y="480">  fell 69% (141 → 44). iOS slipped</text>
+<text class="a" x="12" y="499">  only 8% and kept about 60 trials</text>
+<text class="a" x="12" y="518">  a week.</text>
+<text class="a" x="12" y="537">  The Android drop began the week</text>
 <text class="w" x="12" y="556">  …</text>
 </g>
 <rect y="10" width="324" height="37" fill="#f6f5f0"/>

@@ -395,8 +395,9 @@ STILL_CALLS = 6  # the reduced-motion frame lists up to this many tool calls one
 def still_lines(transcript, cols, rows):
     """(css class, text) of the reduced-motion frame of a session longer than the window: its last turn in one
     frame, at the same type size: the prompt, the MIA tool calls (one per line, or one summary line when
-    there are more than STILL_CALLS) and the answer (or the approval card), cut with a dim "…" line when it
-    does not fit."""
+    there are more than STILL_CALLS, wrapped and never cut) and the answer (or the approval card). An answer that
+    does not fit shows as many of its whole blocks as fit (P25.39), else its opening table whole (P25.13), and
+    only an answer whose first block alone overflows is cut with a dim "…" line."""
     steps = transcript['steps']
     start = max((i for i, s in enumerate(steps) if s['kind'] == 'prompt'), default=0)
     turn = steps[start:]
@@ -409,8 +410,11 @@ def still_lines(transcript, cols, rows):
     if len(calls) <= STILL_CALLS:
         head += [('t', _cut(f"● mia - {s['name']} ({s['args']})", cols)) for s in calls]
     else:
+        # wrapped inside the frame, never cut (P25.39: REC-4's line ended at "sql_quer…")
         names = list(dict.fromkeys(s['name'] for s in calls))
-        head.append(('t', _cut(f"● mia - {len(calls)} tool calls: {', '.join(names)}", cols)))
+        summary = textwrap.wrap(f"● mia - {len(calls)} tool calls: {', '.join(names)}", cols,
+                                subsequent_indent='  ', break_long_words=False, break_on_hyphens=False)
+        head += [('t', x) for x in summary]
     last = next((s for s in reversed(turn) if s['kind'] in ('text', 'card')), None)
     body = []
     if last is not None and last['kind'] == 'card':
@@ -423,16 +427,79 @@ def still_lines(transcript, cols, rows):
         head.append(('n', ''))
     room = rows - len(head)
     if len(body) > room and last['kind'] == 'text':
-        body = _still_table(last['text'], cols, room) or body
+        body = _still_blocks(last['text'], cols, room) or _still_table(last['text'], cols, room) or body
     if len(body) > room:
         body = body[:max(room - 1, 0)] + [('w', '  …')]
     return (head + body)[:rows]
 
 
+def _blocks(lines):
+    """The answer's blocks as runs of source lines: a paragraph, one bullet (with its wrapped lines) or a table;
+    each blank line between two blocks stays with the block after it, and a lead-in ending with ":" stays with
+    the block after it."""
+    blocks, cur, kind = [], [], None
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped:
+            if cur:
+                blocks.append(cur)
+            cur, kind = [raw], None
+            continue
+        now = 'table' if stripped.startswith('|') else 'bullet' if re.match(r'[-*] ', stripped) else 'text'
+        starts = kind is not None and (now != kind if 'table' in (now, kind) else now == 'bullet')
+        if starts:
+            blocks.append(cur)
+            cur = []
+        cur.append(raw)
+        kind = now if kind is None or starts or now == 'table' else kind
+    if cur and any(x.strip() for x in cur):
+        blocks.append(cur)
+    # a lead-in that ends with ":" (a bold "What these numbers cover:") is shown only with the block it opens
+    merged = []
+    for b in blocks:
+        text = [x for x in (merged[-1] if merged else []) if x.strip()]
+        if text and _clean(text[-1]).rstrip().endswith(':'):
+            merged[-1] = merged[-1] + b
+        else:
+            merged.append(b)
+    return merged
+
+
+def _still_blocks(text, cols, room):
+    """The answer of a still frame that does not fit (P25.39): its first blocks, as many whole ones as fit, so the
+    frame ends on the answer, not on a cut line. Blocks after an opening table follow the table in the form
+    _still_table picks. None when not even the first block fits."""
+    blocks = _blocks(text.splitlines())
+    if any(len(_cells([x for x in b if x.strip()])) < 2 for b in blocks if any(x.lstrip().startswith('|') for x in b)):
+        return None  # a table without data rows (P25.17): the answer's text, cut, is the frame
+    best, fit = None, 0
+    for k in range(1, len(blocks) + 1):
+        shown = _answer_lines('\n'.join(x for b in blocks[:k] for x in b), cols)
+        if len(shown) > room:
+            break
+        best, fit = shown, k
+    opening = next((i for i, b in enumerate(blocks) if any(x.lstrip().startswith('|') for x in b)), None)
+    table = _still_table(text, cols, room) if opening is not None and fit <= opening else None
+    if table is None and best is None:
+        return None
+    if table is not None:  # an opening table is never left out for the paragraph before it (P25.13)
+        lines = text.splitlines()
+        first = next(i for i, x in enumerate(lines) if x.lstrip().startswith('|'))
+        end = next((i for i in range(first, len(lines)) if not lines[i].lstrip().startswith('|')), len(lines))
+        best = [x[2:] for _, x in table]
+        for b in _blocks(lines[end:]):
+            more = _answer_lines('\n'.join(b), cols)
+            if len(best) + len(more) > room:
+                break
+            best += more
+    return [('a', ('● ' if i == 0 else '  ') + x) for i, x in enumerate(best)]
+
+
 def _still_table(text, cols, room):
     """The answer of a still frame that does not fit but opens with a table (P25.13): that table whole, after the
-    paragraph before it when that fits too, in the table's usual form or else its compact grid, then a dim "…" line
-    for what is left out. None when even the grid does not fit, or when the table has no data rows."""
+    paragraph before it when that fits too, in the table's usual form or else its compact grid (P25.39: no dim
+    "…" line after it; _still_blocks adds the whole blocks that still fit). None when even the grid does not
+    fit, or when the table has no data rows."""
     lines = text.splitlines()
     first = next((i for i, x in enumerate(lines) if x.lstrip().startswith('|')), None)
     # only a table that is the answer's head: at its start or right after its first paragraph (REC-6's
@@ -447,8 +514,8 @@ def _still_table(text, cols, room):
         return None  # a table without data rows (P25.17): the answer's text, cut, is the frame
     lead = before + [''] if before else []
     for shown in (lead + _table(table, cols - 2), lead + _grid(table, cols - 2), _grid(table, cols - 2)):
-        if len(shown) + 1 <= room:
-            return [('a', ('● ' if i == 0 else '  ') + x) for i, x in enumerate(shown)] + [('w', '  …')]
+        if len(shown) <= room:
+            return [('a', ('● ' if i == 0 else '  ') + x) for i, x in enumerate(shown)]
     return None
 
 

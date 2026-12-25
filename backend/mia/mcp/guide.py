@@ -99,7 +99,9 @@ STEP_TEXT: Final = {
     "demo_load": (
         "Load the demo data set (demo mode); it runs in the background. setup_status then names the dates "
         "it covers (state.demo.window_start to window_end); ask about days inside that window. Once it is "
-        "done, state.starter_questions lists questions to offer, each with the token it needs."
+        "done, state.starter_questions lists questions to offer, each with the token it needs, and "
+        "demo_known_truths names the file where the demo's planted causes are written down, so the human can "
+        "check your answer."
     ),
     "first_project": "Create the first project (connect mode).",
     "complete": "Finish the wizard.",

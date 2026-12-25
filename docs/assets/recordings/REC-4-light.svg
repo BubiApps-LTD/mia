@@ -77,15 +77,17 @@
 <g class="z">
 <text class="p" x="16" y="66">&gt; Which Mossy Riddle campaign should I pause? Look at the ninety days to 2026-09-30. If one</text>
 <text class="p" x="16" y="85">  clearly should be paused, propose pausing it and send me MIA's review page for it.</text>
-<text class="t" x="16" y="123">● mia - 18 tool calls: project_resolve, setup_status, project_overview, catalog_list, sql_quer…</text>
-<text class="c" x="16" y="161">┌─────────────────────────────────────────────────────┐</text>
-<text class="c" x="16" y="180">│ MIA · Review · Mossy Riddle                         │</text>
-<text class="c" x="16" y="199">│ tiktok_ads: set_status campaign/1675261267476625535 │</text>
-<text class="c" x="16" y="218">│ status: ENABLE → DISABLE                            │</text>
-<text class="c" x="16" y="237">│ Approve (password asked again)                      │</text>
-<text class="c" x="16" y="256">│ Approved · applied                                  │</text>
-<text class="c" x="16" y="275">└─────────────────────────────────────────────────────┘</text>
-<text class="u" x="16" y="294">demo sandbox: nothing was sent to TikTok Ads</text>
+<text class="t" x="16" y="123">● mia - 18 tool calls: project_resolve, setup_status, project_overview, catalog_list,</text>
+<text class="t" x="16" y="142">  sql_query, catalog_describe, live_entity_get, actions_capabilities, actions_propose,</text>
+<text class="t" x="16" y="161">  actions_review_link</text>
+<text class="c" x="16" y="199">┌─────────────────────────────────────────────────────┐</text>
+<text class="c" x="16" y="218">│ MIA · Review · Mossy Riddle                         │</text>
+<text class="c" x="16" y="237">│ tiktok_ads: set_status campaign/1675261267476625535 │</text>
+<text class="c" x="16" y="256">│ status: ENABLE → DISABLE                            │</text>
+<text class="c" x="16" y="275">│ Approve (password asked again)                      │</text>
+<text class="c" x="16" y="294">│ Approved · applied                                  │</text>
+<text class="c" x="16" y="313">└─────────────────────────────────────────────────────┘</text>
+<text class="u" x="16" y="332">demo sandbox: nothing was sent to TikTok Ads</text>
 </g>
 <rect y="10" width="838" height="41" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h818a10 10 0 0 1 10 10v16h-838z" fill="#dcd9cf"/>

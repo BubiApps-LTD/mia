@@ -174,25 +174,22 @@
 <text class="p" x="16" y="66">&gt; Why is Saffron Ladder earning less than my other apps? Compare July with September 2026 and</text>
 <text class="p" x="16" y="85">  walk me through the evidence: revenue, installs, trials, the store release, analytics and the</text>
 <text class="p" x="16" y="104">  code.</text>
-<text class="t" x="16" y="142">● mia - 22 tool calls: setup_status, project_resolve, project_overview, catalog_list, sql_quer…</text>
-<text class="a" x="16" y="180">● Saffron Ladder has two problems, and the second one is a bug you can fix.</text>
-<text class="a" x="16" y="199">  </text>
-<text class="a" x="16" y="218">  1. It has always earned less per install. Even in July, before anything broke, it made about</text>
-<text class="a" x="16" y="237">  €0.87 per install. Cedar Ritual made €1.89 and Mossy Riddle €2.18. Installs are similar</text>
-<text class="a" x="16" y="256">  across the three apps; Saffron's trial-first model just brings in less money per user.</text>
-<text class="a" x="16" y="275">  2. Since mid-August, Android users can't start the free trial. Release 4.12.0 broke the trial</text>
-<text class="a" x="16" y="294">  button on Android. That accounts for about 92% of Saffron's drop from July to September.</text>
-<text class="a" x="16" y="313">  </text>
-<text class="a" x="16" y="332">  Data note: this is MIA's demo data set. The last pull was 1 Oct 2026, so September is the</text>
-<text class="a" x="16" y="351">  newest full month and nothing after it is visible. RevenueCat coverage is complete (all 5,185</text>
-<text class="a" x="16" y="370">  customers read). Amounts are in EUR, converted from each purchase's currency at the ECB rate</text>
-<text class="a" x="16" y="389">  on the event day.</text>
-<text class="a" x="16" y="408">  </text>
-<text class="a" x="16" y="427">  ## Revenue (RevenueCat, net of refunds)</text>
-<text class="a" x="16" y="446">  </text>
-<text class="a" x="16" y="465">  │                │ Jul     │ Aug     │ Sep     │ Jul→Sep │</text>
-<text class="a" x="16" y="484">  ├────────────────┼─────────┼─────────┼─────────┼─────────┤</text>
-<text class="w" x="16" y="503">  …</text>
+<text class="t" x="16" y="142">● mia - 22 tool calls: setup_status, project_resolve, project_overview, catalog_list,</text>
+<text class="t" x="16" y="161">  sql_query, sync_status, repo_log, repo_read</text>
+<text class="a" x="16" y="199">● Saffron Ladder has two problems, and the second one is a bug you can fix.</text>
+<text class="a" x="16" y="218">  </text>
+<text class="a" x="16" y="237">  1. It has always earned less per install. Even in July, before anything broke, it made about</text>
+<text class="a" x="16" y="256">  €0.87 per install. Cedar Ritual made €1.89 and Mossy Riddle €2.18. Installs are similar</text>
+<text class="a" x="16" y="275">  across the three apps; Saffron's trial-first model just brings in less money per user.</text>
+<text class="a" x="16" y="294">  2. Since mid-August, Android users can't start the free trial. Release 4.12.0 broke the trial</text>
+<text class="a" x="16" y="313">  button on Android. That accounts for about 92% of Saffron's drop from July to September.</text>
+<text class="a" x="16" y="332">  </text>
+<text class="a" x="16" y="351">  Data note: this is MIA's demo data set. The last pull was 1 Oct 2026, so September is the</text>
+<text class="a" x="16" y="370">  newest full month and nothing after it is visible. RevenueCat coverage is complete (all 5,185</text>
+<text class="a" x="16" y="389">  customers read). Amounts are in EUR, converted from each purchase's currency at the ECB rate</text>
+<text class="a" x="16" y="408">  on the event day.</text>
+<text class="a" x="16" y="427">  </text>
+<text class="a" x="16" y="446">  ## Revenue (RevenueCat, net of refunds)</text>
 </g>
 <rect y="10" width="838" height="41" fill="#0b1220"/>
 <path d="M0 10a10 10 0 0 1 10-10h818a10 10 0 0 1 10 10v16h-838z" fill="#18233a"/>

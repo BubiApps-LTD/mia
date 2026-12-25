@@ -142,7 +142,6 @@
 <text class="a" x="16" y="446">  - MIA only checks once a day, so approval came at some point in the 24 hours before that.</text>
 <text class="a" x="16" y="465">    Apple doesn't say when a version goes live.</text>
 <text class="a" x="16" y="484">  - Android didn't change: 3.7.1 (30701) has been in production since 27 August.</text>
-<text class="w" x="16" y="503">  …</text>
 </g>
 <rect y="10" width="838" height="41" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h818a10 10 0 0 1 10 10v16h-838z" fill="#dcd9cf"/>

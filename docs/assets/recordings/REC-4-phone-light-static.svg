@@ -90,16 +90,23 @@
 <text class="p" x="12" y="119">  clearly should be paused, propose</text>
 <text class="p" x="12" y="138">  pausing it and send me MIA's</text>
 <text class="p" x="12" y="157">  review page for it.</text>
-<text class="t" x="12" y="195">● mia - 18 tool calls: project_res…</text>
-<text class="c" x="12" y="233">┌─────────────────────────────────┐</text>
-<text class="c" x="12" y="252">│ MIA · Review · Mossy Riddle     │</text>
-<text class="c" x="12" y="271">│ tiktok_ads: set_status campaig… │</text>
-<text class="c" x="12" y="290">│ status: ENABLE → DISABLE        │</text>
-<text class="c" x="12" y="309">│ Approve (password asked again)  │</text>
-<text class="c" x="12" y="328">│ Approved · applied              │</text>
-<text class="c" x="12" y="347">└─────────────────────────────────┘</text>
-<text class="u" x="12" y="366">demo sandbox: nothing was sent to</text>
-<text class="u" x="12" y="385">TikTok Ads</text>
+<text class="t" x="12" y="195">● mia - 18 tool calls:</text>
+<text class="t" x="12" y="214">  project_resolve, setup_status,</text>
+<text class="t" x="12" y="233">  project_overview, catalog_list,</text>
+<text class="t" x="12" y="252">  sql_query, catalog_describe,</text>
+<text class="t" x="12" y="271">  live_entity_get,</text>
+<text class="t" x="12" y="290">  actions_capabilities,</text>
+<text class="t" x="12" y="309">  actions_propose,</text>
+<text class="t" x="12" y="328">  actions_review_link</text>
+<text class="c" x="12" y="366">┌─────────────────────────────────┐</text>
+<text class="c" x="12" y="385">│ MIA · Review · Mossy Riddle     │</text>
+<text class="c" x="12" y="404">│ tiktok_ads: set_status campaig… │</text>
+<text class="c" x="12" y="423">│ status: ENABLE → DISABLE        │</text>
+<text class="c" x="12" y="442">│ Approve (password asked again)  │</text>
+<text class="c" x="12" y="461">│ Approved · applied              │</text>
+<text class="c" x="12" y="480">└─────────────────────────────────┘</text>
+<text class="u" x="12" y="499">demo sandbox: nothing was sent to</text>
+<text class="u" x="12" y="518">TikTok Ads</text>
 </g>
 <rect y="10" width="324" height="37" fill="#f6f5f0"/>
 <path d="M0 10a10 10 0 0 1 10-10h304a10 10 0 0 1 10 10v16h-324z" fill="#dcd9cf"/>

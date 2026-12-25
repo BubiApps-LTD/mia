@@ -78,7 +78,14 @@
 <text class="a" x="16" y="275">  │ Mossy Riddle           │ $2,644.07                │ −$185.91 │ $2,202.70 │ $255.47   │</text>
 <text class="a" x="16" y="294">  │ Saffron Ladder         │ $965.84                  │ −$28.55  │ $506.96   │ $430.33   │</text>
 <text class="a" x="16" y="313">  │ Not assigned to an app │ –                        │ –        │ $543.87   │ −$543.87  │</text>
-<text class="w" x="16" y="332">  …</text>
+<text class="a" x="16" y="332">  </text>
+<text class="a" x="16" y="351">  - Mossy Riddle has the thinnest margin. Ad spend takes about 90% of its revenue after</text>
+<text class="a" x="16" y="370">    refunds. TikTok is its biggest channel at $845, ahead of Apple Ads at $557.</text>
+<text class="a" x="16" y="389">  - Cedar Ritual has the most refunds at 12.8% of revenue. Mossy Riddle is at 7% and Saffron</text>
+<text class="a" x="16" y="408">    Ladder at 3%.</text>
+<text class="a" x="16" y="427">  - $544 of spend isn't linked to any app yet. It comes from Google Ads ($278) and Meta ($266)</text>
+<text class="a" x="16" y="446">    campaigns. If it belongs to one of these apps, that app's "Left" figure is overstated by</text>
+<text class="a" x="16" y="465">    that amount. I can show you the campaigns and link them to the right apps if you like.</text>
 </g>
 <rect y="10" width="838" height="41" fill="#0b1220"/>
 <path d="M0 10a10 10 0 0 1 10-10h818a10 10 0 0 1 10 10v16h-838z" fill="#18233a"/>

@@ -26806,6 +26806,7 @@ None.
 | `steps` | array of SetupStepInfo | The wizard steps in order, with who does each one. |
 | `checklist` | array of ChecklistEntry | The panel's 'Finish setting up' list. |
 | `panel_url` | string | Where the human opens a panel_page: the public URL when set, else this server's loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel. |
+| `demo_known_truths` | string | After a done demo load: the path, on the MIA server, of the file where the demo's planted causes are written down (seeded by the generator, never computed by MIA), so the human can check an agent's answer; on the Docker host they read it with `docker exec mia cat` and this path (the container's own name in place of mia). Null before the demo load is done and on the connect path. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -27209,6 +27210,19 @@ None.
         "description": "Where the human opens a panel_page: the public URL when set, else this server's loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel.",
         "title": "Panel Url",
         "type": "string"
+      },
+      "demo_known_truths": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "After a done demo load: the path, on the MIA server, of the file where the demo's planted causes are written down (seeded by the generator, never computed by MIA), so the human can check an agent's answer; on the Docker host they read it with `docker exec mia cat` and this path (the container's own name in place of mia). Null before the demo load is done and on the connect path.",
+        "title": "Demo Known Truths"
       }
     },
     "required": [
@@ -27254,6 +27268,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `steps` | array of SetupStepInfo | The wizard steps in order, with who does each one. |
 | `checklist` | array of ChecklistEntry | The panel's 'Finish setting up' list. |
 | `panel_url` | string | Where the human opens a panel_page: the public URL when set, else this server's loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel. |
+| `demo_known_truths` | string | After a done demo load: the path, on the MIA server, of the file where the demo's planted causes are written down (seeded by the generator, never computed by MIA), so the human can check an agent's answer; on the Docker host they read it with `docker exec mia cat` and this path (the container's own name in place of mia). Null before the demo load is done and on the connect path. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -27735,6 +27750,19 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "description": "Where the human opens a panel_page: the public URL when set, else this server's loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel.",
         "title": "Panel Url",
         "type": "string"
+      },
+      "demo_known_truths": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "After a done demo load: the path, on the MIA server, of the file where the demo's planted causes are written down (seeded by the generator, never computed by MIA), so the human can check an agent's answer; on the Docker host they read it with `docker exec mia cat` and this path (the container's own name in place of mia). Null before the demo load is done and on the connect path.",
+        "title": "Demo Known Truths"
       }
     },
     "required": [
