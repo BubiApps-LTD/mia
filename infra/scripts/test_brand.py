@@ -682,7 +682,7 @@ def test_brand_guide_minimums():
     names the 24 px favicon frame and the touch icon, and says where the ink tile goes."""
     guide = read('docs/product/brand.md')
     assert 'plate 100 px high' in guide, 'brand.md: the plate minimum is not 100 px'
-    assert 'Below 100 px use the square mark, never a smaller plate.' in guide
+    assert 'Below 100 px use the square mark, never a smaller plate, except in the panel sidebar' in guide
     assert 'plate 20 px high' not in guide, 'brand.md: the old 20 px plate minimum remains'
     assert '`mia-favicon.ico` (16, 24 and 32 px frames; the 24 px frame is drawn on its own 24-unit grid)' in guide
     assert '| Touch icon 180 px | `apple-touch-icon.png` |' in guide
@@ -690,6 +690,24 @@ def test_brand_guide_minimums():
     launch = read('docs/product/launch.md')
     assert 'each rule one pixel, each stem two' not in launch, 'launch.md keeps the old favicon sentence'
     assert 'mia-favicon-24.svg' in launch, 'launch.md does not name the 24 px frame'
+
+
+def test_sidebar_keeps_the_nameplate():
+    """P25.10 (M43): the owner kept the nameplate in the panel sidebar. The brand page and ADR-0057 name
+    `mia-logo-paper.svg` at the 40 px the sidebar draws, the square mark is for the favicon and the avatar, and the
+    panel still draws exactly that."""
+    guide = read('docs/product/brand.md')
+    assert '| Plate in the panel sidebar, 40 px high (paper on the ink sidebar) | `mia-logo-paper.svg` |' in guide
+    assert '| Square mark, 32 to 64 px (the drawing behind the favicon and the avatar) | `mia-mark.svg` |' in guide
+    assert '(panel sidebar) | `mia-mark.svg`' not in guide, 'brand.md still puts the square mark in the sidebar'
+    adr = read('docs/architecture/adr/0057-brand-system-nameplate-and-source-marks.md')
+    assert 'for the favicon, the panel sidebar and the avatar' not in adr, 'ADR-0057 still puts the mark in the sidebar'
+    assert '**Amended 2026-12-25 (M43, P25.10):** the panel sidebar keeps the nameplate' in adr
+    assert '`mia-logo-paper.svg`' in adr and '40 px' in adr
+    shell = read('panel/src/shell/app-shell.tsx')
+    assert '<BrandLogo variant="plate" ground="dark" className="h-10" />' in shell, 'the sidebar no longer draws the plate at 40 px'
+    logo = read('panel/src/components/brand-logo.tsx')
+    assert 'plate: { dark: "/brand/mia-logo-paper.svg"' in logo, 'the dark plate is no longer mia-logo-paper.svg'
 
 
 def test_plate_edge_holds_on_white():

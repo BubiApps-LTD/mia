@@ -159,6 +159,24 @@ def test_the_catalog_names_every_real_account_source():
     assert 'ECB FX' in checked, 'ECB FX is checked on a real account'
 
 
+def test_the_catalog_has_a_later_line_for_the_sources_not_connectable_yet():
+    """P25.10 (M43): the four sources that cannot be connected go public marked "not yet"; the catalog carries one
+    "Later" line that names exactly the registry's not-connectable sources and calls them roadmap work."""
+    sys.path.insert(0, HERE)
+    import source_status
+    text = read('docs/connectors/README.md')
+    lines = [ln for ln in text.splitlines() if ln.startswith('**Later:**')]
+    assert len(lines) == 1, 'the catalog needs exactly one "**Later:**" line'
+    line = lines[0]
+    for src in source_status.data_sources(REPO):
+        short = src['name'].split(' (')[0]
+        named = short in line
+        assert named == (not src['connectable']), \
+            f'{src["name"]} is {"" if named else "not "}named on the Later line (connectable: {src["connectable"]})'
+    assert 'roadmap' in line, 'the Later line does not say that connecting them is roadmap work'
+    assert 'owner-decisions.md' in line, 'the Later line does not link the owner decision (M43)'
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

@@ -1,12 +1,14 @@
 # Source catalog
 
-> Last updated: 2026-12-25 — P25.26 (the real-account sentence names all seven checked sources); 2026-12-25 — P25.23 (which sources can be connected in this version); 2026-11-08 — P12.15 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-25 — P25.10 (the "Later" line for the four sources, M43); 2026-12-25 — P25.26 (the real-account sentence names all seven checked sources); 2026-12-25 — P25.23 (which sources can be connected in this version); 2026-11-08 — P12.15 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
 ## Summary table
 
 A source marked "(not yet: no scheduled sync in this version)" is built but cannot be connected yet: its connector has no scheduled pull (`schedulable = False`, P14.08), so the panel shows its card as "Not syncing in this version" and refuses its key.
+
+**Later:** Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) cannot be connected yet and go public marked "not yet"; making them connectable is roadmap work, not a condition of going public (approval point 2, M43, [owner decisions](../product/owner-decisions.md)).
 
 | # | Source | Category | Credential | Main streams | History | Restatement | Write | Phase | Verified |
 |---|---|---|---|---|---|---|---|---|---|

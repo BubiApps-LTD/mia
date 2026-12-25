@@ -1,6 +1,6 @@
 # Brand guidelines
 
-> Last updated: 2026-12-23 — P23.04 · Decision: [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md) · Sources: [brand voice](../research/public-readiness-2026-12/brand-voice.md), [legal research](../research/public-readiness-2026-12/legal-brand.md), [P23 tasks](public-readiness-demo-brand-tasks.md)
+> Last updated: 2026-12-25 — P25.10 (the sidebar keeps the nameplate, M43); 2026-12-23 — P23.04 · Decision: [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md) · Sources: [brand voice](../research/public-readiness-2026-12/brand-voice.md), [legal research](../research/public-readiness-2026-12/legal-brand.md), [P23 tasks](public-readiness-demo-brand-tasks.md)
 
 One page for every contributor and agent that writes copy, draws a visual or adds a file: how to use the name, the nameplate, the colours, the type, the voice and the source marks. The decisions behind it are in [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md); the files are in [`docs/assets/brand/`](../assets/brand/) and how they are built and used is in [launch](launch.md#brand).
 
@@ -21,14 +21,15 @@ One page for every contributor and agent that writes copy, draws a visual or add
 | Plate on any ground (ink plate) | `mia-logo-dark.svg` |
 | Plate on a light ground (transparent) | `mia-logo.svg` |
 | One colour, ink or paper | `mia-logo-ink.svg`, `mia-logo-paper.svg` |
-| Square mark, 32 to 64 px (panel sidebar) | `mia-mark.svg` |
+| Plate in the panel sidebar, 40 px high (paper on the ink sidebar) | `mia-logo-paper.svg` |
+| Square mark, 32 to 64 px (the drawing behind the favicon and the avatar) | `mia-mark.svg` |
 | Favicon | `mia-favicon.svg` (pixel-exact at 16 and 32 px) and `mia-favicon.ico` (16, 24 and 32 px frames; the 24 px frame is drawn on its own 24-unit grid) |
 | Touch icon 180 px | `apple-touch-icon.png` |
 | Avatar (circular crop safe) | `mia-avatar.svg`, `mia-avatar.png` |
 | Social preview 1280x640 | `mia-social.svg`, `mia-social.png` |
 
 - **Clear space:** keep a margin equal to the gap between the two rules (the inner-rule gap) free on every side of the outer rule. Nothing (text, another logo, an image edge) enters it.
-- **Minimum sizes:** favicon 16 px, square mark 32 px, plate 100 px high (its caption is about 7.5 px there; 120 px, as in the README, reads comfortably). Below 100 px use the square mark, never a smaller plate.
+- **Minimum sizes:** favicon 16 px, square mark 32 px, plate 100 px high (its caption is about 7.5 px there; 120 px, as in the README, reads comfortably). Below 100 px use the square mark, never a smaller plate, except in the panel sidebar: the owner kept the nameplate there at 40 px high (approval point 2, M43, [owner decisions](owner-decisions.md)), where the letters carry the name and the caption is not meant to be read.
 - **Grounds:** the square mark is an ink tile for ink or paper grounds; on white, use the avatar or keep a 4-unit ink margin around the mark.
 - **Never:** rotate, skew, distress, outline, recolour (outside the token set), add a shadow or glow, separate the caption from the letters, or set the wordmark in live text. The plate is level and clean.
 
