@@ -873,6 +873,62 @@ async def test_a_source_tool_without_a_bound_source_refuses_with_a_tool_error(si
     assert "one project" in _text(results[1])
 
 
+# --- arguments (P24.86) ------------------------------------------------------------------------------------
+
+
+def _minimal(schema: dict[str, Any]) -> dict[str, Any]:
+    """A value of the declared type for each required argument (the refusal comes before any is used)."""
+    samples = {"string": "x", "integer": 1, "number": 1, "boolean": False, "array": [], "object": {}}
+    out: dict[str, Any] = {}
+    for name in schema.get("required", []):
+        prop = schema.get("properties", {}).get(name, {})
+        if "enum" in prop:
+            out[name] = prop["enum"][0]
+            continue
+        kinds = [prop.get("type")] + [p.get("type") for p in prop.get("anyOf", []) if isinstance(p, dict)]
+        kind = next((k for k in kinds if k in samples), "string")
+        out[name] = samples[kind]
+    return out
+
+
+async def test_every_tool_refuses_an_unknown_argument_by_name(site: dict[str, str]) -> None:
+    tools = (await _lists(site, "all"))["tools"]
+    assert len(tools) > 50
+    calls = [(t["name"], {**_minimal(t["inputSchema"]), "zz_not_an_argument": 1}) for t in tools]
+    results = await _calls(site, "all", calls, mode="legacy")  # the refusal precedes the scope check
+    for (name, _), result in zip(calls, results, strict=True):
+        text = _text(result)
+        assert result.is_error, (name, text[:200])
+        assert text.startswith(f"{name}: unknown argument `zz_not_an_argument`"), (name, text[:200])
+        assert "; this tool takes:" in text, (name, text)
+
+
+async def test_a_missing_argument_names_what_is_expected(site: dict[str, str]) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = [
+        ("repo_search", {"project": PUZZLE, "repo": "app", "query": "paywall"}),
+        ("memory_read", {"project": PUZZLE, "slug": "planted"}),
+        ("sql_page", {"project": PUZZLE, "query_id": "q-1", "budget": "lots"}),
+    ]
+    search, memory, page = await _calls(site, "all", calls, mode="legacy")
+    for result in (search, memory, page):
+        assert result.is_error
+        assert "pydantic" not in _text(result)
+        assert "validation error for" not in _text(result)
+    assert "`pattern` is missing" in _text(search), _text(search)
+    assert "`query`" in _text(search), _text(search)
+    assert "`slugs`" in _text(memory), _text(memory)
+    assert '`budget` must be an integer (you sent "lots")' in _text(page), _text(page)
+
+
+async def test_repo_log_refuses_since_by_name(site: dict[str, str]) -> None:
+    (result,) = await _calls(
+        site, "all", [("repo_log", {"project": PUZZLE, "repo": "app", "since": "2025-04-01"})]
+    )
+    assert result.is_error
+    assert "unknown argument `since`" in _text(result), _text(result)
+    assert "this tool takes: " in _text(result)
+
+
 async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot_plan(
     site: dict[str, str],
 ) -> None:

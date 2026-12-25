@@ -63,6 +63,10 @@
   (the tool never runs), audits each holding argument as ``[redacted]`` and registers the value with the
   log redactor. A person's key given to an erasure tool (``person_purge``, P17.30) is audited only as its
   hash prefix and registered with the log redactor (``mask_personal``).
+- Arguments (P24.86, ``mia.mcp.arguments``): after the secret-paste refusal and the setup-token gate, an
+  argument the tool's ``inputSchema`` does not declare is refused by name (closest name, missing required
+  ones, everything the tool takes); an argument validation error is rewritten to one sentence per error that
+  names the argument and its type, never the raw pydantic text. The published ``inputSchema`` is unchanged.
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
   ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
   the event loop after the call; a failing audit write is logged and never changes the agent's result.
@@ -95,7 +99,7 @@ from mcp.types import (
     TextContent,
     Tool,
 )
-from pydantic import AnyHttpUrl
+from pydantic import AnyHttpUrl, ValidationError
 from sqlalchemy import Engine
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -118,6 +122,7 @@ from mia.mcp.admin_tools import (
     register_ops_tools,
     register_token_tools,
 )
+from mia.mcp.arguments import explain, refuse_unknown
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
 from mia.mcp.elicit import input_required_note, state_security
@@ -269,9 +274,25 @@ class MiaMCPServer(MCPServer):
             if demo_read is None:
                 await self._audit(name, audited, token_id, started, None, denied)
                 raise ToolError(denied)
+        tool = self._tool_manager.get_tool(name)
+        schema: dict[str, Any] = tool.parameters if tool is not None else {}
+        unknown = refuse_unknown(name, schema, arguments) if tool is not None else None
+        if unknown is not None:  # P24.86: an unknown argument is refused by name, never dropped
+            await self._audit(name, audited, token_id, started, None, unknown)
+            raise ToolError(unknown)
         marker = auth_context_var.set(AuthenticatedUser(demo_read)) if demo_read is not None else None
         try:
             result = await super().call_tool(name, arguments, context)
+        except ToolError as exc:
+            if isinstance(exc.__cause__, ValidationError) and str(exc).startswith(
+                f"Error executing tool {name}: "
+            ):
+                # P24.86: argument validation, named in plain words instead of the raw pydantic text
+                explained = explain(name, exc.__cause__, schema, arguments)
+                await self._audit(name, audited, token_id, started, None, explained)
+                raise ToolError(explained) from exc.__cause__
+            await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
+            raise
         except Exception as exc:
             await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
             raise
