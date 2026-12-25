@@ -22,12 +22,14 @@ One page for every contributor and agent that writes copy, draws a visual or add
 | Plate on a light ground (transparent) | `mia-logo.svg` |
 | One colour, ink or paper | `mia-logo-ink.svg`, `mia-logo-paper.svg` |
 | Square mark, 32 to 64 px (panel sidebar) | `mia-mark.svg` |
-| Favicon, 16 to 24 px | `mia-favicon.svg` |
+| Favicon | `mia-favicon.svg` (pixel-exact at 16 and 32 px) and `mia-favicon.ico` (16, 24 and 32 px frames; the 24 px frame is drawn on its own 24-unit grid) |
+| Touch icon 180 px | `apple-touch-icon.png` |
 | Avatar (circular crop safe) | `mia-avatar.svg`, `mia-avatar.png` |
 | Social preview 1280x640 | `mia-social.svg`, `mia-social.png` |
 
 - **Clear space:** keep a margin equal to the gap between the two rules (the inner-rule gap) free on every side of the outer rule. Nothing (text, another logo, an image edge) enters it.
-- **Minimum sizes:** favicon 16 px, square mark 32 px, plate 20 px high. Below these, use the next smaller reduction instead of scaling down.
+- **Minimum sizes:** favicon 16 px, square mark 32 px, plate 100 px high (its caption is about 7.5 px there; 120 px, as in the README, reads comfortably). Below 100 px use the square mark, never a smaller plate.
+- **Grounds:** the square mark is an ink tile for ink or paper grounds; on white, use the avatar or keep a 4-unit ink margin around the mark.
 - **Never:** rotate, skew, distress, outline, recolour (outside the token set), add a shadow or glow, separate the caption from the letters, or set the wordmark in live text. The plate is level and clean.
 
 ## Colour

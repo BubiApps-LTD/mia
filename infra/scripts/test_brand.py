@@ -365,7 +365,7 @@ def glyph_set():
 def test_nameplate_files_are_outlines_on_the_token_set():
     """P23.01: every nameplate file is outlined paths only, absolute commands, token colours, no brass."""
     colors = palette()
-    for name in PLATES + SQUARES + ['mia-social.svg']:
+    for name in PLATES + SQUARES + ['mia-favicon-24.svg', 'mia-social.svg']:
         text = read(f'{BRAND}/{name}')
         root = ET.fromstring(text)
         assert root.get('viewBox') and root.get('role') == 'img', f'{name}: needs a viewBox and role="img"'
@@ -445,7 +445,6 @@ def tracking_em(root, set_name):
 def test_square_mark_favicon_and_avatar():
     """The owner's square pick: the M alone inside the double rule, on the 64-unit grid; at 16 px each rule is
     one pixel and each stem two; the avatar keeps every drawn part inside the inscribed circle (J-01)."""
-    assert read(f'{BRAND}/mia-favicon.svg') == read(f'{BRAND}/mia-mark.svg'), 'the favicon is the mark drawing'
     for name in SQUARES:
         root = svg_root(name)
         assert root.get('viewBox') == '0 0 64 64', f'{name}: the 64-unit grid'
@@ -473,6 +472,224 @@ def test_square_mark_favicon_and_avatar():
             assert r <= limit, f'avatar: ({x}, {y}) is {r:.2f} from the centre, beyond {limit:.2f}'
     m = box(paths(root, **{'data-glyph': 'M'}))
     assert m[3] - m[1] >= 0.3 * 64, 'the avatar M is >= 30 % of the side (>= 6 px in a 20 px circle)'
+
+
+def segments(d):
+    """The straight edges of an absolute M/L/H/V/Z path: ((x0, y0), (x1, y1)) per drawn segment."""
+    out, start, cur, cmd, vals = [], None, None, None, []
+
+    def flush():
+        nonlocal start, cur
+        if cmd == 'Z':
+            if cur != start:
+                out.append((cur, start))
+            cur = start
+            return
+        step = {'H': 1, 'V': 1}.get(cmd, 2)
+        for i in range(0, len(vals), step):
+            if cmd == 'H':
+                nxt = (vals[i], cur[1])
+            elif cmd == 'V':
+                nxt = (cur[0], vals[i])
+            else:
+                nxt = (vals[i], vals[i + 1])
+            if cmd == 'M' and i == 0:
+                start = nxt
+            else:
+                out.append((cur, nxt))
+            cur = nxt
+    for tok in PATH_TOKEN.findall(d):
+        if tok.isalpha():
+            if cmd:
+                flush()
+            cmd, vals = tok, []
+        else:
+            vals.append(float(tok))
+    if cmd:
+        flush()
+    return out
+
+
+def straight_edges(el):
+    """The horizontal edges' y and the vertical edges' x of a path."""
+    hs = [a[1] for a, b in segments(el.get('d')) if a[1] == b[1]]
+    vs = [a[0] for a, b in segments(el.get('d')) if a[0] == b[0]]
+    return hs, vs
+
+
+def test_the_24px_favicon_frame_is_on_the_pixel_grid():
+    """P25.35 (BRAND-03): the 24 px favicon frame is drawn on its own 24-unit grid: rules and gaps of 1 unit,
+    the M in the 12-unit box 6-18 with 2-unit stems, every horizontal and vertical edge on a whole unit."""
+    root = svg_root('mia-favicon-24.svg')
+    assert root.get('viewBox') == '0 0 24 24', 'mia-favicon-24.svg: the 24-unit grid'
+    outer = points(paths(root, **{'data-rule': 'outer'})[0].get('d'))
+    inner = points(paths(root, **{'data-rule': 'inner'})[0].get('d'))
+    assert outer[0] == (0, 0) and outer[4] == (1, 1) and inner[0] == (2, 2) and inner[4] == (3, 3), \
+        'rules and gaps of 1 unit (outer 0-1, gap 1-2, inner 2-3)'
+    assert outer[2] == (24, 24) and inner[2] == (22, 22), 'the rules mirror on the far sides'
+    for el in paths(root):
+        hs, vs = straight_edges(el)
+        for v in hs + vs:
+            assert v == int(v), f'mia-favicon-24.svg: an edge at {v} is off the pixel grid'
+    m = paths(root, **{'data-glyph': 'M'})[0]
+    assert box([m]) == (6, 6, 18, 18), f'the M fills the 12-unit box 6-18, not {box([m])}'
+    _, vs = straight_edges(m)
+    assert sorted(set(vs)) == [6, 8, 16, 18], f'M stems of 2 units, not {sorted(set(vs))}'
+
+
+def png_pixels(data):
+    """(width, height, rows of (r, g, b, a)) of an 8-bit RGB or RGBA PNG, stdlib only."""
+    import struct
+    import zlib
+    assert data[:8] == b'\x89PNG\r\n\x1a\n', 'not a PNG'
+    pos, idat, w = 8, b'', None
+    while pos < len(data):
+        n, kind = struct.unpack('>I4s', data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if kind == b'IHDR':
+            w, h, depth, ctype = struct.unpack('>IIBB', body[:10])
+            assert depth == 8 and ctype in (2, 6) and body[12] == 0, f'PNG depth {depth} type {ctype}'
+        elif kind == b'IDAT':
+            idat += body
+        pos += 12 + n
+    bpp = 4 if ctype == 6 else 3
+    raw, stride, rows, prev = zlib.decompress(idat), w * bpp, [], bytearray(w * bpp)
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b, c = prev[i], prev[i - bpp] if i >= bpp else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append([tuple(line[i:i + bpp]) + ((255,) if bpp == 3 else ()) for i in range(0, stride, bpp)])
+        prev = line
+    return w, h, rows
+
+
+def ico_frames(data):
+    """{size: PNG bytes} of a PNG-in-ICO file, from its directory."""
+    import struct
+    reserved, kind, count = struct.unpack('<HHH', data[:6])
+    assert reserved == 0 and kind == 1, 'not an icon file'
+    out = {}
+    for i in range(count):
+        w, h, _, _, _, _, size, offset = struct.unpack('<BBBBHHII', data[6 + 16 * i:22 + 16 * i])
+        out[(w or 256, h or 256)] = data[offset:offset + size]
+    return out
+
+
+def inside(polys, x, y):
+    """Even-odd test of the point (x, y) against the edges of some paths."""
+    hit = False
+    for (x0, y0), (x1, y1) in polys:
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            hit = not hit
+    return hit
+
+
+def test_the_ico_holds_16_24_32_frames():
+    """P25.35 (BRAND-03, BRAND-09): mia-favicon.ico holds 16, 24 and 32 px PNG frames; the 24 px frame is the
+    24-grid drawing: every pixel wholly inside a paper part is paper and every pixel wholly outside is ink."""
+    ico = os.path.join(REPO, BRAND, 'mia-favicon.ico')
+    assert os.path.isfile(ico), f'{BRAND}/mia-favicon.ico is missing'
+    with open(ico, 'rb') as f:
+        frames = ico_frames(f.read())
+    assert sorted(frames) == [(16, 16), (24, 24), (32, 32)], f'frames {sorted(frames)}'
+    for (w, h), png in frames.items():
+        pw, ph, _ = png_pixels(png)
+        assert (pw, ph) == (w, h), f'the {w} px entry holds a {pw}x{ph} PNG'
+    root = svg_root('mia-favicon-24.svg')
+    ground = paths(root, **{'data-part': 'ground'})[0].get('fill')
+    paper = [el for el in paths(root) if el.get('data-part') != 'ground']
+    fill = paper[0].get('fill')
+    edges = [s for el in paper for s in segments(el.get('d'))]
+    _, _, rows = png_pixels(frames[(24, 24)])
+
+    def rgb(hexv):
+        return tuple(int(hexv[i:i + 2], 16) for i in (1, 3, 5))
+    checked = 0
+    for y in range(24):
+        for x in range(24):
+            probes = {inside(edges, x + dx, y + dy) for dx in (0.05, 0.5, 0.95) for dy in (0.05, 0.5, 0.95)}
+            if len(probes) != 1:
+                continue  # a pixel a diagonal crosses is blended
+            want = rgb(fill if probes.pop() else ground)
+            got = rows[y][x]
+            assert got[3] == 255 and all(abs(g - w) <= 2 for g, w in zip(got[:3], want)), \
+                f'24 px frame pixel ({x}, {y}) is {got}, the drawing says {want}'
+            checked += 1
+    assert checked >= 24 * 24 - 40, f'only {checked} pixels are whole'
+    with open(os.path.join(REPO, BRAND, 'apple-touch-icon.png'), 'rb') as f:
+        assert png_pixels(f.read())[:2] == (180, 180), 'the touch icon is 180 px'
+
+
+def test_avatar_edges_sit_on_the_40px_grid():
+    """P25.35 (BRAND-04): at 40 px (1 px = 1.6 units) every rule, gap and stem edge of the avatar is a whole
+    pixel: rules and gaps 1.6 units, stems 3.2; the frame grows toward the inscribed-circle limit."""
+    root = svg_root('mia-avatar.svg')
+
+    def on_grid(v):
+        return abs(v / 1.6 - round(v / 1.6)) < 1e-6
+    for rule in ('outer', 'inner'):
+        for x, y in points(paths(root, **{'data-rule': rule})[0].get('d')):
+            assert on_grid(x) and on_grid(y), f'avatar {rule} rule: ({x}, {y}) is not a multiple of 1.6'
+    outer = points(paths(root, **{'data-rule': 'outer'})[0].get('d'))
+    inner = points(paths(root, **{'data-rule': 'inner'})[0].get('d'))
+    assert abs(outer[4][0] - outer[0][0] - 1.6) < 1e-6 and abs(inner[0][0] - outer[4][0] - 1.6) < 1e-6 \
+        and abs(inner[4][0] - inner[0][0] - 1.6) < 1e-6, 'rules and gaps of 1.6 units (1 px at 40 px)'
+    assert outer[2][0] - outer[0][0] >= 40, f'the frame is {outer[2][0] - outer[0][0]} across, it may grow'
+    m = paths(root, **{'data-glyph': 'M'})[0]
+    hs, vs = straight_edges(m)
+    for v in hs + vs:
+        assert on_grid(v), f'avatar M: an edge at {v} is not a multiple of 1.6'
+    vs = sorted(set(vs))
+    assert len(vs) == 4 and abs(vs[1] - vs[0] - 3.2) < 1e-6 and abs(vs[3] - vs[2] - 3.2) < 1e-6, \
+        f'avatar M stems of 3.2 units (2 px), edges {vs}'
+
+
+SQUARE_NOTE = ('<!-- The M is drawn on the pixel grid after Archivo (Omnibus-Type, SIL Open Font License 1.1, see '
+               'NOTICE). Built by infra/scripts/brand_build.py; do not edit by hand. -->')
+
+
+def test_square_files_do_not_claim_archivo_outlines():
+    """P25.35 (BRAND-06): the square files' M is drawn on the grid, not outlined from the font; the plate and
+    social files keep the outline note."""
+    for name in ('mia-mark.svg', 'mia-favicon.svg', 'mia-favicon-24.svg', 'mia-avatar.svg'):
+        text = read(f'{BRAND}/{name}')
+        assert 'Lettering outlined from Archivo' not in text, f'{name}: claims Archivo outlines'
+        assert SQUARE_NOTE in text, f'{name}: lacks the drawn-on-the-grid note'
+    for name in PLATES + ['mia-social.svg']:
+        assert 'Lettering outlined from Archivo' in read(f'{BRAND}/{name}'), f'{name}: lost its outline note'
+
+
+def test_tokens_keep_brass_out_of_the_mark():
+    """P25.35 (BRAND-07): no token rule puts brass inside the mark (the logo is all bone)."""
+    data = load_token_set()
+    for rule in data['_meta']['rules']:
+        assert 'inside the mark' not in rule, f'tokens.json rule puts brass in the mark: {rule}'
+
+
+def test_brand_guide_minimums():
+    """P25.35 (BRAND-02, BRAND-10): the guide sets the plate minimum at 100 px with the square mark below it,
+    names the 24 px favicon frame and the touch icon, and says where the ink tile goes."""
+    guide = read('docs/product/brand.md')
+    assert 'plate 100 px high' in guide, 'brand.md: the plate minimum is not 100 px'
+    assert 'Below 100 px use the square mark, never a smaller plate.' in guide
+    assert 'plate 20 px high' not in guide, 'brand.md: the old 20 px plate minimum remains'
+    assert '`mia-favicon.ico` (16, 24 and 32 px frames; the 24 px frame is drawn on its own 24-unit grid)' in guide
+    assert '| Touch icon 180 px | `apple-touch-icon.png` |' in guide
+    assert '- **Grounds:** the square mark is an ink tile for ink or paper grounds' in guide
+    launch = read('docs/product/launch.md')
+    assert 'each rule one pixel, each stem two' not in launch, 'launch.md keeps the old favicon sentence'
+    assert 'mia-favicon-24.svg' in launch, 'launch.md does not name the 24 px frame'
 
 
 def test_plate_edge_holds_on_white():

@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="t">
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Lettering outlined from Archivo (Omnibus-Type), SIL Open Font License 1.1 (see NOTICE). Built by infra/scripts/brand_build.py; do not edit by hand. -->
+<!-- The M is drawn on the pixel grid after Archivo (Omnibus-Type, SIL Open Font License 1.1, see NOTICE). Built by infra/scripts/brand_build.py; do not edit by hand. -->
 <title id="t">MIA (Mobile Intelligence Agent)</title>
 <path data-part="ground" fill="#0b1220" d="M0 32A32 32 0 0 1 64 32A32 32 0 0 1 0 32Z"/>
-<path data-rule="outer" fill="#f6f5f0" fill-rule="evenodd" d="M12 12H52V52H12ZM14.5 14.5H49.5V49.5H14.5Z"/>
-<path data-rule="inner" fill="#f6f5f0" fill-rule="evenodd" d="M17 17H47V47H17ZM19.5 19.5H44.5V44.5H19.5Z"/>
-<path data-set="mark" data-glyph="M" fill="#f6f5f0" d="M22 42V22H29.5L32 34.5L34.5 22H42V42H37V29.5L34.5 42H29.5L27 29.5V42Z"/>
+<path data-rule="outer" fill="#f6f5f0" fill-rule="evenodd" d="M11.2 11.2H52.8V52.8H11.2ZM12.8 12.8H51.2V51.2H12.8Z"/>
+<path data-rule="inner" fill="#f6f5f0" fill-rule="evenodd" d="M14.4 14.4H49.6V49.6H14.4ZM16 16H48V48H16Z"/>
+<path data-set="mark" data-glyph="M" fill="#f6f5f0" d="M20.8 43.2V20.8H29.2L32 34.8L34.8 20.8H43.2V43.2H40V29.2L34.8 43.2H29.2L24 29.2V43.2Z"/>
 </svg>

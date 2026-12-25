@@ -20,7 +20,10 @@ Run: python3 brand_build.py                write the SVG files
      python3 brand_build.py marks --check  validate the source-marks flag (P23.03): docs/assets/brand/source-marks.json
                                            is exactly {"mode": "logos"} or {"mode": "text"}; site:check holds its copies
      python3 brand_build.py tokens-table   print the colour tables of docs/product/brand.md (P23.04) from tokens.json
-The PNG renders (mia-avatar.png, mia-social.png) come from panel/scripts/brand-png.mjs (Chromium)."""
+The PNG renders (mia-avatar.png, mia-social.png, the 16/24/32 px favicon frames and the 180 px apple-touch-icon.png)
+come from panel/scripts/brand-png.mjs (Chromium); a second run of this script then packs mia-favicon.ico from the
+three frames (P25.35). The square files draw their M on the pixel grid (grid_m): the 64-unit mark and favicon, the
+24-unit favicon frame and the avatar on a 40 px grid."""
 import json
 import os
 import re
@@ -36,6 +39,9 @@ TITLE = 'MIA (Mobile Intelligence Agent)'
 SPDX = '<!-- SPDX-License-Identifier: AGPL-3.0-only -->'
 SOURCE_NOTE = ('<!-- Lettering outlined from Archivo (Omnibus-Type), SIL Open Font License 1.1 (see NOTICE). '
                'Built by infra/scripts/brand_build.py; do not edit by hand. -->')
+# The square files draw their M on the pixel grid after Archivo's proportions; they hold no outlined lettering.
+SQUARE_NOTE = ('<!-- The M is drawn on the pixel grid after Archivo (Omnibus-Type, SIL Open Font License 1.1, see '
+               'NOTICE). Built by infra/scripts/brand_build.py; do not edit by hand. -->')
 
 # The plate, in units of the letters' cap height (100); the owner-approved draft's proportions.
 CAP = 100.0
@@ -55,16 +61,25 @@ CAPTION = 'MOBILE INTELLIGENCE AGENT'
 # The square mark on its 64-unit grid: both rules 4 units, 4 apart, so each is one pixel at 16 px.
 GRID = 64
 MARK_RULE = 4
-# The avatar: the mark drawing scaled into the circle inscribed in the square, margin >= 4 % of the side.
-AVATAR_SCALE = 0.625
-AVATAR_OFFSET = (GRID - GRID * AVATAR_SCALE) / 2
+# The 24 px favicon frame on its own 24-unit grid (P25.35): rules and gaps of 1, the M in the box 6-18, stems 2.
+FAVICON_24 = 24
+# The avatar on a 40 px grid (P25.35): 1 px = 1.6 units; a 26 px frame (41.6 units, the most that keeps every
+# corner inside the inscribed circle with its 4 % margin) at 7 px, rules and gaps 1 px, a 3 px gap, the M 14 px
+# with 2 px stems. Every rule, gap and stem edge is a whole pixel.
+AVATAR_PX = GRID / 40
+AVATAR_FRAME = (7, 26)
+AVATAR_M = (13, 14, 2)
 # The social card: 1280 x 640, the plate and one line.
 SOCIAL_W, SOCIAL_H = 1280, 640
 SOCIAL_PLATE_SCALE = 1.7
 TAGLINE = 'Talk to your app data'  # J-38: no trailing stop after the line
 TAGLINE_CAP = 40.0
 SOCIAL_GAP = 64.0
-PNGS = {'mia-avatar.png': (460, 460), 'mia-social.png': (SOCIAL_W, SOCIAL_H)}
+PNGS = {'mia-avatar.png': (460, 460), 'mia-social.png': (SOCIAL_W, SOCIAL_H), 'mia-favicon-16.png': (16, 16),
+        'mia-favicon-24.png': (24, 24), 'mia-favicon-32.png': (32, 32), 'apple-touch-icon.png': (180, 180)}
+# mia-favicon.ico packs these PNG frames (16 and 32 px from mia-mark.svg, 24 px from mia-favicon-24.svg).
+ICO = 'mia-favicon.ico'
+ICO_FRAMES = ('mia-favicon-16.png', 'mia-favicon-24.png', 'mia-favicon-32.png')
 PNG_MAX_BYTES = 1_000_000
 
 
@@ -201,6 +216,26 @@ def plate(glyphs, caption=CAPTION):
     return w + 2 * b, h + 2 * b, rules, text, track_em
 
 
+def grid_m(x0, y0, size, stem):
+    """The square mark's M in the box (x0, y0)-(x0 + size, y0 + size) with stems of `stem`: the 64-grid M's
+    proportions (top joins and inner stem tops at 12/32 of the box, the apex at 20/32), every horizontal and
+    vertical edge on the box or a stem edge."""
+    x1, y1, a, t, v = x0 + size, y0 + size, size * 12 / 32, size * 12 / 32, size * 20 / 32
+    xc = x0 + size / 2
+    pts = [f'M{num(x0)} {num(y1)}V{num(y0)}H{num(x0 + a)}L{num(xc)} {num(y0 + v)}L{num(x1 - a)} {num(y0)}',
+           f'H{num(x1)}V{num(y1)}H{num(x1 - stem)}V{num(y0 + t)}L{num(x1 - a)} {num(y1)}H{num(x0 + a)}',
+           f'L{num(x0 + stem)} {num(y0 + t)}V{num(y1)}Z']
+    return ''.join(pts)
+
+
+def square_parts(o, side, rule, m):
+    """The double rule of `side` at offset o (rules and gaps of `rule`) and the M (x0, size, stem)."""
+    return [({'data-rule': 'outer'}, frame(o, o, o + side, o + side, rule), None),
+            ({'data-rule': 'inner'}, frame(o + 2 * rule, o + 2 * rule, o + side - 2 * rule, o + side - 2 * rule,
+                                           rule), None),
+            ({'data-set': 'mark', 'data-glyph': 'M'}, grid_m(m[0], m[0], m[1], m[2]), None)]
+
+
 def mark_parts(glyphs):
     m = glyphs.get('mark', {}).get('M')
     if not m:
@@ -212,10 +247,10 @@ def mark_parts(glyphs):
             ({'data-set': 'mark', 'data-glyph': 'M'}, m, None)]
 
 
-def svg(width, height, body):
+def svg(width, height, body, note=SOURCE_NOTE):
     head = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{num(width)}" height="{num(height)}" '
             f'viewBox="0 0 {num(width)} {num(height)}" role="img" aria-labelledby="t">')
-    lines = [head, SPDX, SOURCE_NOTE, f'<title id="t">{TITLE}</title>']
+    lines = [head, SPDX, note, f'<title id="t">{TITLE}</title>']
     for attrs, d, fill in body:
         extra = ''.join(f' {k}="{v}"' for k, v in attrs.items())
         rule = ' fill-rule="evenodd"' if 'data-rule' in attrs else ''
@@ -240,13 +275,17 @@ def build(glyphs, tokens, caption=CAPTION, tagline=TAGLINE):
     files['mia-logo-paper.svg'] = svg(w, h, paint(rules + letters, paper))
     mark = mark_parts(glyphs)
     square = ({'data-part': 'ground'}, f'M0 0H{GRID}V{GRID}H0Z', None)
-    files['mia-mark.svg'] = svg(GRID, GRID, paint([square], ink) + paint(mark, paper))
+    files['mia-mark.svg'] = svg(GRID, GRID, paint([square], ink) + paint(mark, paper), SQUARE_NOTE)
     files['mia-favicon.svg'] = files['mia-mark.svg']
+    f24 = FAVICON_24
+    tile = ({'data-part': 'ground'}, f'M0 0H{f24}V{f24}H0Z', None)
+    files['mia-favicon-24.svg'] = svg(f24, f24, paint([tile], ink) + paint(square_parts(0, f24, 1, (6, 12, 2)), paper),
+                                      SQUARE_NOTE)
     r = GRID / 2
     # the ink disc is the avatar's ground (an arc path, so it is written as is, not transformed)
     disc = f'M0 {num(r)}A{num(r)} {num(r)} 0 0 1 {GRID} {num(r)}A{num(r)} {num(r)} 0 0 1 0 {num(r)}Z'
-    avatar = paint(mark, paper, AVATAR_SCALE, AVATAR_OFFSET, AVATAR_OFFSET)
-    files['mia-avatar.svg'] = svg(GRID, GRID, [({'data-part': 'ground'}, disc, ink)] + avatar)
+    avatar = paint(square_parts(AVATAR_FRAME[0], AVATAR_FRAME[1], 1, AVATAR_M), paper, AVATAR_PX)
+    files['mia-avatar.svg'] = svg(GRID, GRID, [({'data-part': 'ground'}, disc, ink)] + avatar, SQUARE_NOTE)
     # Social card: the plate and the one line, centred; the tagline tracks no tighter than the caption (J-38).
     check_text(glyphs, 'tagline', tagline)
     words, tw, _ = line(glyphs, 'tagline', tagline, TAGLINE_CAP, tracking_em=track_em)
@@ -269,6 +308,29 @@ def png_size(path):
     return struct.unpack('>II', head[16:24])
 
 
+def pack_ico(frames):
+    """A PNG-in-ICO file from PNG frames (bytes), in the given order."""
+    head = struct.pack('<HHH', 0, 1, len(frames))
+    offset, entries = 6 + 16 * len(frames), b''
+    for data in frames:
+        w, h = struct.unpack('>II', data[16:24])
+        entries += struct.pack('<BBBBHHII', w % 256, h % 256, 0, 0, 1, 32, len(data), offset)
+        offset += len(data)
+    return head + entries + b''.join(frames)
+
+
+def ico_bytes(root=REPO):
+    """The icon file packed from the PNG frames on disk, or None while a frame is missing."""
+    paths = [os.path.join(root, BRAND, n) for n in ICO_FRAMES]
+    if not all(os.path.isfile(p) for p in paths):
+        return None
+    out = []
+    for p in paths:
+        with open(p, 'rb') as f:
+            out.append(f.read())
+    return pack_ico(out)
+
+
 def problems(root=REPO):
     out = []
     for name, text in build(*load(root)).items():
@@ -285,6 +347,11 @@ def problems(root=REPO):
             out.append(f'{BRAND}/{name}: is {png_size(path)}, not {size}')
         elif os.path.getsize(path) > PNG_MAX_BYTES:
             out.append(f'{BRAND}/{name}: larger than 1 MB')
+    ico, want = os.path.join(root, BRAND, ICO), ico_bytes(root)
+    if not os.path.isfile(ico):
+        out.append(f'{BRAND}/{ICO}: missing (run infra/scripts/brand_build.py after the PNG renders)')
+    elif want is not None and open(ico, 'rb').read() != want:
+        out.append(f'{BRAND}/{ICO}: differs from its 16, 24 and 32 px frames (run infra/scripts/brand_build.py)')
     return out
 
 
@@ -350,6 +417,11 @@ def main(argv):
         with open(os.path.join(REPO, BRAND, name), 'w', encoding='utf-8') as f:
             f.write(text)
         print(f'wrote {BRAND}/{name}')
+    ico = ico_bytes()
+    if ico is not None:
+        with open(os.path.join(REPO, BRAND, ICO), 'wb') as f:
+            f.write(ico)
+        print(f'wrote {BRAND}/{ICO}')
     return 0
 
 
