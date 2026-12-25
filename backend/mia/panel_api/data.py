@@ -23,7 +23,7 @@ import math
 import re
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -101,6 +101,13 @@ class ColumnInfo(_Body):
     example: str | None
 
 
+class CaveatInfo(_Body):
+    text: str
+    origin: Literal["catalog", "source", "generated"]
+    """``catalog``: MIA's note; ``source``: the source's declared caveat, untrusted text (S-08);
+    ``generated``: MIA's scan-coverage line."""
+
+
 class TableDetail(_Body):
     provenance: str
     table: str
@@ -110,6 +117,8 @@ class TableDetail(_Body):
     sources: list[str]
     join_recipes: list[str]
     pitfalls: list[str]
+    caveats: list[CaveatInfo]
+    """Every caveat the provenance line counts, in its order (P24.91); the table card counts this list."""
     restatement_window: str | None
     last_pull: str | None
     columns: list[ColumnInfo]

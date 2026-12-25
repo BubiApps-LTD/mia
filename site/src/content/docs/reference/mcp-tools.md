@@ -5595,6 +5595,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `sources` | array of string |  |
 | `join_recipes` | array of string |  |
 | `pitfalls` | array of string |  |
+| `caveats` | array of CaveatInfo | Every caveat the provenance line counts, in its order: one count on every surface. |
 | `restatement_window` | string |  |
 | `last_pull` | string |  |
 | `in_generation` | boolean |  |
@@ -5638,6 +5639,30 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
   },
   "outputSchema": {
     "$defs": {
+      "CaveatInfo": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "origin": {
+            "description": "catalog: MIA's note; source: the source's declared caveat (untrusted text); generated: MIA's scan-coverage line.",
+            "enum": [
+              "catalog",
+              "source",
+              "generated"
+            ],
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "origin"
+        ],
+        "title": "CaveatInfo",
+        "type": "object"
+      },
       "Column": {
         "properties": {
           "name": {
@@ -5986,6 +6011,14 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "type": "string"
         },
         "title": "Pitfalls",
+        "type": "array"
+      },
+      "caveats": {
+        "description": "Every caveat the provenance line counts, in its order: one count on every surface.",
+        "items": {
+          "$ref": "#/$defs/CaveatInfo"
+        },
+        "title": "Caveats",
         "type": "array"
       },
       "restatement_window": {

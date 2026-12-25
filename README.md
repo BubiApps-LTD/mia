@@ -114,7 +114,7 @@ Cursor, Gemini CLI and VS Code: `docker exec mia mia setup-token` prints a setup
 
 **Trust boundary.** An agent with Docker access is an administrator: a shell that can run `docker` on the MIA host can mint tokens and reset the password, and the helper relies on that. With ad writes on, or MIA on another machine, give the agent a scoped token instead ([threat model](docs/security/threat-model.md#trust-boundary)).
 
-**Context cost.** MIA's `tools/list` is 505,816 bytes, about 168,606 tokens (measured 2026-12-25). A client that puts every tool definition into the model's context pays that on each turn. Which clients do so, Codex, Cursor, Gemini CLI or VS Code among them, is not tested yet: [context cost](docs/mcp/server.md#context-cost).
+**Context cost.** MIA's `tools/list` is 506,347 bytes, about 168,783 tokens (measured 2026-12-25). A client that puts every tool definition into the model's context pays that on each turn. Which clients do so, Codex, Cursor, Gemini CLI or VS Code among them, is not tested yet: [context cost](docs/mcp/server.md#context-cost).
 
 ### 3. Ask
 

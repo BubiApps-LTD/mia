@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 505,816 bytes, about 168,606 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 506,347 bytes, about 168,783 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -5031,6 +5031,30 @@ Context cost: `tools/list`: 505,816 bytes, about 168,606 tokens (measured 2026-1
   },
   "outputSchema": {
     "$defs": {
+      "CaveatInfo": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "origin": {
+            "description": "catalog: MIA's note; source: the source's declared caveat (untrusted text); generated: MIA's scan-coverage line.",
+            "enum": [
+              "catalog",
+              "source",
+              "generated"
+            ],
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "origin"
+        ],
+        "title": "CaveatInfo",
+        "type": "object"
+      },
       "Column": {
         "properties": {
           "name": {
@@ -5379,6 +5403,14 @@ Context cost: `tools/list`: 505,816 bytes, about 168,606 tokens (measured 2026-1
           "type": "string"
         },
         "title": "Pitfalls",
+        "type": "array"
+      },
+      "caveats": {
+        "description": "Every caveat the provenance line counts, in its order: one count on every surface.",
+        "items": {
+          "$ref": "#/$defs/CaveatInfo"
+        },
+        "title": "Caveats",
         "type": "array"
       },
       "restatement_window": {

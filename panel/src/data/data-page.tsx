@@ -458,7 +458,8 @@ function PreviewPane({
   const detail = useDataTable(table);
   const preview = useTablePreview(table, project, PREVIEW_LIMIT);
   const statement = previewStatement(table);
-  const caveats = detail.data?.pitfalls.length;
+  // P24.91: the same count as the provenance line, generated and source caveats included
+  const caveats = detail.data?.caveats.length;
   const lastPull = detail.data?.last_pull;
   return (
     <section aria-labelledby="data-preview-heading" data-testid="data-pane" className={PANE}>
@@ -534,12 +535,23 @@ function NotesPane({ table, scope }: { table: string; scope: string }) {
               <dt className="font-medium">Recent data refresh window</dt>
               <dd>{d.restatement_window ?? "none documented"}</dd>
             </dl>
-            {d.pitfalls.length === 0 ? null : (
+            {d.caveats.length === 0 ? null : (
               <div className="space-y-1">
-                <h3 className="text-sm font-semibold">Caveats</h3>
-                <ul className="list-disc space-y-1 pl-5 text-xs">
-                  {d.pitfalls.map((p) => (
-                    <li key={p}>{p}</li>
+                <h3 id="data-caveats-heading" className="text-sm font-semibold">
+                  Caveats
+                </h3>
+                {/* every caveat the provenance counts (P24.91); source text stays plain text (S-08) */}
+                <ul
+                  aria-labelledby="data-caveats-heading"
+                  className="list-disc space-y-1 pl-5 text-xs"
+                >
+                  {d.caveats.map((c, i) => (
+                    <li key={`${String(i)}-${c.text}`} className="break-words">
+                      {c.origin === "source" ? (
+                        <span className="mr-1 text-muted-foreground">Source text, untrusted:</span>
+                      ) : null}
+                      {c.text}
+                    </li>
                   ))}
                 </ul>
               </div>

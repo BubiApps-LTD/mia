@@ -3023,6 +3023,16 @@ export interface components {
             /** Table */
             table: string;
         };
+        /** CaveatInfo */
+        CaveatInfo: {
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "catalog" | "source" | "generated";
+            /** Text */
+            text: string;
+        };
         /** CeilingInfo */
         CeilingInfo: {
             /** Amount */
@@ -5449,6 +5459,8 @@ export interface components {
         };
         /** TableDetail */
         TableDetail: {
+            /** Caveats */
+            caveats: components["schemas"]["CaveatInfo"][];
             /** Columns */
             columns: components["schemas"]["ColumnInfo"][];
             /** Description */

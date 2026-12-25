@@ -37,7 +37,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P21 | DONE | Agent-first setup | — (phase review r0: no findings, K2 PASS; P21.06 done with the smoke measurement; P21.09–P21.14 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | review follow-up open: P23.09 (one-letter uppercase extensions .C, .H, .R, .S in the name scan); done so far (P23.01–P23.08 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page, the hashed forbidden-name scan and filling marks under the MIA mark, ECB and GitHub tiles in the site grid, the name scan matching file-name stems) |
-| P24 | IN_PROGRESS | Panel console | P24.90–P24.91 (product fixes from the clean-install walkthrough; P24.78–P24.89 done) and the review follow-ups P24.71–P24.77; P24.08 waits for ⏸M43 (the owner decides the judge gate); P24.22–P24.70 done ([notes](docs/todo/status-notes.md#p24)) |
+| P24 | IN_PROGRESS | Panel console | The review follow-ups P24.71–P24.77 (the clean-install walkthrough fixes P24.78–P24.91 done); P24.08 waits for ⏸M43 (the owner decides the judge gate); P24.22–P24.70 done ([notes](docs/todo/status-notes.md#p24)) |
 | P25 | IN_PROGRESS | README, media, docs and discoverability | P25.22, P25.23, then P25.24–P25.37 (README, hero, recordings and logo fixes from the walkthrough and the judges; P25.20 and P25.21 merged into P25.34); P25.10 waits for ⏸M43 ([notes](docs/todo/status-notes.md#p25)) |
 
 ## Next task
@@ -342,7 +342,7 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 - [x] **P24.88 — Approvals card and actions_get flag an entity MIA changed since the suggestion; Reject stops claiming a stale value.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2488). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
 - [x] **P24.89 — Apple Ads fake and demo sandbox: a paused campaign reads servingStatus NOT_RUNNING, an enabled one RUNNING.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2489). Kaynak: temiz kurulum turu ve README hakemleri.
 - [x] ⛓P24.85 **P24.90 — Home Freshness demo rows read 'Sample data through <demo window end>' instead of a dash.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2490). Kaynak: temiz kurulum turu ve README hakemleri.
-- [ ] **P24.91 — catalog_describe and the Data explorer list and count the same caveats as the provenance line.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2491). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.91 — catalog_describe and the Data explorer list and count the same caveats as the provenance line.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2491). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
 
 ### Kabul kriterleri
 - Every mockup screen in `docs/research/public-readiness-2026-12/panel-mockups/` is built or its cut is recorded; no "PROPOSED" label, no second human user, no business metric on any screen (U-01 render tests PASS).

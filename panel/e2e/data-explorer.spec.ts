@@ -162,6 +162,10 @@ function tableDetail(name: string) {
     sources: ["demo/revenuecat/stream_0"],
     join_recipes: [`${name}.event_id = core.core_table_01.event_id`],
     pitfalls: ["A refund arrives up to 7 days later.", "Trials have no price."],
+    caveats: [
+      { text: "A refund arrives up to 7 days later.", origin: "catalog" },
+      { text: "Trials have no price.", origin: "catalog" },
+    ],
     restatement_window: "The last 7 days are re-pulled on every sync because the source restates.",
     last_pull: "2026-12-20T05:05:00Z",
     columns: COLUMNS.map((column) => ({

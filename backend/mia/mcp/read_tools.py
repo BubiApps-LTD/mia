@@ -552,6 +552,14 @@ class Sample(BaseModel):
     rows: list[list[Any]]
 
 
+class CaveatInfo(BaseModel):
+    text: str
+    origin: Literal["catalog", "source", "generated"] = Field(
+        description="catalog: MIA's note; source: the source's declared caveat (untrusted text); generated: "
+        "MIA's scan-coverage line."
+    )
+
+
 class CatalogDescribe(_Out):
     table: str
     description: str | None
@@ -560,6 +568,10 @@ class CatalogDescribe(_Out):
     sources: list[str]
     join_recipes: list[str]
     pitfalls: list[str]
+    caveats: list[CaveatInfo] = Field(
+        default_factory=list,
+        description="Every caveat the provenance line counts, in its order: one count on every surface.",
+    )
     restatement_window: str | None
     last_pull: str | None
     in_generation: bool = True

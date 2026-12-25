@@ -1986,6 +1986,30 @@
         "title": "CatalogTable",
         "type": "object"
       },
+      "CaveatInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "origin": {
+            "enum": [
+              "catalog",
+              "source",
+              "generated"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "origin"
+        ],
+        "title": "CaveatInfo",
+        "type": "object"
+      },
       "CeilingInfo": {
         "additionalProperties": false,
         "properties": {
@@ -9636,6 +9660,13 @@
       "TableDetail": {
         "additionalProperties": false,
         "properties": {
+          "caveats": {
+            "items": {
+              "$ref": "#/components/schemas/CaveatInfo"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
           "columns": {
             "items": {
               "$ref": "#/components/schemas/ColumnInfo"
@@ -9733,6 +9764,7 @@
           "sources",
           "join_recipes",
           "pitfalls",
+          "caveats",
           "restatement_window",
           "last_pull",
           "columns"

@@ -507,7 +507,9 @@ class FreshnessLookup:
         if merged is None:
             return ()
         return (
-            Caveat(f"MIA {table}", merged.caveat_text(stream), untrusted=False, id=f"{table}#scan_coverage"),
+            Caveat(
+                f"MIA {table}", merged.caveat_text(stream), untrusted=False, id=f"{table}{SCAN_COVERAGE_ID}"
+            ),
         )
 
     def _table_caveats(self, table: str) -> Sequence[Caveat]:
@@ -522,6 +524,20 @@ class FreshnessLookup:
         if pitfall is None or current_view(table) not in self._meta.columns:
             return ()
         return (Caveat(f"catalog {table}", pitfall, untrusted=False, id=f"{table}#1"),)
+
+
+CATALOG_CAVEAT: Final = "catalog"
+SOURCE_CAVEAT: Final = "source"
+GENERATED_CAVEAT: Final = "generated"
+SCAN_COVERAGE_ID: Final = "#scan_coverage"
+
+
+def _caveat_origin(caveat: Caveat) -> str:
+    """Where a provenance caveat comes from (P24.91): MIA's generated scan-coverage line, a source's declared
+    caveat (untrusted text, S-08) or a catalog note."""
+    if caveat.id.endswith(SCAN_COVERAGE_ID):
+        return GENERATED_CAVEAT
+    return SOURCE_CAVEAT if caveat.untrusted else CATALOG_CAVEAT
 
 
 def _catalog_caveat(table: str, dataset: Dataset, index: int) -> Caveat:
@@ -1445,9 +1461,14 @@ class ReadService:
                     "columns": list(result.columns),
                     "rows": [list(map(_cell, r)) for r in result.rows],
                 }
+        prov = build_provenance([name], lookup)
+        caveats = [{"text": c.text, "origin": _caveat_origin(c)} for c in prov.caveats]
+        marked = (["sample.rows"] if samples is not None else []) + (
+            ["caveats[].text"] if any(c["origin"] == SOURCE_CAVEAT for c in caveats) else []
+        )
         return {
-            "provenance": (build_provenance([name], lookup).short()),
-            "untrusted": field_mark(["sample.rows"] if samples is not None else []),
+            "provenance": prov.short(),
+            "untrusted": field_mark(marked),
             "table": name,
             "description": d.description if d else None,
             "grain": d.grain if d else None,
@@ -1455,6 +1476,7 @@ class ReadService:
             "sources": list(d.sources) if d else [],
             "join_recipes": list(d.join_recipes) if d else [],
             "pitfalls": list(d.pitfalls) if d else [],
+            "caveats": caveats,
             "restatement_window": d.restatement_window if d else None,
             "last_pull": _iso(fresh.last_pull) if fresh else None,
             "in_generation": name in meta.columns,

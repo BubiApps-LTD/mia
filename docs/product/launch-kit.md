@@ -85,7 +85,7 @@ Facts only. **The owner writes every post himself**: Hacker News forbids generat
 - **What is different:** history and restatements (`as_of`), joins across sources inside one project, the code next to the data. MIA computes no metric; the agent writes the SQL.
 - **Safety:** read-only by default; ad changes only as a proposal approved per action on MIA's own page; keys typed on MIA's page, never through the agent; no telemetry, one egress allowlist per connector.
 - **Try it:** build from source today ([quick start](../quickstart.md)); the throwaway demo waits for the first release. Hardware: 2 vCPU, 2 GB RAM, 10 GB disk. Setup time: not measured yet (M20).
-- **Limits:** 16 sources, 7 checked on a real account, 9 only against the vendors' API documentation; AGPL-3.0 with a CLA; `tools/list` is 505,816 bytes, about 168,606 tokens (measured 2026-12-25); built with heavy coding-agent help under review (the owner's own words).
+- **Limits:** 16 sources, 7 checked on a real account, 9 only against the vendors' API documentation; AGPL-3.0 with a CLA; `tools/list` is 506,347 bytes, about 168,783 tokens (measured 2026-12-25); built with heavy coding-agent help under review (the owner's own words).
 - **One question** for readers, for example which source they would connect first.
 
 ### r/mcp (Showcase flair, disclosure)

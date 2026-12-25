@@ -108,6 +108,11 @@ class FakeData {
   connections: FakeConnection[] = [];
   streams: Stream[] = [stream("conn-meta", "meta_ads", "campaigns")];
   columns: string[] = ["campaign_id", "name"];
+  /** P24.91: the caveats the provenance line counts; one catalog note by default. */
+  caveats: TableDetail["caveats"] = [
+    { text: "A web traffic campaign has no project.", origin: "catalog" },
+  ];
+  pitfalls: string[] = ["A web traffic campaign has no project."];
 
   catalog(): DataCatalog {
     return {
@@ -122,14 +127,15 @@ class FakeData {
   table(name: string): TableDetail {
     const entry = this.tables.find((t) => t.table === name);
     return {
-      provenance: `provenance: ${name} (pulled 2026-10-30T05:05Z), 1 caveats`,
+      provenance: `provenance: ${name} (pulled 2026-10-30T05:05Z), ${String(this.caveats.length)} caveats`,
       table: name,
       description: entry?.description ?? null,
       grain: entry?.grain ?? null,
       keys: ["platform", "campaign_id"],
       sources: entry?.sources ?? [],
       join_recipes: [],
-      pitfalls: ["A web traffic campaign has no project."],
+      pitfalls: this.pitfalls,
+      caveats: this.caveats,
       restatement_window: entry?.restatement_window ?? null,
       last_pull: entry?.last_pull ?? null,
       columns: this.columns.map((column) => ({
@@ -572,6 +578,32 @@ describe("data page: tables tab (P20.05)", () => {
     expect(summary).toHaveTextContent("1 caveat");
     // P24.22: every time in UTC in one format
     expect(summary).toHaveTextContent("Last sync 2026-10-30 05:05 UTC");
+  });
+
+  it("counts and lists every caveat the provenance line counts, not only the catalog notes (P24.91)", async () => {
+    const server = new FakeData();
+    const notes = Array.from({ length: 9 }, (_, i) => `Catalog note ${String(i + 1)}.`);
+    server.pitfalls = [...notes, "A pitfall the provenance does not repeat."];
+    server.caveats = [
+      { text: "MIA core.ad_campaigns: scanned 10 of 12 days.", origin: "generated" },
+      { text: "<b>Spend</b> is restated for 7 days.", origin: "source" },
+      ...notes.map((text) => ({ text, origin: "catalog" as const })),
+    ];
+    renderPanel(server, "/data?table=core.ad_campaigns");
+    await screen.findByRole("list", { name: "Column notes" });
+    expect(screen.getByTestId("preview-provenance")).toHaveTextContent("11 caveats");
+    const listed = screen.getByRole("list", { name: "Caveats" });
+    const items = within(listed).getAllByRole("listitem");
+    expect(items).toHaveLength(11);
+    expect(listed).toHaveTextContent("scanned 10 of 12 days");
+    expect(listed).not.toHaveTextContent("A pitfall the provenance does not repeat.");
+    // source text is marked untrusted and stays plain text (S-08)
+    const [, source, catalog] = items;
+    if (source === undefined || catalog === undefined) throw new Error("caveats missing");
+    expect(source).toHaveTextContent("<b>Spend</b> is restated for 7 days.");
+    expect(source).toHaveTextContent(/source text/i);
+    expect(source.querySelector("b")).toBeNull();
+    expect(catalog).not.toHaveTextContent(/source text/i);
   });
 
   it("shows an empty catalog as the shared empty state with a link to Connections", async () => {
