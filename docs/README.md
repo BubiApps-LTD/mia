@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-12-24 — P25.09 (launch kit); 2026-12-23 — P24.22 (ADR-0064); 2026-12-23 — P24.17 (ADR-0063); 2026-12-23 — P25.05 (linked public pages); 2026-12-23 — P23.04 (brand guidelines page); 2026-12-22 — P21.09 (ADR-0062 rewritten); 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — public-readiness plan (ADR range 0001–0061; P20–P25 specs, research pack, TODO status notes); 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
+> Last updated: 2026-12-25 — P25.22 (ADR-0065); 2026-12-24 — P25.09 (launch kit); 2026-12-23 — P24.22 (ADR-0064); 2026-12-23 — P24.17 (ADR-0063); 2026-12-23 — P25.05 (linked public pages); 2026-12-23 — P23.04 (brand guidelines page); 2026-12-22 — P21.09 (ADR-0062 rewritten); 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — public-readiness plan (ADR range 0001–0061; P20–P25 specs, research pack, TODO status notes); 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -37,7 +37,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
 | Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
-| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0048, 0050–0064; 0043–0045 and 0050–0054 proposed; 0036 superseded by 0057) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0048, 0050–0065; 0043–0045 and 0050–0054 proposed; 0036 superseded by 0057) |
 | Storage choice, layers, retention | [data/storage.md](data/storage.md) |
 | `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
 | `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |

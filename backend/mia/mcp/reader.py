@@ -94,7 +94,15 @@ from mia.mcp.status import (
     stream_health,
     writers_of,
 )
-from mia.mcp.tokens import BOOTSTRAP_REFUSAL, BOOTSTRAP_TOOLS, DEMO_READ_SCOPES, SCOPES, MiaAccessToken
+from mia.mcp.tokens import (
+    BOOTSTRAP_DEMO_READS,
+    BOOTSTRAP_REFUSAL,
+    BOOTSTRAP_TOOLS,
+    DEMO_READ_SCOPES,
+    SCOPES,
+    MiaAccessToken,
+)
+from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.memory import settings as memory_settings
 from mia.memory.index import summary_for
@@ -302,19 +310,36 @@ class Caller:
         (``bootstrap``) passes only for a tool in ``BOOTSTRAP_TOOLS``, whatever its usual scope, and never
         for a check that names no tool (resources, P16.14). Inside a demo read that ``call_tool`` admitted
         (``demo_reads``, P21.04) its ``read`` and ``memory`` checks pass too."""
-        if self.bootstrap:
-            if tool in BOOTSTRAP_TOOLS:
-                return
-            if self.demo_reads and scope in DEMO_READ_SCOPES:
-                return  # P21.04: call_tool admitted this demo read for this call only
-            raise ReadError(BOOTSTRAP_REFUSAL)
-        if self.has(scope):
+        if self.admits(scope, tool=tool):
             return
+        if self.bootstrap:
+            raise ReadError(BOOTSTRAP_REFUSAL)
         message = f"this token has no {scope} scope"
         if tool is not None:
             wider = " or ".join(SCOPE_IMPLIED_BY.get(scope, ()))
             message += f"; {tool} needs {scope}" + (f" (or {wider})" if wider else "")
         raise ReadError(message)
+
+    def admits(self, scope: str, *, tool: str | None = None, demo_open: bool = False) -> bool:
+        """The one decision behind ``require`` and the token's ``tools/list`` (P25.22, ADR-0065).
+
+        The setup token (``bootstrap``) is admitted for a ``BOOTSTRAP_TOOLS`` tool, inside an admitted demo
+        read (``demo_reads``) for the ``read`` and ``memory`` checks, and, when ``demo_open`` says the install
+        holds only demo data, for a ``BOOTSTRAP_DEMO_READS`` tool (``call_tool`` then admits the read per
+        call, P21.04). Any other token is admitted when it holds ``scope`` or a scope implying it."""
+        if self.bootstrap:
+            if tool in BOOTSTRAP_TOOLS:
+                return True
+            if self.demo_reads and scope in DEMO_READ_SCOPES:
+                return True  # P21.04: call_tool admitted this demo read for this call only
+            return demo_open and tool in BOOTSTRAP_DEMO_READS
+        return self.has(scope)
+
+    def may_call(self, tool: str, *, demo_open: bool = False) -> bool:
+        """Whether ``tools/list`` shows ``tool`` to this token (P25.22): ``admits`` with the tool's scope from
+        ``TOOL_SCOPES``; a tool without a scope there is never listed (fail closed)."""
+        scope = TOOL_SCOPES.get(tool)
+        return scope is not None and self.admits(scope, tool=tool, demo_open=demo_open)
 
     def require_read(self) -> None:
         self.require(READ_SCOPE)

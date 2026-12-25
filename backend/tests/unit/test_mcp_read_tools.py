@@ -58,7 +58,7 @@ from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, containe
 from mia.mcp.repo_tools import REPO_TOOLS
 from mia.mcp.sandbox.runner import Worker
 from mia.mcp.server import MCP_PATH
-from mia.mcp.tokens import TokenStore
+from mia.mcp.tokens import SCOPES, TokenStore
 from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
@@ -112,6 +112,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         tokens = TokenStore(engine)
         issued = {
             "all": tokens.create("all").token,
+            "every": tokens.create("every", scopes=list(SCOPES)).token,  # P25.22: lists the whole registry
             "puzzle": tokens.create("puzzle", projects=[PUZZLE]).token,
             "habit": tokens.create("habit", projects=[HABIT]).token,
             "propose": tokens.create("propose", scopes=["propose"]).token,
@@ -166,7 +167,7 @@ def error(result: CallToolResult) -> str:
 
 
 async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(site: dict[str, str]) -> None:
-    http = create_mcp_http_client(headers={"Authorization": f"Bearer {site['all']}"})
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {site['every']}"})
     async with http, Client(streamable_http_client(site["url"], http_client=http)) as client:
         tools = (await client.list_tools()).tools
     names = [t.name for t in tools]

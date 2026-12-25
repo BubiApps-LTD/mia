@@ -30,6 +30,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 
 from mia.app import create_app
 from mia.mcp.server import LIST_TTL_MS, MCP_PATH, transport_security
+from mia.mcp.tools import TOOL_SCOPES
 from mia.state import open_state, state_path
 from mia.state.settings import SettingError, normalize_public_url, public_url, set_public_url
 
@@ -98,7 +99,9 @@ def _app_with_tools(data_dir: Path) -> FastAPI:
 
 
 @pytest.fixture
-def base_url(data_dir: Path) -> Iterator[str]:
+def base_url(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    for name in ("zeta_tool", "alpha_tool", "mid_tool"):  # P25.22: a tool without a scope is never listed
+        monkeypatch.setitem(TOOL_SCOPES, name, "read")
     engine = open_state(state_path(data_dir))
     set_public_url(engine, f"https://{PUBLIC_HOST}/")
     engine.dispose()

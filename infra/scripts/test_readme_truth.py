@@ -179,6 +179,21 @@ def test_trust_context_growth_proofs_and_footer():
                'a code line of')
 
 
+
+def test_context_cost_quotes_the_analyst_row_of_the_per_token_table():
+    """P25.22: the README's context-cost paragraph quotes the full list and the `analyst` row of tool-schemas.md
+    (what that token's tools/list hands a model); a figure that differs from the table fails."""
+    schemas = open(os.path.join(REPO, rt.TOOL_SCHEMAS), encoding='utf-8').read()
+    row = next(r for r in rt.PRESET_ROW.finditer(schemas) if r.group('preset') == 'analyst')
+    text = readme()
+    assert rt.context_problems(text, schemas) == []
+    stale = text.replace(row.group('model_tokens'), '17,000', 1)
+    assert has(rt.context_problems(stale, schemas), 'what an `analyst` token gives a model')
+    grown = schemas.replace(row.group(0), row.group(0).replace(row.group('model'), '60,001'), 1)
+    assert has(rt.context_problems(text, grown), '60,001 bytes')
+    assert has(rt.context_problems(text, schemas.replace('| `analyst` |', '| `analysts` |')), 'no `analyst` row')
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

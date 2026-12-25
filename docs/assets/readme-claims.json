@@ -179,6 +179,16 @@
   {
    "page": "README.md",
    "values": [
+    "50",
+    "54,451",
+    "18,151"
+   ],
+   "source": "file:docs/mcp/tool-schemas.md:14",
+   "note": "what an analyst token's tools/list hands a model (P25.22), kept equal to the live list by mcp:parity"
+  },
+  {
+   "page": "README.md",
+   "values": [
     "365"
    ],
    "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_DAYS",

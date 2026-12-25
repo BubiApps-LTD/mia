@@ -87,12 +87,15 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
+from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.types import (
     CallToolResult,
     InputRequiredResult,
+    ListToolsResult,
+    PaginatedRequestParams,
     Prompt,
     Resource,
     ResourceTemplate,
@@ -274,6 +277,12 @@ class MiaMCPServer(MCPServer):
             if demo_read is None:
                 await self._audit(name, audited, token_id, started, None, denied)
                 raise ToolError(denied)
+        elif token is not None and name in TOOL_SCOPES and not Caller.of(token).may_call(name):
+            # P25.22: a tool the token is not listed answers the scope refusal before its arguments are read,
+            # the same text as the step-up 403 (ScopeStepUp) and the tool's own check
+            denied = scope_refusal(self, Caller.of(token), name)
+            await self._audit(name, audited, token_id, started, None, denied)
+            raise ToolError(denied)
         tool = self._tool_manager.get_tool(name)
         schema: dict[str, Any] = tool.parameters if tool is not None else {}
         unknown = refuse_unknown(name, schema, arguments) if tool is not None else None
@@ -382,7 +391,26 @@ class MiaMCPServer(MCPServer):
             logger.exception("could not write the MCP audit row for tool %r", name)
 
     async def list_tools(self) -> list[Tool]:
+        """The whole registry, ordered by name: what the docs, the guide and ``mcp:parity`` read."""
         return sorted(await super().list_tools(), key=lambda tool: tool.name)
+
+    async def tools_for(self, token: AccessToken | None) -> list[Tool]:
+        """The ``tools/list`` a token is served (P25.22, ADR-0065): the registry's tools ``Caller.may_call``
+        admits, the same decision the call-time scope check makes. No token lists nothing (S-03); the setup
+        principal sees the demo reads only while the install holds only demo data (P21.04)."""
+        if token is None:
+            return []
+        caller = Caller.of(token)
+        demo_open = False
+        if caller.bootstrap:
+            engine = self.state_engine() if self.state_engine is not None else None
+            demo_open = engine is not None and bool(await anyio.to_thread.run_sync(demo_only, engine))
+        return [t for t in await self.list_tools() if caller.may_call(t.name, demo_open=demo_open)]
+
+    async def _handle_list_tools(
+        self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        return ListToolsResult(tools=await self.tools_for(get_access_token()))
 
     async def list_prompts(self) -> list[Prompt]:
         return sorted(await super().list_prompts(), key=lambda prompt: prompt.name)
@@ -579,6 +607,19 @@ def insufficient_scope_challenge(needed: str) -> str:
     return f'Bearer error="insufficient_scope", scope="{needed}"'
 
 
+def scope_refusal(server: MCPServer, caller: Caller, tool: str) -> str:
+    """The refusal text of a call ``caller`` may not make (P25.22): the propose tools' human-page refusal
+    for a token without propose (P24.79), else ``Caller.require``'s text naming the missing scope."""
+    needed = TOOL_SCOPES[tool]
+    if needed == PROPOSE_SCOPE and not caller.bootstrap and not caller.has(needed):
+        return no_propose_refusal(tool, allowed_public_url(server) or local_origin())
+    try:
+        caller.require(needed, tool=tool)
+    except ReadError as exc:
+        return str(exc)
+    return ""
+
+
 class ScopeStepUp:
     """Pre-dispatch scope check of a 2026-07-28 ``tools/call`` (P16.07, ADR-0045).
 
@@ -629,15 +670,11 @@ class ScopeStepUp:
         if await TransportSecurityMiddleware(settings).validate_request(Request(scope), is_post=True):
             return None  # the transport answers it (421/403/400) as before
         caller = Caller.of(user.access_token)
-        if needed == PROPOSE_SCOPE and not caller.bootstrap and not caller.has(needed):
-            # P24.79: the same human-page refusal the tool gives (public URL, else loopback)
-            origin = allowed_public_url(self._server) or local_origin()
-            return tool, needed, no_propose_refusal(tool, origin), user
-        try:
-            caller.require(needed, tool=tool)
-        except ReadError as exc:
-            return tool, needed, str(exc), user
-        return None
+        if caller.may_call(tool):
+            return None
+        # P24.79: a token without propose gets the human-page refusal the tool gives (public URL, else
+        # loopback); any other the text naming the missing scope (P25.22: the same decision as tools/list)
+        return tool, needed, scope_refusal(self._server, caller, tool), user
 
 
 def mount_app(server: MCPServer, public_url: str | None = None) -> ASGIApp:

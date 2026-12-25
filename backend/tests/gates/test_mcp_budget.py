@@ -12,6 +12,10 @@ Tokens are counted conservatively as one token per three UTF-8 bytes (no tokeniz
 The checks run against a reference renderer and must catch a renderer without a budget and a renderer
 that puts provenance last. Since P3.06 they also run against the real ``mia.mcp.budget.render`` (same
 ``Render`` signature); a missing renderer fails the gate.
+
+Since P25.22 (ADR-0065) the gate also bounds what each token preset's ``tools/list`` hands a model (name,
+description, input schema; ``mia.mcp.docgen.model_bytes``): ``MODEL_BOUNDS``, set from the first measurement
+(2026-12-25) plus 10 %. A bigger list is a decision: raise the bound in the same change, with the reason.
 """
 
 import math
@@ -179,3 +183,51 @@ def test_fifty_tracked_jobs_fit_the_default_budget(tmp_path: Path) -> None:
         assert tokens(json.dumps(status)) <= MAX_BUDGET
     finally:
         engine.dispose()
+
+
+# --- P25.22: what a token's tools/list hands a model -------------------------------------------------------
+
+MODEL_BOUNDS: dict[str, int] = {
+    "read": 42_572,  # 38,701 bytes measured 2026-12-25, plus 10 %
+    "analyst": 59_897,  # 54,451 bytes
+    "setup": 89_614,  # 81,467 bytes
+    "every scope": 117_594,  # 106,903 bytes
+}
+
+
+def model_size_violations(tools: Sequence[object]) -> list[str]:
+    from mia.mcp import docgen
+
+    found: list[str] = []
+    for preset, scopes in docgen.PRESETS:
+        bound = MODEL_BOUNDS.get(preset)
+        if bound is None:
+            found.append(f"{preset}: no model-facing bound in MODEL_BOUNDS")
+            continue
+        size = docgen.model_bytes(docgen.preset_tools(tools, scopes))  # type: ignore[arg-type]
+        if size > bound:
+            found.append(
+                f"{preset}: {size:,} bytes given to a model > {bound:,} "
+                f"(about {math.ceil(size / 3):,} tokens)"
+            )
+    return found
+
+
+def test_each_preset_tool_list_stays_within_its_model_bound() -> None:
+    from mia.mcp import docgen
+
+    assert model_size_violations(docgen.list_tools()) == []
+
+
+def test_the_model_bound_catches_a_grown_read_list() -> None:
+    from mcp.types import Tool
+
+    from mia.mcp import docgen
+
+    tools = docgen.list_tools()
+    first = next(t for t in tools if t.name == "sql_query")
+    padded = first.model_copy(update={"description": (first.description or "") + " padding" * 1_000})
+    grown = [padded if t.name == "sql_query" else t for t in tools]
+    found = model_size_violations(grown)
+    assert any(v.startswith("read: ") for v in found), found
+    assert isinstance(padded, Tool)

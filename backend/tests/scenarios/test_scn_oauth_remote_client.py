@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import anyio.to_thread
 import httpx2
 import pytest
 import uvicorn
@@ -56,6 +57,7 @@ from mia.connectors.base.fetch import RestrictedFetcher
 from mia.connectors.base.http import Request as FetchRequest
 from mia.connectors.base.http import Response as FetchResponse
 from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, project_slug
+from mia.mcp import docgen
 from mia.mcp.server import MCP_PATH, apply_public_url
 from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
 from mia.oauth.cimd import CimdResolver
@@ -463,7 +465,12 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
         tools = (await client.list_tools()).tools
         names = [t.name for t in tools]
         assert forbidden_tool_names(names) == []  # U-02: no approve/execute tool, whatever the scope
-        writes = {t.name for t in tools if not (t.annotations and t.annotations.read_only_hint)}
+        # P25.22 (ADR-0065): a read token is listed only the read tools, so no write tool at all
+        assert names == sorted(n for n in names if TOOL_SCOPES[n] == "read")
+        assert {t.name for t in tools if not (t.annotations and t.annotations.read_only_hint)} == set()
+        registry = await anyio.to_thread.run_sync(docgen.list_tools)  # the registry WRITE_CALLS covers
+        assert set(names) == {t.name for t in registry if TOOL_SCOPES[t.name] == "read"}
+        writes = {t.name for t in registry if not (t.annotations and t.annotations.read_only_hint)}
         assert writes == set(WRITE_CALLS), "cover every write tool in WRITE_CALLS"
         for name in writes:  # a tool without readOnlyHint needs its own scope, never read (P18.12)
             assert TOOL_SCOPES[name] != "read", name

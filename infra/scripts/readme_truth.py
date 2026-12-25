@@ -10,7 +10,8 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
   - has "What can I ask?" followed directly by "## Install", "Who is it for" once and "Not for you if" before
     Install, and at most WORD_SHARE of the round-2 draft's words (DRAFT_WORDS, J-30);
   - carries the trust-boundary sentence and its link (J-27), the `tools/list` size of docs/mcp/tool-schemas.md
-    in the paragraph that names a client other than Claude Code (J-28), the client line
+    and its `analyst` row (what that token hands a model, P25.22) in the paragraph that names a client other
+    than Claude Code (J-28), the client line
     `docker exec mia agent-header` and never `docker exec mia mia agent-header` (J-33);
   - shows every `docker run` line in a code block, backslash-wrapped and pinned (infra/scripts/test_install_paths.py),
     a persistent line and the hardened compose line (J-34); while CHANGELOG.md has no released version: no release
@@ -160,19 +161,38 @@ def trust_problems(text):
     return p
 
 
+CONTEXT_PRESET = 'analyst'  # the token preset whose model-facing size the README quotes (P25.22)
+PRESET_ROW = re.compile(r'^\| `(?P<preset>[^`]+)` \| [^|]+ \| (?P<tools>[\d,]+) \| (?P<full>[\d,]+) bytes, about '
+                        r'(?P<full_tokens>[\d,]+) tokens \| (?P<model>[\d,]+) bytes, about (?P<model_tokens>[\d,]+) '
+                        r'tokens \|$', re.M)
+
+
 def context_problems(text, schemas):
-    """The `tools/list` size measured in tool-schemas.md, quoted next to a client other than Claude Code."""
+    """The context cost of tool-schemas.md, quoted next to a client other than Claude Code (J-28): the full
+    `tools/list` size and, since P25.22, what an `analyst` token's list hands a model (its table row), each
+    with its bytes and tokens."""
     m = re.search(r'`tools/list`: ([\d,]+) bytes, about ([\d,]+) tokens', schemas)
     if not m:
         return [f'{TOOL_SCHEMAS}: no "`tools/list`: <bytes> bytes, about <tokens> tokens" line']
+    row = next((r for r in PRESET_ROW.finditer(schemas) if r.group('preset') == CONTEXT_PRESET), None)
+    if row is None:
+        return [f'{TOOL_SCHEMAS}: no `{CONTEXT_PRESET}` row in the per-token table (P25.22)']
     paras = [para for para in _paragraphs(text) if 'tools/list' in para]
     if not paras:
         return [f'{README}: does not state the size of `tools/list` (J-28)']
-    good = [para for para in paras if m.group(2) in para and any(c in para for c in OTHER_CLIENTS)]
+    wanted = (m.group(1), m.group(2), row.group('tools'), row.group('model'), row.group('model_tokens'))
+    good = [para for para in paras if all(_quoted(v, para) for v in wanted)
+            and CONTEXT_PRESET in para and any(c in para for c in OTHER_CLIENTS)]
     if not good:
-        return [f'{README}: the `tools/list` paragraph must quote about {m.group(2)} tokens and name a client '
+        return [f'{README}: the `tools/list` paragraph must quote the full list ({m.group(1)} bytes, about '
+                f'{m.group(2)} tokens) and what an `{CONTEXT_PRESET}` token gives a model ({row.group("tools")} '
+                f'tools, {row.group("model")} bytes, about {row.group("model_tokens")} tokens) and name a client '
                 f'other than Claude Code ({", ".join(OTHER_CLIENTS)})']
     return []
+
+
+def _quoted(value, para):
+    return re.search(r'(?<![\d,])' + re.escape(value) + r'(?![\d]|,\d)', para) is not None
 
 
 def client_problems(text):

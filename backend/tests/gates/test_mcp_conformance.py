@@ -6,7 +6,8 @@ Against the real MCP server over a real socket (demo data set built into a publi
 the query worker, panel-issued bearer tokens):
 
 - **Deterministic lists:** ``tools/list``, ``prompts/list``, ``resources/list`` and the resource templates
-  are name-ordered and identical across sessions and tokens.
+  are name-ordered and identical across sessions; ``tools/list`` holds the tools the token's scopes can call
+  (P25.22, ADR-0065), the same for tokens of the same scopes whatever their projects.
 - **Valid schemas:** every ``inputSchema`` and ``outputSchema`` is a valid JSON Schema (draft 2020-12) of an
   object; provenance is the first required output field; every data tool except ``catalog_*`` requires
   ``project``; every tool's ``structuredContent`` validates against its ``outputSchema``.
@@ -440,6 +441,8 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         )  # fmt: skip
         issued = {
             "all": tokens.create("all").token,
+            # P25.22: tools/list follows the token's scopes; this token lists the whole registry
+            "every": tokens.create("every", scopes=list(SCOPES)).token,
             "puzzle": puzzle.token,
             "proposer": tokens.create("proposer", scopes=["read", "propose"], projects=[PUZZLE]).token,
             "syncer": tokens.create("syncer", scopes=["sync"], projects=[PUZZLE]).token,
@@ -564,9 +567,16 @@ async def _lists(site: dict[str, str], who: str) -> dict[str, Any]:
 
 
 async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) -> None:
-    first = await _lists(site, "all")
-    assert first == await _lists(site, "all")
-    assert first == await _lists(site, "puzzle")
+    first = await _lists(site, "every")
+    assert first == await _lists(site, "every")
+    # P25.22 (ADR-0065): a read token lists only the read tools, the same with or without a project
+    # restriction (U-09 is checked at call time); prompts and resources are the same for every token
+    read = await _lists(site, "all")
+    assert read == await _lists(site, "puzzle")
+    assert [t["name"] for t in read["tools"]] == [
+        t["name"] for t in first["tools"] if TOOL_SCOPES[t["name"]] == "read"
+    ]
+    assert {k: v for k, v in read.items() if k != "tools"} == {k: v for k, v in first.items() if k != "tools"}
     keys = (("tools", "name"), ("prompts", "name"), ("resources", "uri"), ("templates", "uriTemplate"))
     for kind, key in keys:
         names = [item[key] for item in first[kind]]
@@ -637,7 +647,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
 
 
 async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -> None:
-    tools = (await _lists(site, "all"))["tools"]
+    tools = (await _lists(site, "every"))["tools"]
     assert forbidden_tool_names([t["name"] for t in tools]) == []  # U-02
     for t in tools:
         name = t["name"]
@@ -761,7 +771,7 @@ def secret_fields(schema: Any, path: str = "") -> list[str]:
 
 async def test_no_input_schema_has_a_secret_field(site: dict[str, str]) -> None:
     """Secrets never pass through the LLM (P16.12, U-08/S-01): no tool asks for one in its arguments."""
-    tools = (await _lists(site, "all"))["tools"]
+    tools = (await _lists(site, "every"))["tools"]
     assert {
         t["name"]: secret_fields(t["inputSchema"]) for t in tools if secret_fields(t["inputSchema"])
     } == {}
@@ -824,7 +834,7 @@ async def _every_tool(site: dict[str, str]) -> dict[str, CallToolResult]:
 
 
 async def test_every_result_starts_with_provenance_and_matches_its_schema(site: dict[str, str]) -> None:
-    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "every"))["tools"]}
     results = await _every_tool(site)
     assert set(results) == set(READ_TOOLS)
     for name, result in results.items():
@@ -892,10 +902,11 @@ def _minimal(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 async def test_every_tool_refuses_an_unknown_argument_by_name(site: dict[str, str]) -> None:
-    tools = (await _lists(site, "all"))["tools"]
+    tools = (await _lists(site, "every"))["tools"]
     assert len(tools) > 50
     calls = [(t["name"], {**_minimal(t["inputSchema"]), "zz_not_an_argument": 1}) for t in tools]
-    results = await _calls(site, "all", calls, mode="legacy")  # the refusal precedes the scope check
+    # every scope, so each call reaches the argument check (P25.22: an unlisted tool is refused by scope)
+    results = await _calls(site, "every", calls, mode="legacy")
     for (name, _), result in zip(calls, results, strict=True):
         text = _text(result)
         assert result.is_error, (name, text[:200])
@@ -932,7 +943,7 @@ async def test_repo_log_refuses_since_by_name(site: dict[str, str]) -> None:
 async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot_plan(
     site: dict[str, str],
 ) -> None:
-    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "every"))["tools"]}
     action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
     propose = {"project": PUZZLE, "actions": [action], "rationale": "test"}
     results = await _calls(
@@ -1121,7 +1132,7 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
 async def test_activity_list_answers_with_provenance_and_marks_its_text(site: dict[str, str]) -> None:
     """P24.03: ``activity_list`` is read-only with scope ``read``, starts with provenance, matches its schema,
     and a pull's hostile error comes back escaped and marked (S-08); its CSV export is marked too."""
-    schemas = {t["name"]: t for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t for t in (await _lists(site, "every"))["tools"]}
     tool = schemas["activity_list"]
     assert tool["annotations"]["readOnlyHint"] is True
     assert TOOL_SCOPES["activity_list"] == "read"
@@ -1146,7 +1157,7 @@ async def test_activity_list_answers_with_provenance_and_marks_its_text(site: di
 async def test_human_requests_list_answers_with_provenance_and_holds_no_link(site: dict[str, str]) -> None:
     """P24.10: ``human_requests_list`` is read-only with scope ``read``, starts with provenance, matches its
     schema, marks the names people typed (S-08) and lists the open review page without its ID or hash."""
-    schemas = {t["name"]: t for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t for t in (await _lists(site, "every"))["tools"]}
     tool = schemas["human_requests_list"]
     assert tool["annotations"]["readOnlyHint"] is True
     assert TOOL_SCOPES["human_requests_list"] == "read"
@@ -1168,7 +1179,7 @@ async def test_human_requests_list_answers_with_provenance_and_holds_no_link(sit
 
 async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, str]) -> None:
     """P18.11 (S-08, U-03): note text written by people and agents is untrusted like source text."""
-    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "every"))["tools"]}
     calls: list[tuple[str, dict[str, Any]]] = [
         ("memory_index", {"project": PUZZLE}),
         ("memory_read", {"project": PUZZLE, "slugs": ["planted", "ads"], "follow_links": 1}),

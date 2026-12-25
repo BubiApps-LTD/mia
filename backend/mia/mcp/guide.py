@@ -215,6 +215,11 @@ def tools_markdown(tools: Sequence[Tool]) -> str:
         "full description and schemas. No tool approves or executes an ad change: only the human does, in "
         "MIA's panel (U-02).",
         "",
+        "`tools/list` shows only the tools your token's scopes can call (ADR-0065); this guide lists every "
+        "tool. A call outside your list is refused with the scope it needs. For wider access, ask the human "
+        "for a token with that scope: the Agents page of MIA's panel, or `mcp_token_create` from an agent "
+        "that holds `admin`.",
+        "",
         "## Tools",
         "",
     ]
