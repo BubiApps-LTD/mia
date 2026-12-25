@@ -747,3 +747,93 @@ describe("a demo connection's change says it runs on the demo sandbox (P24.54)",
     expect(document.body).not.toHaveTextContent("Demo sandbox");
   });
 });
+
+/**
+ * P24.75: a form sent from a second tab after the first tab used the link gets the server's one 404. The page
+ * no longer reads that as "expired" from the clock: it asks the proposal what became of the change.
+ */
+describe("a review link used in another tab (P24.75)", () => {
+  const PAST = { ...FORM, expires_at: "2026-12-21T09:15:00Z" };
+
+  function secondTab(actionStatus: string | null) {
+    return createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        const path = new URL(request.url).pathname;
+        let body: unknown = { detail: "Not Found" };
+        let status = 200;
+        if (path === "/api/auth/status") {
+          body = {
+            setup_required: false,
+            authenticated: true,
+            totp_enabled: false,
+            csrf_token: "t",
+          };
+        } else if (path === "/api/actions/settings") {
+          body = SETTINGS;
+        } else if (path === `/api/review/${LINK}` && request.method === "GET") {
+          body = PAST;
+        } else if (path === `/api/review/${LINK}`) {
+          status = 404;
+          body = { detail: "this link is unknown, used or expired" };
+        } else if (path === "/api/actions/proposals/prop_1" && actionStatus !== null) {
+          body = {
+            ...PAST,
+            actions: [{ ...FORM.action, status: actionStatus }],
+            statuses: [actionStatus],
+            approve_all_max: 10,
+          };
+        } else {
+          status = 404;
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      },
+    });
+  }
+
+  async function approveIn(client: ReturnType<typeof createApiClient>) {
+    render(<App router={createAppRouter({ initialPath: `/review/${LINK}` })} client={client} />);
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Approve/ }));
+  }
+
+  it("says the link was used and never 'Nothing was sent' when the first tab applied the change", async () => {
+    await approveIn(secondTab("applied"));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This link was already used" }),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/nothing was sent/i);
+    expect(document.body).not.toHaveTextContent("in this tab");
+    expect(
+      screen.getByText(
+        "It was already decided in another tab or in Approvals and now reads Applied. What was sent to your ad account is in Approvals.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says 'Nothing was sent' only when the change is still waiting and the link expired", async () => {
+    await approveIn(secondTab("pending_approval"));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This link has expired" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Nothing was sent to your ad account.")).toBeInTheDocument();
+  });
+
+  it("does not claim an expiry when the change cannot be read", async () => {
+    await approveIn(secondTab(null));
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "This link has expired or was already used",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing was sent to your ad account.")).not.toBeInTheDocument();
+  });
+});

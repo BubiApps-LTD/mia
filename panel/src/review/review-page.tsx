@@ -131,10 +131,10 @@ function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   });
   const [outcome, setOutcome] = useState<ReviewOutcome | null>(null);
   const [reason, setReason] = useState<RejectReason | null>(null);
-  const [gone, setGone] = useState<GoneKind | null>(null);
+  const [gone, setGone] = useState<ReviewGoneState | null>(null);
   useSessionEndedQuery(form.error);
 
-  if (gone !== null) return <ReviewGone kind={gone} />;
+  if (gone !== null) return <ReviewGone {...gone} />;
   if (outcome !== null) return <Decided outcome={outcome} detail={form.data} reason={reason} />;
   if (form.error instanceof LinkGoneError) {
     return <ReviewGone kind={goneKind(linkId, null)} />;
@@ -162,12 +162,23 @@ const REVIEW_GONE_OUTCOMES: Record<GoneKind, string> = {
   gone: "If it expired, nothing was sent to your ad account. If it was used, its outcome is in Approvals.",
 };
 
-function ReviewGone({ kind }: { kind: GoneKind }) {
+/**
+ * A dead review link (P24.75): its kind, and the state word of the change when it was decided elsewhere (a
+ * second tab, or Approvals), so a used link never reads "Nothing was sent".
+ */
+type ReviewGoneState = { kind: GoneKind; decided?: string };
+
+/** The outcome line of a link used elsewhere: the change's state now, and where what was sent is. */
+function decidedElsewhere(word: string): string {
+  return `It was already decided in another tab or in Approvals and now reads ${word}. What was sent to your ad account is in Approvals.`;
+}
+
+function ReviewGone({ kind, decided }: ReviewGoneState) {
   return (
     <LinkGone
       kind={kind}
       headingId="review-gone"
-      outcome={REVIEW_GONE_OUTCOMES[kind]}
+      outcome={decided === undefined ? REVIEW_GONE_OUTCOMES[kind] : decidedElsewhere(decided)}
       next={
         <Link to="/actions" className="font-medium underline underline-offset-4">
           Open Approvals
@@ -256,7 +267,7 @@ function ReviewDecision({
   totp: boolean;
   detail: ReviewForm;
   onDecided: (outcome: ReviewOutcome, reason?: RejectReason) => void;
-  onGone: (kind: GoneKind) => void;
+  onGone: (gone: ReviewGoneState) => void;
 }) {
   const client = useApi();
   const ended = useSessionEnded();
@@ -271,14 +282,32 @@ function ReviewDecision({
   const writesOff = useWritesOff();
   const target = entityLabel(action.entity, action.campaign_id, action.connection_id, names);
 
+  /**
+   * Which dead link a 404 of the decision is (P24.75). The server's one 404 never says whether the link was
+   * used or expired, and the clock alone cannot tell: another tab may have used the link before it expired.
+   * So the page reads the change itself: decided means used elsewhere (never "Nothing was sent"); still
+   * waiting and past the expiry means expired; unreadable means the undistinguished "gone".
+   */
+  async function goneState(): Promise<ReviewGoneState> {
+    const { data } = await client.GET("/api/actions/proposals/{proposal_id}", {
+      params: { path: { proposal_id: detail.proposal_id } },
+    });
+    const now = data?.actions.find((a) => a.action_id === action.action_id);
+    if (now === undefined) return { kind: "gone" };
+    if (now.status !== "pending_approval") {
+      return { kind: "used", decided: adState(now.status, now.outcome_kind).word };
+    }
+    return { kind: Date.parse(detail.expires_at) <= Date.now() ? "expired" : "gone" };
+  }
+
   /** A 401 or 404 of the decision: sign in again, or the link was used or expired in between. */
-  function lost(status: number): boolean {
+  async function lost(status: number): Promise<boolean> {
     if (status === 401) {
       ended();
       return true;
     }
     if (status === 404) {
-      onGone(Date.parse(detail.expires_at) <= Date.now() ? "expired" : "used");
+      onGone(await goneState().catch((): ReviewGoneState => ({ kind: "gone" })));
       return true;
     }
     return false;
@@ -310,7 +339,7 @@ function ReviewDecision({
     setPassword("");
     setCode("");
     if (data === undefined) {
-      if (lost(response.status)) return;
+      if (await lost(response.status)) return;
       setError(errorMessage(failure, "The decision could not be recorded."));
       return;
     }
@@ -330,7 +359,7 @@ function ReviewDecision({
     });
     setBusy(false);
     if (data === undefined) {
-      if (lost(response.status)) return;
+      if (await lost(response.status)) return;
       setRejectError(errorMessage(failure, "The rejection could not be recorded."));
       return;
     }
