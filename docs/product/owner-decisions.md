@@ -1,6 +1,6 @@
 # Owner decisions and how the blueprint was produced
 
-> Last updated: 2026-12-23 — P23.04 (service initials removed, [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md)); 2026-12-21 — public-readiness plan (section "2026-12-21 — public-readiness round"); 2026-10-30 — P0.01 · Source: blueprint §0.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-25 — approval point 2 (M43); 2026-12-23 — P23.04 (service initials removed, [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md)); 2026-12-21 — public-readiness plan (section "2026-12-21 — public-readiness round"); 2026-10-30 — P0.01 · Source: blueprint §0.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The following were done, in order, in the conversation thread:
 
@@ -48,3 +48,6 @@ The owner approved the CEO plan of 2026-12-21 (agent-first setup, a demo story, 
 | Logo colour and square mark | After seeing the drawn draft (three brass variants, seven square reductions): the all-bone variant, with no brass in the logo, and the `M` alone inside the double rule for favicon, sidebar and avatar | [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md), [draft](../research/public-readiness-2026-12/logo-v3/README.md), task P23.01 |
 | Frozen blueprint | No objection to redacting the four rows that hold the initials of a real intelligence service, with refreshed integrity pins; nothing else in the frozen files changes | [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md), task P23.04 |
 | Palette and spelling (S6) | Ink `#0b1220`, paper `#f6f5f0`, one brass `#d2aa55` (brass text on light `#7f5c12`); violet retired. Prose writes "MIA"; drawn lockups write `M.I.A` with two stops and no trailing stop | [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md) |
+| Approval point 2 (M43, 2026-12-25) | Approved as built: the README, the hero, the logo files, the panel and the demo app names (Saffron Ladder, Cedar Ritual, Mossy Riddle). The judge scores stayed under the mean of 8 after the allowed two rounds; the owner accepts the built state, so G-JUDGE passes by the owner's choice | [scores and fixes](public-readiness-panel-polish-tasks.md), [launch polish](public-readiness-launch-polish-tasks.md), tasks P24.08, P25.10 |
+| Sidebar brand (M43) | The panel sidebar keeps the nameplate, as built. The square mark stays for the favicon and the avatar. This replaces "sidebar" in the row "Logo colour and square mark" above | [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md), task P25.10 |
+| Sources that cannot be connected yet (M43) | Meta Ads, TikTok Ads, Adapty and Firebase raw events go public marked "not yet"; making them connectable is roadmap work, not a condition of going public | [README](../../README.md), [source catalog](../connectors/README.md), task P25.23 |

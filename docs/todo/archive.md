@@ -1037,7 +1037,7 @@ infra/scripts/gate perf:bench
 - [x] ⛓P25.02 **P25.18 — `record REC-3` works again after `instance`.** `infra/scripts/record_sessions.py:546`: a leftover `REC-3a.jsonl` makes the new container skip turn one, so the note proposal turn two approves does not exist; `instance` must clear or ignore the stale part file. Kaynak: P25 faz review.
 - [x] ⛓P25.03 **P25.19 — The hero and the loop say that Google Play revenue covers only events with an exchange rate.** `docs/assets/readme/hero.json:25`: REC-1's query leaves out events without a rate and the recording says so, but the hero shows only the pull date; add that limit to the hero and the 15 s video caption. Kaynak: P25 faz review.
 
-## Closed tasks of P23, P24, P25 (moved 2026-12-26)
+## Closed tasks of P23, P24, P25 (moved 2026-12-25)
 
 - [x] ⛓P23.08 **P23.09 — A one-letter uppercase extension (.C, .H, .R, .S) no longer hides a dotted forbidden acronym in a file name.** `infra/scripts/forbidden_names.py:172`: `_stems()` keeps a lone uppercase letter after the last dot as part of the name, so `X.Q.Z.C` gives no hit while `X.Q.Z.c` does; decide which uppercase one-letter suffixes count as extensions (or accept the over-match and change the `X.Q.Z.A` test) and add the red-first table rows. Kaynak: P23 faz review.
 - [x] **P24.71 — A panel password pasted into a reject note of a pre-upgrade session is still refused when the note carries a trailing comma.** `backend/mia/panel_api/security.py:158`: with no stored length and a multi-word password ending in `!`, a note like `<password>,` is checked as the comma text or as text without `!` and `,`, never as the password, so the reject is saved and `actions_get` serves it; add the end-trimmed variants that keep the `!`. Kaynak: P24 faz review.
