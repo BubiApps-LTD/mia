@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { DECISION_ITEM, INBOX_SELECTORS, inboxStatePath } from "./capture-inbox";
 import { CAMPAIGN_NAMES, captureAccount, INBOX_STATES, inboxFixture } from "./inbox-fixture";
 import { decodePng } from "./png";
 import { expectOffline, fakeProviderApi } from "./provider-fake";
@@ -226,9 +227,10 @@ async function captureInboxStates(page: Page): Promise<void> {
   // one capture per state, named approvals-<state name>: approvals-pending, approvals-blocked-stale (a stale
   // refusal with its staleness read-back), approvals-blocked-guardrail (a guardrail refusal, P24.49),
   // approvals-expired, approvals-applied, approvals-apply-failed, approvals-read-back-mismatch,
-  // approvals-unknown, approvals-partially-applied and approvals-rejected
+  // approvals-unknown, approvals-partially-applied and approvals-rejected. P25.40: an open item (pending,
+  // unknown) is listed under Pending only; under History its deep link showed another item
   for (const state of INBOX_STATES) {
-    await visit(page, `/actions?view=history&kind=ad&item=${state.id}`, `approvals-${state.name}`);
+    await visit(page, inboxStatePath(state), `approvals-${state.name}`);
   }
   const memoryItem = `memory.${project.project_id}.mp_capture`;
   await visit(
@@ -236,14 +238,16 @@ async function captureInboxStates(page: Page): Promise<void> {
     `/actions?kind=memory&item=${encodeURIComponent(memoryItem)}`,
     "approvals-held-memory-edit",
   );
-  await visit(page, "/actions?item=act_wait", "approvals-inbox");
-  const detail = page.getByRole("region", { name: "Selected item" });
+  await visit(page, `/actions?item=${DECISION_ITEM}`, "approvals-inbox");
+  const { detail: region, approve, reject, rejectSheet } = INBOX_SELECTORS;
+  const detail = page.getByRole(region.role, { name: region.name });
   // P24.52: the detail is titled with the synced campaign name; the inbox has no apply dialog any more
   await expect(detail.getByRole("heading", { level: 2 })).toContainText(CAMPAIGN_NAMES[0]);
-  await expect(detail.getByRole("link", { name: /Review and approve/ })).toBeVisible();
-  await detail.getByRole("button", { name: /^Reject/ }).click();
+  // P25.40: ad account changes are off on the walk's instance, so the primary is a disabled button
+  await expect(detail.getByRole(approve.role, { name: approve.name })).toBeDisabled();
+  await detail.getByRole(reject.role, { name: reject.name }).click();
   await shoot(page, "sheet-approvals-reject", "dialog");
-  await closeDialog(page, page.getByRole("dialog"));
+  await closeDialog(page, page.getByRole(rejectSheet.role, { name: rejectSheet.name }));
   await page.unroute(settings);
   await page.unroute(list);
   await page.unroute(review);
