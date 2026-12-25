@@ -2458,6 +2458,11 @@ export interface components {
             /** Entity */
             entity: string;
             entity_changed_since?: components["schemas"]["EntityChangedSince"] | null;
+            /**
+             * Entity May Have Changed
+             * @default false
+             */
+            entity_may_have_changed: boolean;
             /** Outcome Kind */
             outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Source */
@@ -2524,6 +2529,11 @@ export interface components {
             entity_changed_since?: components["schemas"]["EntityChangedSince"] | null;
             /** Entity Kind */
             entity_kind: string;
+            /**
+             * Entity May Have Changed
+             * @default false
+             */
+            entity_may_have_changed: boolean;
             /** Guardrails */
             guardrails: components["schemas"]["GuardrailCheck"][];
             /** Inverse */

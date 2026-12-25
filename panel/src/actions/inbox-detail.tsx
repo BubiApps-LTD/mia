@@ -22,6 +22,7 @@ import {
   fieldLabel,
   fieldValueText,
   liveNowSentences,
+  entityMayHaveChanged,
   platformLabel,
   REJECT_CODES,
   type RejectCode,
@@ -396,7 +397,7 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
   };
   const stale = kept?.check === "staleness";
   // P24.88: MIA changed the entity after the live read, so the Before value carries its read time
-  const changedSince = action.status === "pending_approval" && action.entity_changed_since != null;
+  const changedSince = entityMayHaveChanged(action);
   const readStatus =
     READ_BACK_STATUSES.has(action.status) ||
     (action.status === "failed" &&
@@ -757,7 +758,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
         <>
           <DecisionBar
             // P24.88: once MIA changed the entity, the Before value may be gone: Reject keeps nothing named
-            rejectHint={action.entity_changed_since == null ? `keeps ${current}` : null}
+            rejectHint={entityMayHaveChanged(action) ? null : `keeps ${current}`}
             approveVerb="Review and approve"
             approveHint={`sets ${proposed}`}
             approveTo={data.proposal_id}

@@ -297,6 +297,16 @@ export const MONEY_FIELDS: ReadonlySet<string> = new Set([
   "deep_cpa_bid",
 ]);
 
+/** P24.88: MIA's records hold a later change on a pending action's entity, so its Before value may be gone. */
+export function entityMayHaveChanged(
+  action: Pick<ActionReview, "status" | "entity_changed_since" | "entity_may_have_changed">,
+): boolean {
+  return (
+    action.status === "pending_approval" &&
+    (action.entity_changed_since != null || action.entity_may_have_changed)
+  );
+}
+
 /**
  * The currency an action's amounts are in: the source-reported `before.currency` (every budget plan reads
  * it as a touched field), else the `params.currency` the agent gave, else none (P24.25).

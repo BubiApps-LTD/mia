@@ -194,8 +194,11 @@ class ActionReview(_Body):
     """From the newest event (P24.49): ``not_confirmed`` when a read-back confirmed no field because a
     dependency moved, ``guardrail`` when a guardrail refused it before anything was sent; else null."""
     entity_changed_since: EntityChangedSince | None = None
-    """Pending approval only (P24.88): the newest other MIA action applied on the same connection and
-    entity after this action's live read, so its Before value may be gone; ``None`` otherwise."""
+    """Pending approval only (P24.88): this project's newest other MIA action applied on the same
+    connection and entity after this action's live read, so its Before value may be gone; else ``None``."""
+    entity_may_have_changed: bool = False
+    """Pending approval only: a later MIA change on the entity, of this project or not. Alone (with
+    ``entity_changed_since`` null) it stands for another project's change, which is not named (U-09)."""
     demo_sandbox: bool = False
     """The action's connection is a ``mia demo`` ad connection (demo_connections, the PlatformSettings.demo
     rule of P24.43): an approved change is applied on MIA's demo sandbox and nothing is sent to the platform
@@ -253,6 +256,8 @@ class ActionBrief(_Body):
     """As ``ActionReview.outcome_kind`` (P24.49)."""
     entity_changed_since: EntityChangedSince | None = None
     """As ``ActionReview.entity_changed_since`` (P24.88)."""
+    entity_may_have_changed: bool = False
+    """As ``ActionReview.entity_may_have_changed``."""
     demo_sandbox: bool = False
     """As ``ActionReview.demo_sandbox`` (P24.54)."""
 
@@ -655,6 +660,7 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
                 reject_reason=a["reject_reason"],
                 outcome_kind=a["outcome_kind"],
                 entity_changed_since=a["entity_changed_since"],
+                entity_may_have_changed=a["entity_may_have_changed"],
                 demo_sandbox=a["connection_id"] in demo,
             )
             for a in view["actions"]

@@ -47,6 +47,7 @@ function action(overrides: Partial<ActionReview>): ActionReview {
     undo_available: false,
     platform_notes: [],
     demo_sandbox: false,
+    entity_may_have_changed: false,
     ...(own === undefined ? {} : { campaign_id: own }),
     ...overrides,
   };
@@ -240,6 +241,7 @@ class FakeActions {
           status: a.status,
           outcome_kind: a.outcome_kind ?? null,
           demo_sandbox: a.demo_sandbox,
+          entity_may_have_changed: a.entity_may_have_changed,
         })),
       })),
       pending_approval: this.pending,
@@ -2928,6 +2930,7 @@ function demoServer(): FakeActions {
     connection_id: "conn-tiktok_ads",
     connection_name: "Northwind TikTok",
     demo_sandbox: true,
+    entity_may_have_changed: false,
   };
   server.proposals = {
     prop_demo: {
@@ -3031,7 +3034,7 @@ describe("A demo connection's change says it runs on the demo sandbox (P24.54)",
 });
 
 /** P24.88: one pending pause whose campaign MIA paused through an earlier approved change. */
-function changedServer(changed: boolean): FakeActions {
+function changedServer(changed: boolean | "elsewhere"): FakeActions {
   const server = new FakeActions();
   const base = server.proposals.prop_1 as ProposalReview;
   server.pending = 1;
@@ -3044,13 +3047,15 @@ function changedServer(changed: boolean): FakeActions {
         action({
           action_id: "act_moved",
           live_read_at: "2026-10-31T09:00:00Z",
-          entity_changed_since: changed
-            ? {
-                action_id: "act_first",
-                action_type: "set_status",
-                applied_at: "2026-10-31T09:05:00Z",
-              }
-            : null,
+          entity_changed_since:
+            changed === true
+              ? {
+                  action_id: "act_first",
+                  action_type: "set_status",
+                  applied_at: "2026-10-31T09:05:00Z",
+                }
+              : null,
+          entity_may_have_changed: changed !== false,
         }),
       ],
       events: [],
@@ -3076,6 +3081,26 @@ describe("A pending change on an entity MIA changed since (P24.88)", () => {
     renderPanel(changedServer(true), "/actions/prop_changed");
     expect(
       await screen.findByText("This campaign changed since the agent suggested this"),
+    ).toBeInTheDocument();
+  });
+
+  it("says the value may be old, and nothing else, for a change made in another project", async () => {
+    renderPanel(changedServer("elsewhere"), "/actions?item=act_moved");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const values = await within(detail).findByRole("table", { name: "Values" });
+    const alert = within(detail).getByText(
+      "This campaign may have changed since the agent suggested this",
+    );
+    expect(alert.closest("[role=status]")).toHaveTextContent(
+      "The Before value below is from 2026-10-31 09:00 UTC and may be out of date. The full review reads the live value again and refuses a change made on old data.",
+    );
+    expect(detail).not.toHaveTextContent("MIA applied an earlier change");
+    expect(values).toHaveTextContent("Before (read 2026-10-31 09:00 UTC)Active");
+    expect(within(detail).getByRole("button", { name: /^Reject/ })).toHaveTextContent(/^Reject$/);
+    cleanup();
+    renderPanel(changedServer("elsewhere"), "/actions/prop_changed");
+    expect(
+      await screen.findByText("This campaign may have changed since the agent suggested this"),
     ).toBeInTheDocument();
   });
 

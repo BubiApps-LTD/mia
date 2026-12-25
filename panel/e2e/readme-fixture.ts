@@ -219,6 +219,7 @@ const PENDING = {
       source: SOURCE,
       status: "pending_approval",
       demo_sandbox: true,
+      entity_may_have_changed: false,
     },
   ],
 };
@@ -230,6 +231,7 @@ const ACTION = {
   connection_id: "tiktok-demo-1",
   connection_name: demoAccountName(SOURCE),
   demo_sandbox: true,
+  entity_may_have_changed: false,
   entity: ENTITY,
   entity_kind: "campaign",
   campaign_id: ENTITY.split("/")[1] ?? ENTITY,

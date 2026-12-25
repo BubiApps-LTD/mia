@@ -530,7 +530,13 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1114,7 +1120,13 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1625,7 +1637,13 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2166,7 +2184,13 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2810,7 +2834,13 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [

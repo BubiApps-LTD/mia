@@ -238,9 +238,13 @@ class EntityChangedSince(BaseModel):
 
 
 CHANGED_SINCE = (
-    "pending_approval only: the newest other MIA action applied on the same connection and entity after "
-    "this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside "
-    "MIA are not detected; the panel's full review reads the live value again."
+    "pending_approval only: this project's newest other MIA action applied on the same connection and "
+    "entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes "
+    "made outside MIA are not detected; the panel's full review reads the live value again."
+)
+MAY_HAVE_CHANGED = (
+    "pending_approval only: true when MIA's records show the entity's values may have changed after "
+    "live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project."
 )
 
 
@@ -266,6 +270,7 @@ class ActionSummary(BaseModel):
         "on MIA's demo sandbox and nothing is sent to the platform.",
     )
     entity_changed_since: EntityChangedSince | None = Field(default=None, description=CHANGED_SINCE)
+    entity_may_have_changed: bool = Field(default=False, description=MAY_HAVE_CHANGED)
 
 
 class ProposalSummary(BaseModel):
@@ -350,6 +355,7 @@ class ActionDetail(BaseModel):
         "on MIA's demo sandbox and nothing is sent to the platform.",
     )
     entity_changed_since: EntityChangedSince | None = Field(default=None, description=CHANGED_SINCE)
+    entity_may_have_changed: bool = Field(default=False, description=MAY_HAVE_CHANGED)
 
 
 class ReadBackField(BaseModel):

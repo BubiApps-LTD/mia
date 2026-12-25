@@ -182,6 +182,21 @@ class ChangedSince:
 
 
 @dataclass(frozen=True)
+class EntityChange:
+    """What MIA's store says about an entity after a live read (P24.88): the later applied action when the
+    reader's own project made it, and whether any project made one (U-09: never which one or when)."""
+
+    own: ChangedSince | None = None
+    may_have_changed: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "entity_changed_since": None if self.own is None else self.own.as_dict(),
+            "entity_may_have_changed": self.may_have_changed,
+        }
+
+
+@dataclass(frozen=True)
 class EventRecord:
     event_id: int
     action_id: str
@@ -552,19 +567,24 @@ class ProposalStore:
         entity: str,
         after: datetime | str,
         exclude: str,
+        project_id: str,
         conn: SAConnection | None = None,
-    ) -> ChangedSince | None:
-        """The newest action on ``connection_id`` and ``entity``, other than ``exclude``, whose status is
-        applied (fully, partly or by reconciliation) and whose applied event is later than ``after``
-        (P24.88). MIA's own store only: no platform call, so a change made outside MIA is not seen."""
+    ) -> EntityChange:
+        """Whether an action on ``connection_id`` and ``entity``, other than ``exclude``, is applied (fully,
+        partly or by reconciliation) with an applied event later than ``after`` (P24.88).
+
+        Only the newest one proposed in ``project_id`` is named. The entity can have moved between projects,
+        so one of another project sets ``may_have_changed`` alone: its ID, type and time stay in that
+        project (U-09). MIA's own store only: no platform call, so a change made outside MIA is not seen."""
         if conn is None:
             with self._engine.connect() as own:
-                return self.changed_since(connection_id, entity, after, exclude, own)
+                return self.changed_since(connection_id, entity, after, exclude, project_id, own)
         since = after if isinstance(after, str) else iso(after)
         applied = sorted(APPLIED_STATUSES)
-        row = conn.execute(
+        later = (
             select(proposal_actions.c.action_id, proposal_actions.c.action_type, action_events.c.at)
             .join(action_events, action_events.c.action_id == proposal_actions.c.action_id)
+            .join(action_proposals, action_proposals.c.proposal_id == proposal_actions.c.proposal_id)
             .where(
                 proposal_actions.c.connection_id == connection_id,
                 proposal_actions.c.entity == entity,
@@ -575,11 +595,13 @@ class ProposalStore:
             )
             .order_by(action_events.c.at.desc(), action_events.c.event_id.desc())
             .limit(1)
-        ).first()
+        )
+        row = conn.execute(later.where(action_proposals.c.project_id == project_id)).first()
         if row is None:
-            return None
+            elsewhere = conn.execute(later.where(action_proposals.c.project_id != project_id)).first()
+            return EntityChange(None, elsewhere is not None)
         m = row._mapping
-        return ChangedSince(m["action_id"], m["action_type"], m["at"])
+        return EntityChange(ChangedSince(m["action_id"], m["action_type"], m["at"]), True)
 
     def blocking(
         self, source: str, connection_id: str, entity: str, conn: SAConnection | None = None

@@ -40,7 +40,7 @@ from mia.actions.proposals import (
     Proposer,
 )
 from mia.actions.spec import ActionRejectedError, Change, WriteSpec
-from mia.actions.store import ProposalStore, pending_counts
+from mia.actions.store import EntityChange, ProposalStore, pending_counts
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.mcp.action_tools import (
     ActionArg,
@@ -894,7 +894,54 @@ async def test_a_pending_action_names_a_later_applied_action_on_its_entity(site:
     site.platform.entities["campaign/c1"]["status"] = "PAUSED"
     later_read = LiveEntity("campaign/c1", dict(site.platform.entities["campaign/c1"]), site.clock.now)
     store = site.store()
-    assert store.changed_since(CONN, "campaign/c1", later_read.read_at, "act_none") is None
+    assert store.changed_since(CONN, "campaign/c1", later_read.read_at, "act_none", "p1") == EntityChange()
     # a rejected action is not pending any more: the flag is None again
     site.store().transition(second["actions"][0]["action_id"], "rejected", actor="panel:s1", now=T0)
     assert flags(second) == (None, None)
+
+
+async def test_a_change_applied_by_another_project_is_a_bare_flag(site: Site) -> None:
+    """U-09: a campaign moves to another project while a suggestion on it is pending, and that project
+    applies a change. A reader of the first project learns only that the value may have changed: no action
+    ID, type or time of the other project's action. A later change of the own project is still named, also
+    when the other project's change is the newer one."""
+    from mia.state.projects import ProjectStore
+
+    p1_only = Proposer("tok-p1", ("p1",))
+    projects = ProjectStore(site.engine)
+    own = await propose(site, PAUSE_C1)
+    pending = await propose(site, PAUSE_C1)
+    other = await propose(site, BUDGET_S1)
+    assert projects.unbind("p1", CONN, "campaign", "c1")
+    projects.bind("p2", CONN, "campaign", "c1")
+    moved = await site.service.propose(P2_ONLY, "p2", [PAUSE_C1], "Bravo decides now.")
+    moved_id = moved["actions"][0]["action_id"]
+
+    def flags(result: dict[str, Any], who: Proposer, project: str) -> tuple[object, object]:
+        view = site.service.get(who, project, result["proposal_id"])
+        listed = site.service.list_proposals(who, project)
+        (summary,) = [p for p in listed["proposals"] if p["proposal_id"] == result["proposal_id"]]
+        for text in (str(view), str(listed)):
+            if project == "p1":
+                assert moved_id not in text
+                assert "2026-10-31T09:03:00Z" not in text
+        for action in (view["actions"][0], summary["actions"][0]):
+            seen.append((action["entity_changed_since"], action["entity_may_have_changed"]))
+        return seen[-2], seen[-1]
+
+    seen: list[tuple[object, object]] = []
+    quiet = (None, False)
+    assert flags(pending, p1_only, "p1") == (quiet, quiet)
+    for status, minutes in (("approved", 1), ("dispatching", 2), ("applied", 3)):
+        site.store().transition(moved_id, status, actor="system", now=T0 + timedelta(minutes=minutes))
+    bare = (None, True)
+    assert flags(pending, p1_only, "p1") == (bare, bare)
+    assert flags(pending, ALL, "p1") == (bare, bare)  # the project decides, not the token
+    assert flags(other, p1_only, "p1") == (quiet, quiet)  # another entity
+    assert flags(moved, P2_ONLY, "p2") == (quiet, quiet)  # applied itself: not pending
+
+    own_id = own["actions"][0]["action_id"]
+    for status in ("approved", "dispatching", "applied"):
+        site.store().transition(own_id, status, actor="system", now=T0 + timedelta(minutes=2))
+    named = ({"action_id": own_id, "action_type": "set_status", "applied_at": "2026-10-31T09:02:00Z"}, True)
+    assert flags(pending, p1_only, "p1") == (named, named)

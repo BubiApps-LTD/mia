@@ -4,16 +4,16 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 508,256 bytes, about 169,419 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 509,826 bytes, about 169,942 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 `tools/list` holds only the tools the token's scopes can call ([ADR-0065](../architecture/adr/0065-tools-list-follows-the-token-scopes.md)). Per token, from the same check:
 
 | Token | Scopes | Tools | Full `tools/list` result | Given to a model (name, description, input schema) |
 |---|---|---:|---:|---:|
-| `read` | read | 39 | 206,858 bytes, about 68,953 tokens | 38,701 bytes, about 12,901 tokens |
-| `analyst` | read, sync, memory | 50 | 253,278 bytes, about 84,426 tokens | 54,451 bytes, about 18,151 tokens |
-| `setup` | read, sync, memory, configure, secrets | 71 | 389,386 bytes, about 129,796 tokens | 81,467 bytes, about 27,156 tokens |
-| `every scope` | read, sync, propose, memory, configure, secrets, admin | 98 | 508,256 bytes, about 169,419 tokens | 106,903 bytes, about 35,635 tokens |
+| `read` | read | 39 | 207,486 bytes, about 69,162 tokens | 38,701 bytes, about 12,901 tokens |
+| `analyst` | read, sync, memory | 50 | 253,906 bytes, about 84,636 tokens | 54,451 bytes, about 18,151 tokens |
+| `setup` | read, sync, memory, configure, secrets | 71 | 390,014 bytes, about 130,005 tokens | 81,467 bytes, about 27,156 tokens |
+| `every scope` | read, sync, propose, memory, configure, secrets, admin | 98 | 509,826 bytes, about 169,942 tokens | 106,903 bytes, about 35,635 tokens |
 
 ## action_verify_manual
 
@@ -373,7 +373,13 @@ Context cost: `tools/list`: 508,256 bytes, about 169,419 tokens (measured 2026-1
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -897,7 +903,13 @@ Context cost: `tools/list`: 508,256 bytes, about 169,419 tokens (measured 2026-1
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1381,7 +1393,13 @@ Context cost: `tools/list`: 508,256 bytes, about 169,419 tokens (measured 2026-1
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1884,7 +1902,13 @@ Context cost: `tools/list`: 508,256 bytes, about 169,419 tokens (measured 2026-1
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2465,7 +2489,13 @@ Context cost: `tools/list`: 508,256 bytes, about 169,419 tokens (measured 2026-1
               }
             ],
             "default": null,
-            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+            "description": "pending_approval only: this project's newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "description": "pending_approval only: true when MIA's records show the entity's values may have changed after live_read_at. With entity_changed_since null, MIA gives no detail of the change in this project.",
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           }
         },
         "required": [

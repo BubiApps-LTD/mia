@@ -264,6 +264,7 @@ describe("Home at / (P24.02)", () => {
               connection_id: "conn-google",
               campaign_id: "",
               demo_sandbox: false,
+              entity_may_have_changed: false,
               status: "pending_approval",
             },
           ],

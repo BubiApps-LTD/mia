@@ -1170,3 +1170,82 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
         ):
             with pytest.raises(ToolError, match="reads only the demo data"):
                 await call(name, args)
+
+
+async def test_a_moved_campaigns_later_change_stays_inside_the_project_that_made_it(tmp_path: Path) -> None:
+    """U-09 (P24.88 pre-merge review): p1 and p2 share one ad connection. A campaign moves from p1 to p2
+    while p1's suggestion is pending, and p2's change is applied. Through ``actions_list`` and
+    ``actions_get`` a token limited to p1 sees a bare flag, never the other project's action."""
+    import json
+    from collections.abc import Mapping
+    from datetime import UTC, datetime, timedelta
+    from typing import Any, cast
+
+    from mia.actions.proposals import ActionInput, ProposalService, Proposer
+    from mia.actions.spec import Change, WriteSpec
+    from mia.actions.store import ProposalStore
+    from mia.connectors.base.live import LiveEntity
+    from mia.mcp.action_tools import ActionToolService, GetResult, ListResult
+    from mia.mcp.reader import Caller, ReadService
+    from mia.state import SqliteRecordStore, open_state, state_path
+    from mia.state.connections import write_credential_record_id
+    from mia.state.projects import ProjectStore
+    from mia.vault import MasterKey, Vault
+
+    start = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
+
+    class Pause:
+        source = "meta_ads"
+        action_type = "set_status"
+        params = frozenset({"status"})
+
+        def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
+            return Change(("status",), {"status": "PAUSED"}, "set_status", {"status": "active"})
+
+    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+        return LiveEntity(entity, {"campaign_id": "c1", "name": "Shared", "status": "ACTIVE"}, start)
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        projects = ProjectStore(engine)
+        projects.create_project("Alpha", project_id="p1")
+        projects.create_project("Bravo", project_id="p2")
+        projects.add_connection("conn-meta", source="meta_ads", level="account", display_name="Shared Meta")
+        projects.bind("p1", "conn-meta", "campaign", "c1")
+        Vault(MasterKey.generate(), SqliteRecordStore(engine)).put(
+            write_credential_record_id("conn-meta"), '{"token": "write-token"}'
+        )
+        specs: dict[tuple[str, str], WriteSpec] = {("meta_ads", "set_status"): Pause()}
+        service = ProposalService(
+            lambda: engine, live_read, lambda _s, _c: None, specs=specs, clock=lambda: start
+        )
+        rules = service.guardrails()
+        rules.set_master_switch(True, actor="test")
+        rules.set_enabled("meta_ads", "set_status", True, actor="test")
+        tools = ActionToolService(service, cast(ReadService, object()))  # no evidence to authorize
+        p1 = Caller("tok-p1", ("read", "propose"), ("p1",))
+        pause = [ActionInput("meta_ads", "campaign/c1", "set_status", {"status": "paused"})]
+        mine = await service.propose(Proposer("tok-p1", ("p1",)), "p1", pause, "Alpha suggests")
+        assert projects.unbind("p1", "conn-meta", "campaign", "c1")
+        projects.bind("p2", "conn-meta", "campaign", "c1")
+        theirs = await service.propose(Proposer("tok-p2", ("p2",)), "p2", pause, "Bravo suggests")
+        their_id = theirs["actions"][0]["action_id"]
+        for minute, status in enumerate(("approved", "dispatching", "applied"), start=1):
+            ProposalStore(engine).transition(
+                their_id, status, actor="system", now=start + timedelta(minutes=minute)
+            )
+
+        listed = tools.list_actions(p1, "p1", None, None)
+        got = await tools.get(p1, "p1", mine["proposal_id"])
+        for answer in (listed, got):
+            text = json.dumps(answer, default=str)
+            assert their_id not in text
+            assert "2026-10-31T09:03" not in text
+            assert "p2" not in text
+            assert "Bravo" not in text
+        (proposal,) = ListResult.model_validate(listed).proposals
+        for action in (proposal.actions[0], GetResult.model_validate(got).actions[0]):
+            assert action.entity_changed_since is None
+            assert action.entity_may_have_changed is True
+    finally:
+        engine.dispose()

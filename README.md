@@ -130,7 +130,7 @@ Tested: Claude Code 2.1.354 ran every recorded session here through the helper; 
 
 **Trust boundary.** An agent with Docker access is an administrator: a shell that can run `docker` on the MIA host can mint tokens, reset the password and read the data folder, and the helper relies on that. With ad writes on, or MIA on another machine, do both: give the agent a scoped token, and keep its shell from reaching the Docker socket of the MIA host ([threat model](docs/security/threat-model.md#trust-boundary)).
 
-**Context cost.** `tools/list` holds only the tools a token can call. For an analyst token (read, sync, memory) a client hands the model 50 tools: 54,451 bytes, about 18,151 tokens. The full result for a token with every scope, output schemas included, is 508,256 bytes, about 169,419 tokens (measured 2026-12-25). A client that puts every tool definition into the model's context pays the first figure on each turn. Which clients do so, Codex, Cursor, Gemini CLI or VS Code among them, is not tested yet: [context cost](docs/mcp/server.md#context-cost).
+**Context cost.** `tools/list` holds only the tools a token can call. For an analyst token (read, sync, memory) a client hands the model 50 tools: 54,451 bytes, about 18,151 tokens. The full result for a token with every scope, output schemas included, is 509,826 bytes, about 169,942 tokens (measured 2026-12-25). A client that puts every tool definition into the model's context pays the first figure on each turn. Which clients do so, Codex, Cursor, Gemini CLI or VS Code among them, is not tested yet: [context cost](docs/mcp/server.md#context-cost).
 
 ### 3. Ask
 

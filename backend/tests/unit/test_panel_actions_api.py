@@ -1263,3 +1263,40 @@ async def test_list_review_and_actions_get_name_a_later_applied_change_on_the_en
     # the applied change itself is not pending: no flag
     first_review = panel.client.get(f"/api/actions/proposals/{first['proposal_id']}").json()
     assert first_review["actions"][0]["entity_changed_since"] is None
+
+
+async def test_a_change_applied_by_another_project_is_the_same_bare_flag_in_panel_and_mcp(
+    panel: Panel,
+) -> None:
+    """U-09: the campaign moves to another project, which applies a change while the first project's
+    suggestion is pending. listActions, getProposalReview, actions_list and actions_get all carry
+    ``entity_may_have_changed`` and none of them names the other project's action."""
+    from typing import cast
+
+    from mia.actions.proposals import Proposer
+    from mia.mcp.action_tools import ActionToolService, GetResult, ListResult
+    from mia.mcp.reader import Caller, ReadService
+
+    mine = await panel.propose(PAUSE_C1)
+    projects = ProjectStore(panel.engine)
+    assert projects.unbind("p1", CONN, "campaign", "c1")
+    projects.bind("p2", CONN, "campaign", "c1")
+    theirs = await panel.proposals.propose(Proposer("tok-p2", ("p2",)), "p2", [PAUSE_C1], "why")
+    (their_id,) = [a["action_id"] for a in theirs["actions"]]
+    tools = ActionToolService(panel.proposals, cast(ReadService, object()))  # no evidence to authorize
+    caller = Caller("tok-p1", ("read",), ("p1",))
+
+    async def answers() -> list[tuple[object, object]]:
+        listed = panel.client.get("/api/actions", params={"project": "p1"})
+        review = panel.client.get(f"/api/actions/proposals/{mine['proposal_id']}")
+        assert their_id not in listed.text + review.text
+        mcp_listed = ListResult.model_validate(tools.list_actions(caller, "p1", None, None))
+        got = GetResult.model_validate(await tools.get(caller, "p1", mine["proposal_id"]))
+        (item,) = listed.json()["proposals"]
+        api = [item["actions"][0], review.json()["actions"][0]]
+        mcp = [mcp_listed.proposals[0].actions[0].model_dump(), got.actions[0].model_dump()]
+        return [(a["entity_changed_since"], a["entity_may_have_changed"]) for a in api + mcp]
+
+    assert await answers() == [(None, False)] * 4
+    assert panel.post(f"/api/actions/{their_id}/approve", {}).json()["status"] == "applied"
+    assert await answers() == [(None, True)] * 4

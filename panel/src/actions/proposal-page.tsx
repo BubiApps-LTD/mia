@@ -17,6 +17,7 @@ import {
   engineDetailText,
   ENTITY_WORDS,
   entityLabel,
+  entityMayHaveChanged,
   fieldLabel,
   fieldValueText,
   guardrailText,
@@ -168,11 +169,25 @@ function useRefresh() {
 /**
  * P24.88: a pending change whose entity another MIA change altered after the live read. MIA knows only its
  * own changes: one made outside MIA is not detected, and the full review's live re-check stays the guard.
+ * A change another project made (the entity moved between projects) is not named or dated here (U-09).
  */
 export function EntityChangedAlert({ action }: { action: ActionReview }) {
   const changed = action.entity_changed_since;
-  if (changed == null || action.status !== "pending_approval") return null;
+  if (!entityMayHaveChanged(action)) return null;
   const kind = (ENTITY_WORDS[action.entity_kind] ?? "entity").toLowerCase();
+  if (changed == null) {
+    return (
+      <Alert variant="warning" role="status">
+        <AlertTitle>This {kind} may have changed since the agent suggested this</AlertTitle>
+        <AlertDescription>
+          <p>
+            The Before value below is from <UtcTime value={action.live_read_at} /> and may be out of
+            date. The full review reads the live value again and refuses a change made on old data.
+          </p>
+        </AlertDescription>
+      </Alert>
+    );
+  }
   return (
     <Alert variant="warning" role="status">
       <AlertTitle>This {kind} changed since the agent suggested this</AlertTitle>

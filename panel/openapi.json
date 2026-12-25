@@ -241,6 +241,11 @@
               }
             ]
           },
+          "entity_may_have_changed": {
+            "default": false,
+            "title": "Entity May Have Changed",
+            "type": "boolean"
+          },
           "outcome_kind": {
             "anyOf": [
               {
@@ -472,6 +477,11 @@
           "entity_kind": {
             "title": "Entity Kind",
             "type": "string"
+          },
+          "entity_may_have_changed": {
+            "default": false,
+            "title": "Entity May Have Changed",
+            "type": "boolean"
           },
           "guardrails": {
             "items": {
