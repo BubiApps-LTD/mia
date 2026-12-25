@@ -295,6 +295,9 @@ describe("overview state", () => {
       mcp: mcp(false),
     });
     expect(supplied.find((i) => i.id === "key")?.done).toBe(true);
+    expect(supplied.find((i) => i.id === "key")?.label).toBe(
+      "Keep a copy of your key file (you supplied it)",
+    );
     expect(supplied.find((i) => i.id === "app")?.action.target).toEqual({
       to: "/projects",
       hash: "new-project",

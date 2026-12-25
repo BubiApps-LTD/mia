@@ -26417,7 +26417,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 
 ## setup_admin_link
 
-**Admin setup link.** Send the human to MIA's own single-use setup page to set the admin password, optionally turn on TOTP, and download and confirm the encryption key backup; none of it passes through the chat. Works only with the setup token from `mia setup-token`. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, done, expired). A client without URL elicitation gets the link in the result to show the human as plain text; its next call reports the outcome, new_link makes a fresh link. Never ask for a password or key in chat.
+**Admin setup link.** Send the human to MIA's own single-use setup page to set the admin password, optionally turn on TOTP, and, when MIA made the encryption key, download and confirm its backup; none of it passes through the chat. Works only with the setup token from `mia setup-token`. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, done, expired). A client without URL elicitation gets the link in the result to show the human as plain text; its next call reports the outcome, new_link makes a fresh link. Never ask for a password or key in chat.
 
 Annotations: read-only no, destructive no, idempotent no, open world no.
 
@@ -26436,7 +26436,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 | `outcome` | "pending" \| "done" \| "expired" | pending: the human has not finished the page yet; done: the admin password is set on the page and the encryption key backup is confirmed; expired: the link ran out unused (call again without requestState for a new one). |
 | `password_set` | boolean | Whether the admin password is set. |
 | `totp_enabled` | boolean | Whether a TOTP code is required at login (optional). |
-| `key_backup_done` | boolean | Whether the encryption key backup is confirmed (or the owner supplied the key). |
+| `key_backup_done` | boolean | Whether the encryption key backup is confirmed; true when the owner supplied the key file, which MIA cannot back up. |
 | `link` | string | Only for a client without URL elicitation, once: MIA's single-use admin setup page to show the human as plain text (they set the password there; never ask for it in chat). Never repeated: a later call reports its outcome; call with new_link for a fresh one. |
 | `expires_at` | string | When the printed link stops working, UTC. |
 | `message` | string | The sentence to show the human with the link. |
@@ -26512,7 +26512,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
         "type": "boolean"
       },
       "key_backup_done": {
-        "description": "Whether the encryption key backup is confirmed (or the owner supplied the key).",
+        "description": "Whether the encryption key backup is confirmed; true when the owner supplied the key file, which MIA cannot back up.",
         "title": "Key Backup Done",
         "type": "boolean"
       },

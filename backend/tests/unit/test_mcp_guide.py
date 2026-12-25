@@ -239,3 +239,31 @@ async def test_setup_prompt_is_method_only(app_client: TestClient) -> None:
     assert "`setup` prompt" in guide
     generic = await _read(app_client, RESTRICTED, SETUP_GUIDE_URI)
     assert "`setup` prompt" in generic
+
+
+async def test_setup_guide_marks_app_and_source_as_agent_steps(app_client: TestClient) -> None:
+    """P24.84: the guide's 'Finish setting up' names app_add and connection_create, with the page as the
+    human alternative; the encryption key step says a supplied key file needs only a copy kept."""
+    app_client.app.state.panel_auth.set_initial_password("correct horse battery staple")  # type: ignore[attr-defined]
+    configure = Caller("tok-configure", ("read", "configure"), None)
+    marker = auth_context_var.set(AuthenticatedUser(configure.access_token()))
+    try:
+        await _server(app_client).call_tool("setup_step", {"step": "mode", "mode": "connect"})
+        await _server(app_client).call_tool("setup_step", {"step": "first_project", "name": "Kitchen Atlas"})
+    finally:
+        auth_context_var.reset(marker)
+    setup = await _read(app_client, ALL, SETUP_GUIDE_URI)
+    [project_id] = re.findall(r"/projects/([^/`]+)/apps", setup)
+    finish = _section(setup, "Finish setting up")
+    assert (
+        f"- [ ] `app`: Add app. Done by tool `app_add` (or the human on MIA's page "
+        f"`/projects/{project_id}/apps`)." in finish
+    )
+    assert (
+        f"- [ ] `source`: Connect a source. Done by tool `connection_create` (or the human on MIA's page "
+        f"`/projects/{project_id}/sources`)." in finish
+    )
+    assert any(
+        ln.startswith("- [x] `project`: Create project. Done by tool `project_create`") for ln in finish
+    )
+    assert "only a copy to keep" in "\n".join(_section(setup, "Wizard steps"))

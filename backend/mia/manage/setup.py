@@ -499,6 +499,11 @@ class ChecklistItem:
     """The first project the fix applies to (no app, or no source), like the panel's fix link."""
 
 
+KEY_BACKUP_LABEL: Final = "Back up encryption key"
+KEY_SUPPLIED_LABEL: Final = "Keep a copy of your key file (you supplied it)"
+"""The checklist's key item (P24.84): MIA cannot back up a key file the owner supplied, only remind them."""
+
+
 def finish_checklist(engine: Engine, state: SetupState) -> list[ChecklistItem]:
     """The panel's "Finish setting up" list from the same rule (``setupChecklist``).
 
@@ -526,7 +531,9 @@ def finish_checklist(engine: Engine, state: SetupState) -> list[ChecklistItem]:
     items = [] if state.completed else [ChecklistItem("wizard", "Setup wizard", False)]
     return [
         *items,
-        ChecklistItem("key", "Back up encryption key", not key.generated or key.downloaded_at is not None),
+        ChecklistItem("key", KEY_BACKUP_LABEL, key.downloaded_at is not None)
+        if key.generated
+        else ChecklistItem("key", KEY_SUPPLIED_LABEL, True),
         ChecklistItem("project", "Create project", bool(projects)),
         ChecklistItem("app", "Add app", bool(with_app & set(projects)), without_app),
         ChecklistItem("source", "Connect a source", any(has_source(p) for p in projects), without_source),

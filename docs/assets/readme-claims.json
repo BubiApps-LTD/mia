@@ -169,8 +169,8 @@
   {
    "page": "README.md",
    "values": [
-    "502,062",
-    "167,354",
+    "502,119",
+    "167,373",
     "2026-12-25"
    ],
    "source": "file:docs/mcp/tool-schemas.md:7",
@@ -296,8 +296,8 @@
   {
    "page": "docs/product/launch-kit.md",
    "values": [
-    "502,062",
-    "167,354",
+    "502,119",
+    "167,373",
     "2026-12-25"
    ],
    "source": "file:docs/mcp/tool-schemas.md:7",

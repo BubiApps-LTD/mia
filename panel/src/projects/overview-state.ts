@@ -317,7 +317,10 @@ export function setupChecklist({
     ...wizard,
     {
       id: "key",
-      label: "Back up encryption key",
+      // P24.84: MIA cannot back up a key file the owner supplied; it only reminds them to keep a copy
+      label: key.generated
+        ? "Back up encryption key"
+        : "Keep a copy of your key file (you supplied it)",
       done: keySaved,
       action: { label: "See where the key file is", target: { to: "/settings/security" } },
     },

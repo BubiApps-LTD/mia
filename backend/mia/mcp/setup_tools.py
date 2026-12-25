@@ -64,8 +64,10 @@ from mia.manage.setup import (
     finish_checklist,
     setup_state,
 )
+from mia.mcp.connection_tools import CONNECTION_CREATE
 from mia.mcp.elicit import PrintedLink, asked_link, declares_url, earlier_link, loopback_hint, need_url
 from mia.mcp.human_tools import page_origin
+from mia.mcp.project_tools import APP_ADD, PROJECT_CREATE
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import Caller, ReadError
 from mia.mcp.tokens import SETUP_TOKEN_ID, live_setup_principal
@@ -169,7 +171,8 @@ class AdminSetupLinkResult(BaseModel):
     password_set: bool = Field(description="Whether the admin password is set.")
     totp_enabled: bool = Field(description="Whether a TOTP code is required at login (optional).")
     key_backup_done: bool = Field(
-        description="Whether the encryption key backup is confirmed (or the owner supplied the key)."
+        description="Whether the encryption key backup is confirmed; true when the owner supplied the key "
+        "file, which MIA cannot back up."
     )
     link: str | None = Field(
         default=None,
@@ -241,12 +244,13 @@ def _checklist(engine: Engine, state: SetupState) -> list[ChecklistEntry]:
         elif item.id == "key":
             page = "/settings/security"
         elif item.id == "project":
-            # the first project of the open wizard's connect path is a setup_step; other projects are made
-            # in the panel until project_create exists
+            # the first project of the open wizard's connect path is a setup_step; every other project is
+            # project_create's (P24.84), with the panel's New project dialog as the human alternative
             open_connect = not state.completed and state.mode != "demo" and state.project_id is None
-            tool, page = (SETUP_STEP if open_connect else None), "/"
+            tool, page = (SETUP_STEP if open_connect else PROJECT_CREATE), "/"
         elif item.id in ("app", "source"):
             sub = "apps" if item.id == "app" else "sources"
+            tool = APP_ADD if item.id == "app" else CONNECTION_CREATE
             page = f"/projects/{item.project_id}/{sub}" if item.project_id is not None else "/"
         else:
             page = "/agents"
@@ -399,13 +403,23 @@ class SetupToolService:
             )
             REDACTOR.register(link.link_id)  # the link alone claims the admin account: never logged (S-01)
             base = page_origin(engine).rstrip("/")
+            if master_key_backup(engine, key.key_id).generated:
+                ask = (
+                    "Open MIA's setup page to set the admin password, turn on a TOTP code if you like, and "
+                    "download and confirm the encryption key backup. Everything stays between your browser "
+                    "and MIA and never passes through this chat. The link works once, for 60 minutes."
+                )
+            else:  # P24.84: the owner supplied the key file, so the page offers nothing to download
+                ask = (
+                    "Open MIA's setup page to set the admin password and turn on a TOTP code if you like. "
+                    "You supplied the encryption key file yourself, so there is nothing to download; keep a "
+                    "copy apart from this machine. Everything stays between your browser and MIA and never "
+                    "passes through this chat. The link works once, for 60 minutes."
+                )
             asked_human = need_url(
                 context,
                 f"{base}{ADMIN_SETUP_PATH}{link.link_id}",
-                "Open MIA's setup page to set the admin password, turn on a TOTP code if you like, and "
-                "download and confirm the encryption key backup. Everything stays between your browser and "
-                "MIA and never passes through this chat. The link works once, for 60 minutes."
-                + loopback_hint(base),
+                ask + loopback_hint(base),
                 link_id=link.link_id,
                 purpose=ADMIN_SETUP_PURPOSE,
                 panel_page="/setup",
@@ -529,7 +543,8 @@ def register_setup_tools(server: MCPServer, service: SetupToolService) -> None:
         title="Admin setup link",
         description=(
             "Send the human to MIA's own single-use setup page to set the admin password, optionally turn on "
-            "TOTP, and download and confirm the encryption key backup; none of it passes through the chat. "
+            "TOTP, and, when MIA made the encryption key, download and confirm its backup; none of it passes "
+            "through the chat. "
             "Works only with the setup token from `mia setup-token`. Asks by URL elicitation; call again "
             "with the returned requestState to learn the outcome only (pending, done, expired). A client "
             "without URL elicitation gets the link in the result to show the human as plain text; its next "

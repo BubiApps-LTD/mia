@@ -409,3 +409,84 @@ async def test_the_connect_path_never_returns_starter_questions(fresh: TestClien
     await _data(fresh, CONFIGURE, "setup_step", {"step": "first_project", "name": "Kitchen Atlas"})
     done = await _data(fresh, CONFIGURE, "setup_step", {"step": "complete"})
     assert done["state"]["starter_questions"] == []
+
+
+# --- P24.84: a supplied key file has nothing to download; project, app and source are agent steps --------
+
+SUPPLIED_LABEL = "Keep a copy of your key file (you supplied it)"
+
+
+def _admin_link_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, generated: bool
+) -> str:
+    from mia import cli
+    from mia.mcp.server import apply_public_url
+    from mia.state.settings import set_public_url
+    from mia.vault import MASTER_KEY_PATH_ENV
+    from tests.unit.test_setup_bootstrap import ORIGIN, _issue, _tools_call
+
+    if generated:  # no key file yet: mia init generates it (ADR-0034)
+        monkeypatch.setenv(MASTER_KEY_PATH_ENV, str(tmp_path / "secrets" / "mia_master_key"))
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    setup_token = _issue(capsys)
+    with TestClient(create_app(), base_url=ORIGIN) as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        set_public_url(engine, ORIGIN)
+        apply_public_url(client.app.state.mcp_server, ORIGIN)  # type: ignore[attr-defined]
+        printed = _tools_call(client, setup_token, "setup_admin_link", {}, capabilities={})
+    content = printed["structuredContent"]
+    assert content["link"] is not None, printed
+    return str(content["message"])
+
+
+def test_admin_link_for_a_supplied_key_says_keep_a_copy(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    message = _admin_link_message(tmp_path, monkeypatch, capsys, generated=False)
+    assert "nothing to download; keep a copy" in message
+    assert "download and confirm" not in message
+    assert "works once, for 60 minutes" in message
+
+
+def test_admin_link_for_a_generated_key_keeps_the_backup_message(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    message = _admin_link_message(tmp_path, monkeypatch, capsys, generated=True)
+    assert "download and confirm the encryption key backup" in message
+    assert "keep a copy" not in message
+
+
+async def test_checklist_key_label_follows_who_made_the_key(fresh: TestClient, data_dir: Path) -> None:
+    generated = await _data(fresh, READ_ONLY, "setup_status")
+    key = {c["id"]: c for c in generated["checklist"]}["key"]
+    assert (key["label"], key["done"]) == ("Back up encryption key", False)
+    with TestClient(create_app()) as supplied:  # conftest's key file: the owner supplied it
+        status = await _data(supplied, READ_ONLY, "setup_status")
+    key = {c["id"]: c for c in status["checklist"]}["key"]
+    assert (key["label"], key["done"]) == (SUPPLIED_LABEL, True)
+
+
+async def test_the_open_connect_wizard_keeps_setup_step_for_the_first_project(fresh: TestClient) -> None:
+    fresh.app.state.panel_auth.set_initial_password(PASSWORD)  # type: ignore[attr-defined]
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "connect"})
+    checklist = {c["id"]: c for c in (await _data(fresh, READ_ONLY, "setup_status"))["checklist"]}
+    assert checklist["project"]["tool"] == "setup_step"
+    assert checklist["app"]["tool"] == "app_add"
+    assert checklist["source"]["tool"] == "connection_create"
+
+
+async def test_project_app_and_source_are_agent_steps_after_the_wizard(
+    fresh: TestClient, data_dir: Path
+) -> None:
+    fresh.app.state.panel_auth.set_initial_password(PASSWORD)  # type: ignore[attr-defined]
+    _stub_loader(fresh, data_dir, _Clock(DAY))
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "complete"})
+    status = await _data(fresh, READ_ONLY, "setup_status")
+    checklist = {c["id"]: c for c in status["checklist"]}
+    for item, tool in (("project", "project_create"), ("app", "app_add"), ("source", "connection_create")):
+        assert checklist[item]["tool"] == tool, checklist[item]
+        assert checklist[item]["needs_human"] is False
+        assert checklist[item]["panel_page"] is not None  # the page stays the human alternative

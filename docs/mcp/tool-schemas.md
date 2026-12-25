@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 502,062 bytes, about 167,354 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 502,119 bytes, about 167,373 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -23977,7 +23977,7 @@ Context cost: `tools/list`: 502,062 bytes, about 167,354 tokens (measured 2026-1
         "type": "boolean"
       },
       "key_backup_done": {
-        "description": "Whether the encryption key backup is confirmed (or the owner supplied the key).",
+        "description": "Whether the encryption key backup is confirmed; true when the owner supplied the key file, which MIA cannot back up.",
         "title": "Key Backup Done",
         "type": "boolean"
       },

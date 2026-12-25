@@ -91,7 +91,10 @@ SETUP_PROMPTS: Final = {
 
 STEP_TEXT: Final = {
     "admin_password": "Set the admin password of MIA's panel.",
-    "encryption_key": "Download the backup of MIA's encryption key and confirm it.",
+    "encryption_key": (
+        "Download the backup of MIA's encryption key and confirm it; when the owner supplied the key file "
+        "(state.master_key.generated false) there is nothing to download, only a copy to keep."
+    ),
     "mode": "Choose demo data or your own apps.",
     "demo_load": (
         "Load the demo data set (demo mode); it runs in the background. setup_status then names the dates "
