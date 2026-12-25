@@ -927,10 +927,32 @@ class ProposalService:
             "next_before": page[-1].proposal_id if len(records) > limit else None,
         }
 
-    def _summary(self, record: ProposalRecord, kinds: Mapping[str, str | None]) -> dict[str, Any]:
+    def _changed_since(self, actions: Sequence[ActionRecord]) -> dict[str, dict[str, str] | None]:
+        """Per action ID: for an action still pending approval, the newest other MIA action applied on
+        the same connection and entity after its live read (P24.88); ``None`` otherwise. Read from MIA's
+        store only; the full review's live re-check stays the guard against any change."""
+        store = self._store()
+        out: dict[str, dict[str, str] | None] = {a.action_id: None for a in actions}
+        pending = [a for a in actions if a.status == state_machine.PENDING]
+        if not pending:
+            return out
+        with self._engine().connect() as conn:
+            for a in pending:
+                found = store.changed_since(a.connection_id, a.entity, a.live_read_at, a.action_id, conn)
+                out[a.action_id] = None if found is None else found.as_dict()
+        return out
+
+    def _summary(
+        self,
+        record: ProposalRecord,
+        kinds: Mapping[str, str | None],
+        changed: Mapping[str, dict[str, str] | None] | None = None,
+    ) -> dict[str, Any]:
         counts: dict[str, int] = {}
         for a in record.actions:
             counts[a.status] = counts.get(a.status, 0) + 1
+        if changed is None:
+            changed = self._changed_since(record.actions)
         return {
             "proposal_id": record.proposal_id,
             "project_id": record.project_id,
@@ -947,6 +969,7 @@ class ProposalService:
                     "action_type": a.action_type,
                     "status": a.status,
                     "outcome_kind": kinds.get(a.action_id),
+                    "entity_changed_since": changed.get(a.action_id),
                 }
                 for a in record.actions
             ],
@@ -962,8 +985,9 @@ class ProposalService:
         rejections = _rejections(trail)
         kinds = outcome_kinds(record.actions, trail)
         by_id = {a.action_id: a for a in record.actions}
+        changed = self._changed_since(record.actions)
         view: dict[str, Any] = {
-            **self._summary(record, kinds),
+            **self._summary(record, kinds, changed),
             "rationale": record.rationale,
             "evidence": record.evidence,
             "actions": [
@@ -994,6 +1018,7 @@ class ProposalService:
                     "approve_all_eligible": approve_all_eligible(a),
                     "undo_available": a.status in APPLIED and bool(a.inverse),
                     "outcome_kind": kinds.get(a.action_id),
+                    "entity_changed_since": changed[a.action_id],
                     **rejections.get(a.action_id, NO_REJECTION),
                 }
                 for a in record.actions

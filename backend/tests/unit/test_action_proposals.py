@@ -825,3 +825,44 @@ async def test_every_spec_declares_its_params_and_its_inverse_fits_them(tmp_path
             assert set(inverse["params"]) <= taken, (source, action_type, inverse)
             covered.add((source, action_type))
     assert covered == set(WRITE_SPECS)
+
+
+# --- entity_changed_since (P24.88) -------------------------------------------------------------------------
+
+
+async def test_a_pending_action_names_a_later_applied_action_on_its_entity(site: Site) -> None:
+    """P24.88 (P9): a pending action whose entity MIA changed after its live read says so, in the review
+    view and in the list summary; before the apply, for the applied action itself and for any action on
+    another entity it is None. MIA's own store only: no platform call."""
+    first = await propose(site, PAUSE_C1)
+    second = await propose(site, PAUSE_C1)
+    other = await propose(site, BUDGET_S1)
+    first_id = first["actions"][0]["action_id"]
+
+    def flags(result: dict[str, Any]) -> tuple[object, object]:
+        view = site.service.get(ALL, "p1", result["proposal_id"])
+        listed = site.service.list_proposals(ALL, "p1")
+        (summary,) = [p for p in listed["proposals"] if p["proposal_id"] == result["proposal_id"]]
+        return view["actions"][0]["entity_changed_since"], summary["actions"][0]["entity_changed_since"]
+
+    assert flags(second) == (None, None)  # nothing applied yet
+    for status in ("approved", "dispatching"):
+        site.store().transition(first_id, status, actor="system", now=T0)
+    assert flags(second) == (None, None)  # sent, not applied
+    reads = len(site.platform.reads)
+    applied_at = T0 + timedelta(minutes=3)
+    site.store().transition(first_id, "applied", actor="system", now=applied_at)
+    changed = {"action_id": first_id, "action_type": "set_status", "applied_at": "2026-10-31T09:03:00Z"}
+    assert flags(second) == (changed, changed)
+    assert flags(first) == (None, None)  # applied itself: not pending, never flagged
+    assert flags(other) == (None, None)  # another entity
+    assert len(site.platform.reads) == reads  # no live read
+    # a proposal read after that apply holds the current value: nothing to flag
+    site.clock.now = applied_at + timedelta(minutes=1)
+    site.platform.entities["campaign/c1"]["status"] = "PAUSED"
+    later_read = LiveEntity("campaign/c1", dict(site.platform.entities["campaign/c1"]), site.clock.now)
+    store = site.store()
+    assert store.changed_since(CONN, "campaign/c1", later_read.read_at, "act_none") is None
+    # a rejected action is not pending any more: the flag is None again
+    site.store().transition(second["actions"][0]["action_id"], "rejected", actor="panel:s1", now=T0)
+    assert flags(second) == (None, None)

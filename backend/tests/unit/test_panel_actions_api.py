@@ -1200,3 +1200,51 @@ async def test_actions_of_a_demo_connection_say_demo_sandbox(panel: Panel) -> No
     assert flags() == (False, False, False)  # a real connection
     mark_demo_connections(panel.engine, [CONN])
     assert flags() == (True, True, True)
+
+
+# --- P24.88: a pending change names a later MIA change on its entity -------------------------------------
+
+
+async def test_list_review_and_actions_get_name_a_later_applied_change_on_the_entity(panel: Panel) -> None:
+    """P9: two pauses of one campaign; approving the first applies it, and the second, still pending,
+    carries ``entity_changed_since`` in listActions, getProposalReview and MCP ``actions_get`` alike."""
+    from typing import cast
+
+    from mia.mcp.action_tools import ActionToolService, EntityChangedSince, GetResult, ListResult
+    from mia.mcp.reader import Caller, ReadService
+
+    first = await panel.propose(PAUSE_C1)
+    second = await panel.propose(PAUSE_C1)
+    (first_id,) = [a["action_id"] for a in first["actions"]]
+    (second_id,) = [a["action_id"] for a in second["actions"]]
+    tools = ActionToolService(panel.proposals, cast(ReadService, object()))  # no evidence to authorize
+    caller = Caller("tok-all", ("read", "propose"), None)
+
+    def flags() -> tuple[object, object, EntityChangedSince | None]:
+        listed = panel.client.get("/api/actions").json()
+        briefs = {a["action_id"]: a for p in listed["proposals"] for a in p["actions"]}
+        review = panel.client.get(f"/api/actions/proposals/{second['proposal_id']}").json()
+        mcp_listed = ListResult.model_validate(tools.list_actions(caller, "p1", None, None))
+        mcp_briefs = {a.action_id: a for p in mcp_listed.proposals for a in p.actions}
+        return (
+            briefs[second_id]["entity_changed_since"],
+            review["actions"][0]["entity_changed_since"],
+            mcp_briefs[second_id].entity_changed_since,
+        )
+
+    assert flags() == (None, None, None)
+    assert panel.post(f"/api/actions/{first_id}/approve", {}).json()["status"] == "applied"
+    listed, review, mcp_listed = flags()
+    assert isinstance(review, dict)
+    assert review["action_id"] == first_id
+    assert review["action_type"] == "set_status"
+    assert review["applied_at"].endswith("Z")
+    assert listed == review
+    assert mcp_listed is not None
+    assert mcp_listed.model_dump() == review
+    got = GetResult.model_validate(await tools.get(caller, "p1", second["proposal_id"]))
+    assert got.actions[0].entity_changed_since is not None
+    assert got.actions[0].entity_changed_since.model_dump() == review
+    # the applied change itself is not pending: no flag
+    first_review = panel.client.get(f"/api/actions/proposals/{first['proposal_id']}").json()
+    assert first_review["actions"][0]["entity_changed_since"] is None

@@ -231,6 +231,19 @@ class _Out(BaseModel):
     )
 
 
+class EntityChangedSince(BaseModel):
+    action_id: str
+    action_type: str
+    applied_at: str = Field(description="UTC time MIA applied it.")
+
+
+CHANGED_SINCE = (
+    "pending_approval only: the newest other MIA action applied on the same connection and entity after "
+    "this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside "
+    "MIA are not detected; the panel's full review reads the live value again."
+)
+
+
 class ActionSummary(BaseModel):
     action_id: str
     source: str
@@ -252,6 +265,7 @@ class ActionSummary(BaseModel):
         description="The action's connection is a `mia demo` ad connection: an approved change is applied "
         "on MIA's demo sandbox and nothing is sent to the platform.",
     )
+    entity_changed_since: EntityChangedSince | None = Field(default=None, description=CHANGED_SINCE)
 
 
 class ProposalSummary(BaseModel):
@@ -335,6 +349,7 @@ class ActionDetail(BaseModel):
         description="The action's connection is a `mia demo` ad connection: an approved change is applied "
         "on MIA's demo sandbox and nothing is sent to the platform.",
     )
+    entity_changed_since: EntityChangedSince | None = Field(default=None, description=CHANGED_SINCE)
 
 
 class ReadBackField(BaseModel):

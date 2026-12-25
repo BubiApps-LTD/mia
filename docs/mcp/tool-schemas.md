@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 505,816 bytes, about 168,606 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -353,6 +353,18 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -398,6 +410,30 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "UntrustedFields": {
@@ -841,6 +877,18 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -886,6 +934,30 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "Event": {
@@ -1289,6 +1361,18 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -1301,6 +1385,30 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
           "status"
         ],
         "title": "ActionSummary",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "ProposalSummary": {
@@ -1756,6 +1864,18 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -1801,6 +1921,30 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "UntrustedFields": {
@@ -2301,6 +2445,18 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -2346,6 +2502,30 @@ Context cost: `tools/list`: 502,196 bytes, about 167,399 tokens (measured 2026-1
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "UntrustedFields": {

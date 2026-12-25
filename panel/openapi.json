@@ -231,6 +231,16 @@
             "title": "Entity",
             "type": "string"
           },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "outcome_kind": {
             "anyOf": [
               {
@@ -433,6 +443,16 @@
           "entity": {
             "title": "Entity",
             "type": "string"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "entity_kind": {
             "title": "Entity Kind",
@@ -3550,6 +3570,31 @@
           "enabled"
         ],
         "title": "EnablementRequest",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "additionalProperties": false,
+        "description": "A later MIA action applied on the same connection and entity after this action's live read (P24.88).\nRead from MIA's own records only: a change made outside MIA is not detected.",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "ErrorInfo": {

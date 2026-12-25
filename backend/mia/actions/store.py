@@ -25,6 +25,10 @@ from mia.state.schema import action_events, action_proposals, proposal_actions
 MANUAL_LIFETIME: Final = timedelta(hours=24)
 """A ``manual_required`` step expires this long after it opened (P9.10); it stops reserving the limits."""
 MANUAL: Final = "manual_required"
+APPLIED_STATUSES: Final = frozenset(
+    {"applied", "partially_applied", "reconciled_applied", "reconciled_partially_applied"}
+)
+"""Statuses of an action whose change (or part of it) holds on the platform."""
 
 
 def iso(moment: datetime) -> str:
@@ -163,6 +167,18 @@ class ProposalRecord:
     created_at: str
     expires_at: str
     actions: tuple[ActionRecord, ...]
+
+
+@dataclass(frozen=True)
+class ChangedSince:
+    """A later MIA action applied on the same connection and entity (P24.88): what changed and when."""
+
+    action_id: str
+    action_type: str
+    applied_at: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {"action_id": self.action_id, "action_type": self.action_type, "applied_at": self.applied_at}
 
 
 @dataclass(frozen=True)
@@ -529,6 +545,41 @@ class ProposalStore:
                 .order_by(action_events.c.event_id)
             ).all()
         return [_event_record(dict(r._mapping)) for r in rows]
+
+    def changed_since(
+        self,
+        connection_id: str,
+        entity: str,
+        after: datetime | str,
+        exclude: str,
+        conn: SAConnection | None = None,
+    ) -> ChangedSince | None:
+        """The newest action on ``connection_id`` and ``entity``, other than ``exclude``, whose status is
+        applied (fully, partly or by reconciliation) and whose applied event is later than ``after``
+        (P24.88). MIA's own store only: no platform call, so a change made outside MIA is not seen."""
+        if conn is None:
+            with self._engine.connect() as own:
+                return self.changed_since(connection_id, entity, after, exclude, own)
+        since = after if isinstance(after, str) else iso(after)
+        applied = sorted(APPLIED_STATUSES)
+        row = conn.execute(
+            select(proposal_actions.c.action_id, proposal_actions.c.action_type, action_events.c.at)
+            .join(action_events, action_events.c.action_id == proposal_actions.c.action_id)
+            .where(
+                proposal_actions.c.connection_id == connection_id,
+                proposal_actions.c.entity == entity,
+                proposal_actions.c.action_id != exclude,
+                proposal_actions.c.status.in_(applied),
+                action_events.c.to_status.in_(applied),
+                action_events.c.at > since,
+            )
+            .order_by(action_events.c.at.desc(), action_events.c.event_id.desc())
+            .limit(1)
+        ).first()
+        if row is None:
+            return None
+        m = row._mapping
+        return ChangedSince(m["action_id"], m["action_type"], m["at"])
 
     def blocking(
         self, source: str, connection_id: str, entity: str, conn: SAConnection | None = None

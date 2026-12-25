@@ -2457,6 +2457,7 @@ export interface components {
             demo_sandbox: boolean;
             /** Entity */
             entity: string;
+            entity_changed_since?: components["schemas"]["EntityChangedSince"] | null;
             /** Outcome Kind */
             outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Source */
@@ -2518,6 +2519,7 @@ export interface components {
             diff: components["schemas"]["DiffRow"][];
             /** Entity */
             entity: string;
+            entity_changed_since?: components["schemas"]["EntityChangedSince"] | null;
             /** Entity Kind */
             entity_kind: string;
             /** Guardrails */
@@ -3540,6 +3542,19 @@ export interface components {
             enabled: boolean;
             /** Platform */
             platform: string;
+        };
+        /**
+         * EntityChangedSince
+         * @description A later MIA action applied on the same connection and entity after this action's live read (P24.88).
+         *     Read from MIA's own records only: a change made outside MIA is not detected.
+         */
+        EntityChangedSince: {
+            /** Action Id */
+            action_id: string;
+            /** Action Type */
+            action_type: string;
+            /** Applied At */
+            applied_at: string;
         };
         /** ErrorInfo */
         ErrorInfo: {

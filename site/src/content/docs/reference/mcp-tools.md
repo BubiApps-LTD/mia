@@ -519,6 +519,18 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -564,6 +576,30 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "UntrustedFields": {
@@ -1067,6 +1103,18 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -1112,6 +1160,30 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "Event": {
@@ -1542,6 +1614,18 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -1554,6 +1638,30 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "status"
         ],
         "title": "ActionSummary",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "ProposalSummary": {
@@ -2047,6 +2155,18 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -2092,6 +2212,30 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "UntrustedFields": {
@@ -2655,6 +2799,18 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
             "description": "The action's connection is a `mia demo` ad connection: an approved change is applied on MIA's demo sandbox and nothing is sent to the platform.",
             "title": "Demo Sandbox",
             "type": "boolean"
+          },
+          "entity_changed_since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntityChangedSince"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pending_approval only: the newest other MIA action applied on the same connection and entity after this action's live_read_at, so its before values may be gone; null otherwise. Changes made outside MIA are not detected; the panel's full review reads the live value again."
           }
         },
         "required": [
@@ -2700,6 +2856,30 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
           "after"
         ],
         "title": "DiffEntry",
+        "type": "object"
+      },
+      "EntityChangedSince": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "applied_at": {
+            "description": "UTC time MIA applied it.",
+            "title": "Applied At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "action_type",
+          "applied_at"
+        ],
+        "title": "EntityChangedSince",
         "type": "object"
       },
       "UntrustedFields": {

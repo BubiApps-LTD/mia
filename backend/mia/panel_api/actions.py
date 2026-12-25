@@ -105,6 +105,16 @@ ReadBackCheck = Literal["read_back", "staleness"]
 OutcomeKind = Literal["not_confirmed", "guardrail"]
 
 
+class EntityChangedSince(_Body):
+    """A later MIA action applied on the same connection and entity after this action's live read (P24.88).
+    Read from MIA's own records only: a change made outside MIA is not detected."""
+
+    action_id: str
+    action_type: str
+    applied_at: str
+    """UTC ISO time of the applied event."""
+
+
 class ReadBackField(_Body):
     field: str
     expected: Any
@@ -177,6 +187,9 @@ class ActionReview(_Body):
     outcome_kind: OutcomeKind | None = None
     """From the newest event (P24.49): ``not_confirmed`` when a read-back confirmed no field because a
     dependency moved, ``guardrail`` when a guardrail refused it before anything was sent; else null."""
+    entity_changed_since: EntityChangedSince | None = None
+    """Pending approval only (P24.88): the newest other MIA action applied on the same connection and
+    entity after this action's live read, so its Before value may be gone; ``None`` otherwise."""
     demo_sandbox: bool = False
     """The action's connection is a ``mia demo`` ad connection (demo_connections, the PlatformSettings.demo
     rule of P24.43): an approved change is applied on MIA's demo sandbox and nothing is sent to the platform
@@ -232,6 +245,8 @@ class ActionBrief(_Body):
     status: str
     outcome_kind: OutcomeKind | None = None
     """As ``ActionReview.outcome_kind`` (P24.49)."""
+    entity_changed_since: EntityChangedSince | None = None
+    """As ``ActionReview.entity_changed_since`` (P24.88)."""
     demo_sandbox: bool = False
     """As ``ActionReview.demo_sandbox`` (P24.54)."""
 
@@ -616,6 +631,7 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
                 reject_reason_code=a["reject_reason_code"],
                 reject_reason=a["reject_reason"],
                 outcome_kind=a["outcome_kind"],
+                entity_changed_since=a["entity_changed_since"],
                 demo_sandbox=a["connection_id"] in demo,
             )
             for a in view["actions"]

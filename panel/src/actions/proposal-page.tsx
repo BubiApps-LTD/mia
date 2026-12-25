@@ -9,11 +9,13 @@ import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useAuthStatus, useProposalReview } from "@/api/queries";
 import {
   actionCurrency,
+  actionLabel,
   actionTitle,
   afterText,
   beforeCaption,
   type CampaignNames,
   engineDetailText,
+  ENTITY_WORDS,
   entityLabel,
   fieldLabel,
   fieldValueText,
@@ -53,6 +55,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { UtcTime } from "@/components/utc-time";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { utcInText } from "@/lib/time";
 
 /** The note for the agent under a reject choice, at most `REJECT_TEXT_MAX` characters. */
@@ -158,6 +161,29 @@ function outcomeText(
 function useRefresh() {
   const queryClient = useQueryClient();
   return () => void queryClient.invalidateQueries({ queryKey: ACTIONS_QUERY_KEY });
+}
+
+/**
+ * P24.88: a pending change whose entity another MIA change altered after the live read. MIA knows only its
+ * own changes: one made outside MIA is not detected, and the full review's live re-check stays the guard.
+ */
+export function EntityChangedAlert({ action }: { action: ActionReview }) {
+  const changed = action.entity_changed_since;
+  if (changed == null || action.status !== "pending_approval") return null;
+  const kind = (ENTITY_WORDS[action.entity_kind] ?? "entity").toLowerCase();
+  return (
+    <Alert variant="warning" role="status">
+      <AlertTitle>This {kind} changed since the agent suggested this</AlertTitle>
+      <AlertDescription>
+        <p>
+          MIA applied an earlier change ({actionLabel(changed.action_type)}) at{" "}
+          <UtcTime value={changed.applied_at} />. The Before value below is from{" "}
+          <UtcTime value={action.live_read_at} />; the full review reads the live value again and
+          refuses a change made on old data.
+        </p>
+      </AlertDescription>
+    </Alert>
+  );
 }
 
 export function DiffTable({ action }: { action: ActionReview }) {
@@ -458,6 +484,7 @@ function ActionCard({
         />
         {action.demo_sandbox ? <DemoSandboxNote source={action.source} /> : null}
       </p>
+      <EntityChangedAlert action={action} />
       <DiffTable action={action} />
       {action.platform_notes.length === 0 ? null : (
         <ul

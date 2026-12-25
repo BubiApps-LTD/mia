@@ -1,6 +1,6 @@
 # Launch kit
 
-> Last updated: 2026-12-25 — P24.79 (tools/list size re-measured); 2026-12-24 — P25.09 (description, topics, About box, social preview, directory checklist, fact skeletons, objection answers) · Source: [discoverability](../research/public-readiness-2026-12/discoverability.md), [launch playbook](../research/public-readiness-2026-12/launch-playbook.md), [README](../../README.md), [launch](launch.md)
+> Last updated: 2026-12-25 — P24.88 (tools/list size re-measured); 2026-12-25 — P24.79 (tools/list size re-measured); 2026-12-24 — P25.09 (description, topics, About box, social preview, directory checklist, fact skeletons, objection answers) · Source: [discoverability](../research/public-readiness-2026-12/discoverability.md), [launch playbook](../research/public-readiness-2026-12/launch-playbook.md), [README](../../README.md), [launch](launch.md)
 
 Everything the owner needs to launch MIA, in one place. **Nothing here has been sent, set, submitted or posted.** Every step below is an owner action (TODO manual table, M16; going public is P12.10). The repository settings may be staged with `gh repo edit` only after the owner approves. Checked by `infra/scripts/test_launch_kit.py`: the description length, the topics, the owner-only marks, and that every number on this page has an entry in [readme-claims.json](../assets/readme-claims.json).
 
@@ -85,7 +85,7 @@ Facts only. **The owner writes every post himself**: Hacker News forbids generat
 - **What is different:** history and restatements (`as_of`), joins across sources inside one project, the code next to the data. MIA computes no metric; the agent writes the SQL.
 - **Safety:** read-only by default; ad changes only as a proposal approved per action on MIA's own page; keys typed on MIA's page, never through the agent; no telemetry, one egress allowlist per connector.
 - **Try it:** build from source today ([quick start](../quickstart.md)); the throwaway demo waits for the first release. Hardware: 2 vCPU, 2 GB RAM, 10 GB disk. Setup time: not measured yet (M20).
-- **Limits:** 16 sources, 7 checked on a real account, 9 only against the vendors' API documentation; AGPL-3.0 with a CLA; `tools/list` is 502,196 bytes, about 167,399 tokens (measured 2026-12-25); built with heavy coding-agent help under review (the owner's own words).
+- **Limits:** 16 sources, 7 checked on a real account, 9 only against the vendors' API documentation; AGPL-3.0 with a CLA; `tools/list` is 505,816 bytes, about 168,606 tokens (measured 2026-12-25); built with heavy coding-agent help under review (the owner's own words).
 - **One question** for readers, for example which source they would connect first.
 
 ### r/mcp (Showcase flair, disclosure)

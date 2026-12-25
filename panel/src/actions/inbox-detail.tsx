@@ -32,7 +32,7 @@ import {
 } from "@/actions/shared";
 import { CampaignNote } from "@/actions/campaign-note";
 import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
-import { RejectNote } from "@/actions/proposal-page";
+import { EntityChangedAlert, RejectNote } from "@/actions/proposal-page";
 import { useRejectChoice } from "@/actions/reject-choice";
 import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
 import {
@@ -242,11 +242,11 @@ export function RejectSheet({
 }
 
 /** A decision control's own words: the verb, then what it does in muted text ("keeps 40.00 USD"). */
-function DecisionLabel({ verb, hint }: { verb: string; hint: string }) {
+function DecisionLabel({ verb, hint }: { verb: string; hint: string | null }) {
   return (
     <>
       <span>{verb}</span>
-      <span className="font-normal opacity-80">{hint}</span>
+      {hint === null ? null : <span className="font-normal opacity-80">{hint}</span>}
     </>
   );
 }
@@ -268,7 +268,7 @@ function DecisionBar({
   note,
   writesOff = false,
 }: {
-  rejectHint: string;
+  rejectHint: string | null;
   approveVerb: string;
   approveHint: string;
   /** The full review an ad change is approved on; without it the primary is a button. */
@@ -395,6 +395,8 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
     return row !== undefined ? row.before : action.before[field];
   };
   const stale = kept?.check === "staleness";
+  // P24.88: MIA changed the entity after the live read, so the Before value carries its read time
+  const changedSince = action.status === "pending_approval" && action.entity_changed_since != null;
   const readStatus =
     READ_BACK_STATUSES.has(action.status) ||
     (action.status === "failed" &&
@@ -419,7 +421,15 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
         </TableHeader>
         <TableBody>
           <TableRow>
-            <TableHead scope="row">{VALUE_LABELS.before}</TableHead>
+            <TableHead scope="row">
+              {VALUE_LABELS.before}
+              {changedSince ? (
+                <>
+                  {" "}
+                  (read <UtcTime value={action.live_read_at} />)
+                </>
+              ) : null}
+            </TableHead>
             {fields.map((field) => cell(field, before(field)))}
           </TableRow>
           <TableRow>
@@ -734,6 +744,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
         </p>
         {action.demo_sandbox ? <DemoSandboxNote source={action.source} /> : null}
       </header>
+      <EntityChangedAlert action={action} />
       <ValuesTable action={action} events={events} />
       <StateExplanation
         action={action}
@@ -745,7 +756,8 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
       {action.status === "pending_approval" ? (
         <>
           <DecisionBar
-            rejectHint={`keeps ${current}`}
+            // P24.88: once MIA changed the entity, the Before value may be gone: Reject keeps nothing named
+            rejectHint={action.entity_changed_since == null ? `keeps ${current}` : null}
             approveVerb="Review and approve"
             approveHint={`sets ${proposed}`}
             approveTo={data.proposal_id}

@@ -2930,3 +2930,65 @@ describe("A demo connection's change says it runs on the demo sandbox (P24.54)",
     expect(real).not.toHaveTextContent("Demo sandbox");
   });
 });
+
+/** P24.88: one pending pause whose campaign MIA paused through an earlier approved change. */
+function changedServer(changed: boolean): FakeActions {
+  const server = new FakeActions();
+  const base = server.proposals.prop_1 as ProposalReview;
+  server.pending = 1;
+  server.proposals = {
+    prop_changed: {
+      ...base,
+      proposal_id: "prop_changed",
+      statuses: { pending_approval: 1 },
+      actions: [
+        action({
+          action_id: "act_moved",
+          live_read_at: "2026-10-31T09:00:00Z",
+          entity_changed_since: changed
+            ? {
+                action_id: "act_first",
+                action_type: "set_status",
+                applied_at: "2026-10-31T09:05:00Z",
+              }
+            : null,
+        }),
+      ],
+      events: [],
+    },
+  };
+  return server;
+}
+
+describe("A pending change on an entity MIA changed since (P24.88)", () => {
+  it("says so above the values, reads the Before row's time and stops claiming Reject keeps it", async () => {
+    renderPanel(changedServer(true), "/actions?item=act_moved");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const values = await within(detail).findByRole("table", { name: "Values" });
+    const alert = within(detail).getByText("This campaign changed since the agent suggested this");
+    expect(alert.closest("[role=status]")).toHaveTextContent(
+      "MIA applied an earlier change (Pause or resume a campaign) at 2026-10-31 09:05 UTC. The Before value below is from 2026-10-31 09:00 UTC; the full review reads the live value again and refuses a change made on old data.",
+    );
+    expect(values).toHaveTextContent("Before (read 2026-10-31 09:00 UTC)Active");
+    const reject = within(detail).getByRole("button", { name: /^Reject/ });
+    expect(reject).toHaveTextContent(/^Reject$/);
+    expect(reject).not.toHaveTextContent("keeps");
+    cleanup();
+    renderPanel(changedServer(true), "/actions/prop_changed");
+    expect(
+      await screen.findByText("This campaign changed since the agent suggested this"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the current text when MIA changed nothing since", async () => {
+    renderPanel(changedServer(false), "/actions?item=act_moved");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const values = await within(detail).findByRole("table", { name: "Values" });
+    expect(detail).not.toHaveTextContent("changed since the agent suggested this");
+    expect(values).toHaveTextContent("BeforeActive");
+    expect(values).not.toHaveTextContent("(read");
+    expect(within(detail).getByRole("button", { name: /^Reject/ })).toHaveTextContent(
+      "keeps Active",
+    );
+  });
+});
