@@ -557,6 +557,90 @@
    ],
    "source": "file:panel/src/actions/write-settings.tsx:122",
    "note": "the master switch's label on Guardrails (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2.1.354"
+   ],
+   "source": "recording:REC-6",
+   "note": "the Claude Code version of every recorded session (the transcript's client field, P25.28)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "0.165.0"
+   ],
+   "text": [
+    "a model in Codex CLI 0.165.0 called MIA's tools with a pasted token"
+   ],
+   "evidence": [
+    "Codex CLI 0.165.0",
+    "bearer_token_env_var",
+    "the model called `projects_list` and `sql_query`"
+   ],
+   "source": "file:docs/mcp/server.md:121",
+   "note": "the Codex row of Real clients (P3.16, P25.28)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "0.179.0"
+   ],
+   "text": [
+    "its helper line is checked against 0.179.0"
+   ],
+   "evidence": [
+    "Codex CLI 0.179.0",
+    "http_headers_helper"
+   ],
+   "source": "file:docs/mcp/server.md:124",
+   "note": "the Codex helper key, checked in the 0.179.0 binary (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "no model has called MIA's tools through them yet"
+   ],
+   "evidence": [
+    "connect Cursor with the printed `.cursor/mcp.json`, let the model call `projects_list` and `sql_query`",
+    "Gemini CLI with a signed-in Gemini account: let the model call `spike_echo`"
+   ],
+   "source": "file:TODO.md",
+   "note": "MV-02 and MV-03 are open; VS Code: docs/mcp/server.md Real clients 'not run against MIA' (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Whether Claude Code loaded tool definitions on demand was not measured."
+   ],
+   "evidence": [
+    "not yet tested on this client"
+   ],
+   "source": "file:docs/mcp/server.md:31",
+   "note": "Claude Code's deferred tool loading is untested (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "gives them a read-only token"
+   ],
+   "evidence": [
+    "read only, limited to your projects"
+   ],
+   "source": "file:docs/quickstart.md:95",
+   "note": "the growth lead's token (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "MIA needs a public HTTPS address"
+   ],
+   "evidence": [
+    "Requires a public HTTPS URL"
+   ],
+   "source": "file:docs/mcp/server.md:49",
+   "note": "browser clients reach MIA over OAuth on a public URL (P25.28)"
   }
  ]
 }

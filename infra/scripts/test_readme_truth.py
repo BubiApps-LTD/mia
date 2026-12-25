@@ -485,6 +485,30 @@ def test_step_three_says_how_an_agent_gets_to_suggest_ad_changes():
     found = changed('The access your agent gets in setup cannot suggest ad changes.', 'Later you can allow more.')
     assert has(found, 'in setup cannot suggest ad change'), found  # the claim of tokens.py turns stale
 
+
+# --- P25.28: the client lines say what was run and what was only generated; the growth lead's HTTPS path ------
+
+def test_the_client_lines_say_what_was_run():
+    text = readme()
+    claims = doc_claims.load(REPO)
+    assert rt.client_claim_problems(text, claims) == [], rt.client_claim_problems(text, claims)
+    # a generated-only client named in Install with no paragraph that says no model has called MIA's tools
+    found = changed('get generated lines only: no model has called MIA\'s tools through them yet', 'work')
+    assert has(found, 'no model has called'), found
+    # Claude Code named as a client without a version claimed from a recording
+    mine = [c for c in claims['claims'] if not (c.get('page') == rt.README
+                                                 and c.get('source', '').startswith('recording:')
+                                                 and '2.1.354' in c.get('values', []))]
+    other = dict(claims, claims=mine)
+    assert has(rt.client_claim_problems(text, other), 'Claude Code'), rt.client_claim_problems(text, other)
+    assert 'Claude Code 2.1.354 ran' in text
+    no_version = text.replace('Claude Code 2.1.354 ran', 'Claude Code ran', 1)
+    assert has(rt.client_claim_problems(no_version, claims), 'Claude Code')
+    # the growth-lead sentence of "Who is it for?" says HTTPS and a read-only token
+    assert has(changed('puts MIA on HTTPS and gives them a read-only token', 'sets MIA up'), 'growth lead')
+    assert has(changed('gives them a read-only token', 'gives them a token'), 'read-only token')
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

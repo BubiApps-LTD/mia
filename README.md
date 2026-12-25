@@ -26,7 +26,7 @@
 
 ## Who is it for?
 
-Mobile developers and small studios, from one app to a few dozen, who already work with an AI agent (Claude Code, Codex, Cursor, Gemini CLI, VS Code or any other MCP client) and still open several consoles to answer one question. In a studio, the growth lead can ask while a developer runs the server.
+Mobile developers and small studios, from one app to a few dozen, who already work with an AI agent over MCP (Claude Code and Codex CLI are tested; others in step 2) and still open several consoles to answer one question. In a studio, the growth lead can ask from claude.ai or ChatGPT in a browser once a developer puts MIA on HTTPS and gives them a read-only token ([ask without a terminal](docs/quickstart.md#ask-without-a-terminal)).
 
 **Not for you if** you want dashboards or a daily KPI email without an agent (MIA computes no metric), you will not run any machine, you want an agent to run campaigns on its own, you already have a warehouse with a semantic layer, you need team roles or SSO, or your company cannot use AGPL software.
 
@@ -118,7 +118,9 @@ url = "http://127.0.0.1:8790/mcp"
 http_headers_helper = "docker exec mia agent-header"
 ```
 
-Cursor, Gemini CLI and VS Code: `docker exec mia mia setup-token` prints a setup token and the filled-in line for each of them ([quick start](docs/quickstart.md#connect-your-agent)). In a browser, with claude.ai or ChatGPT and no terminal: [ask without a terminal](docs/quickstart.md#ask-without-a-terminal).
+Cursor, Gemini CLI and VS Code: `docker exec mia mia setup-token` prints a setup token and the filled-in line for each of them ([quick start](docs/quickstart.md#connect-your-agent)). For claude.ai or ChatGPT in a browser, MIA needs a public HTTPS address: [ask without a terminal](docs/quickstart.md#ask-without-a-terminal).
+
+Tested: Claude Code 2.1.354 ran every recorded session here through the helper; a model in Codex CLI 0.165.0 called MIA's tools with a pasted token, and its helper line is checked against 0.179.0. Cursor, Gemini CLI and VS Code get generated lines only: no model has called MIA's tools through them yet. Whether Claude Code loaded tool definitions on demand was not measured.
 
 **Trust boundary.** An agent with Docker access is an administrator: a shell that can run `docker` on the MIA host can mint tokens, reset the password and read the data folder, and the helper relies on that. With ad writes on, or MIA on another machine, do both: give the agent a scoped token, and keep its shell from reaching the Docker socket of the MIA host ([threat model](docs/security/threat-model.md#trust-boundary)).
 

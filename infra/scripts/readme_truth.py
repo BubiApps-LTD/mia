@@ -29,7 +29,10 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
     nowhere (P25.27); the `tools/list` size of docs/mcp/tool-schemas.md
     and its `analyst` row (what that token hands a model, P25.22) in the paragraph that names a client other
     than Claude Code (J-28), the client line
-    `docker exec mia agent-header` and never `docker exec mia mia agent-header` (J-33);
+    `docker exec mia agent-header` and never `docker exec mia mia agent-header` (J-33); in "## Install" each of
+    Cursor, Gemini CLI and VS Code in a paragraph that says "no model has called", Claude Code with a version a
+    recording claims, and in "Who is it for?" the growth lead's sentence with HTTPS, a read-only token and the
+    no-terminal link (P25.28);
   - shows every `docker run` line in a code block, backslash-wrapped and pinned (infra/scripts/test_install_paths.py),
     a persistent line and the hardened compose line (J-34); while CHANGELOG.md has no released version: no release
     badge, "Build from source (today)" before any "After the first release" label, every pinned line and the
@@ -300,6 +303,44 @@ def client_problems(text):
         p.append(f'{README}: lacks the client line `{CLIENT_LINE}` (J-33)')
     if 'docker exec mia mia agent-header' in text:
         p.append(f'{README}: the client line is `{CLIENT_LINE}`, not `docker exec mia mia agent-header` (J-33)')
+    return p
+
+
+GENERATED_ONLY = ('Cursor', 'Gemini CLI', 'VS Code')  # MIA prints their lines; no model has called through them
+NO_CALL = 'no model has called'
+TESTED_CLIENT = 'Claude Code'
+VERSION_RE = re.compile(r'(?<![\w.])\d+\.\d+\.\d+(?![\w]|\.\d)')
+GROWTH = ('HTTPS', 'read-only token')
+
+
+def client_claim_problems(text, claims):
+    """P25.28: the client lines say what was run and what was only generated. Each of GENERATED_ONLY that
+    "## Install" names is named in one of its paragraphs that says NO_CALL; Claude Code is named there with a
+    version claimed from a recording (`recording:REC-n`); the growth-lead sentence of "Who is it for?" says what
+    their developer sets up (HTTPS, a read-only token) and links the no-terminal path."""
+    p = []
+    sec = _section(text, 'Install')
+    if sec is not None:
+        paras = [_flat(x) for x in _paragraphs(_strip_code(sec))]
+        for name in GENERATED_ONLY:
+            named = [x for x in paras if name in x]
+            if named and not any(NO_CALL in x for x in named):
+                p.append(f'{README}: "## Install" names {name} but no paragraph naming it says {NO_CALL!r} '
+                         '(only the line is generated, P25.28)')
+        recorded = {v for c in claims.get('claims', []) if c.get('page') == README
+                    and c.get('source', '').startswith('recording:') for v in c.get('values', [])}
+        if any(TESTED_CLIENT in x for x in paras) and not any(
+                TESTED_CLIENT in x and set(VERSION_RE.findall(x)) & recorded for x in paras):
+            p.append(f'{README}: "## Install" names {TESTED_CLIENT} without a paragraph that gives the version a '
+                     'recording claims (recording:REC-n, P25.28)')
+    who = _section(text, 'Who is it for?')
+    if who is not None:
+        lead = [s for s in _sentences(_flat(who)) if 'growth lead' in s]
+        if not lead:
+            p.append(f'{README}: "Who is it for?" has no sentence for the growth lead (P25.28)')
+        elif not any(all(n in s for n in GROWTH) and f'({GROWTH_LINK})' in s for s in lead):
+            p.append(f'{README}: the sentence for the growth lead in "Who is it for?" must say {GROWTH[0]!r} and '
+                     f'{GROWTH[1]!r} and link {GROWTH_LINK} (P25.28)')
     return p
 
 
@@ -647,7 +688,7 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += count_problems(text, connector_counts(root))
     p += order_problems(text) + length_problems(text, draft_words) + trust_problems(text)
     p += requirements_problems(text, claims) + approval_problems(text, reauthentication_sentence(root))
-    p += context_problems(text, read(root, TOOL_SCHEMAS)) + client_problems(text)
+    p += context_problems(text, read(root, TOOL_SCHEMAS)) + client_problems(text) + client_claim_problems(text, claims)
     p += install_problems(text, install.project_version(root), install.released(root))
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)
     p += growth_problems(text) + proof_problems(text, media_with_steps(root))
