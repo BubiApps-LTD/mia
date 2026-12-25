@@ -169,6 +169,12 @@ describe('"Allow this agent" on the admin setup page (P21.08)', () => {
     for (const box of boxes) expect(box).toBeChecked();
     expect(screen.queryByLabelText("Suggest ad changes")).toBeNull();
     expect(screen.queryByLabelText("Administer")).toBeNull();
+    // P24.79: the page says Suggest ad changes is asked for later, with its own token
+    expect(
+      screen.getByText(
+        "Suggesting ad changes is not part of this access: your agent asks for it later, and you confirm it on Agents & access with its own token.",
+      ),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText("Key entry pages"));
     fireEvent.click(screen.getByLabelText("Only some projects"));

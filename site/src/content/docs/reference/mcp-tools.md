@@ -14573,7 +14573,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
 ## human_step_link
 
-**Human step link.** Give the human the exact MIA panel page for a step only they can do: security (password, TOTP, sessions), key_backup, guardrails (loosening, master switch on), repos (removing a read-deny pattern), oauth (a confidential client), actions (proposals waiting for the human), settings (public URL, update check), backups (fewer backups, shorter retention), project_settings (needs project) or connection (needs connection; danger zone). Performs nothing; the page asks the human to sign in. Asks by URL elicitation when the client supports it, else returns the URL to show. Needs the read scope; a project or connection must be the token's.
+**Human step link.** Give the human the exact MIA panel page for a step only they can do: security (password, TOTP, sessions), key_backup, guardrails (loosening, master switch on), repos (removing a read-deny pattern), oauth (a confidential client), propose_access (a token with Suggest ad changes, for an agent refused for lacking propose), actions (proposals waiting for the human), settings (public URL, update check), backups (fewer backups, shorter retention), project_settings (needs project) or connection (needs connection; danger zone). Performs nothing; the page asks the human to sign in. Asks by URL elicitation when the client supports it, else returns the URL to show. Needs the read scope; a project or connection must be the token's.
 
 Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
@@ -14581,7 +14581,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `step` | "security" \| "key_backup" \| "guardrails" \| "repos" \| "oauth" \| "actions" \| "settings" \| "backups" \| "project_settings" \| "connection" | yes | The human-only step whose panel page to open. |
+| `step` | "security" \| "key_backup" \| "guardrails" \| "repos" \| "oauth" \| "propose_access" \| "actions" \| "settings" \| "backups" \| "project_settings" \| "connection" | yes | The human-only step whose panel page to open. |
 | `project` | string | no | Project ID: required for project_settings; limits connection to this project. |
 | `connection` | string | no | A connection_id (see sync_status): required for step connection. |
 
@@ -14612,6 +14612,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "guardrails",
           "repos",
           "oauth",
+          "propose_access",
           "actions",
           "settings",
           "backups",

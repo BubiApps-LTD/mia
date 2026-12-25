@@ -59,6 +59,7 @@ export function TokenCreateForm({
   presets,
   defaultPreset,
   defaultName = "",
+  initialScopes,
   onCreated,
 }: {
   projects: Project[];
@@ -67,14 +68,20 @@ export function TokenCreateForm({
   /** The preset the form starts on: "Set up MIA with my agent", so the defaults can set MIA up (X-25). */
   defaultPreset: string;
   defaultName?: string;
+  /**
+   * P24.79: start on Custom with these permissions ticked (an agent's `/agents?permissions=` link). Nothing
+   * is sent until the human presses Create token.
+   */
+  initialScopes?: Permission[];
   onCreated: (issued: McpIssuedToken) => void;
 }) {
   const client = useApi();
   const id = useId();
   const [name, setName] = useState(defaultName);
-  const initial = presets.find((p) => p.id === defaultPreset);
+  const initial =
+    initialScopes === undefined ? presets.find((p) => p.id === defaultPreset) : undefined;
   const [preset, setPreset] = useState<string>(initial === undefined ? CUSTOM : initial.id);
-  const [scopes, setScopes] = useState<Permission[]>(initial?.scopes ?? ["read"]);
+  const [scopes, setScopes] = useState<Permission[]>(initialScopes ?? initial?.scopes ?? ["read"]);
   const [allProjects, setAllProjects] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
   // P24.60 (OPS-03): 90 days by default, so no token silently lasts forever; Never stays a choice

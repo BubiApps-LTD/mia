@@ -13,6 +13,10 @@ import { PERMISSION_NAMES } from "@/mcp/clients";
 type Scope = keyof typeof PERMISSION_NAMES;
 
 /** "Allow the agent on this machine" folded away under its summary (P24.11, P24.59). */
+/** P24.79: the local agent grant never holds Suggest ad changes (U-02); the agent asks for it later. */
+export const ALLOW_AGENT_PROPOSE_NOTE =
+  "Suggesting ad changes is not part of this access: your agent asks for it later, and you confirm it on Agents & access with its own token.";
+
 export function AllowAgentDetails() {
   return (
     <details className="text-sm">
@@ -73,6 +77,7 @@ export function AllowAgent({ onNext }: { onNext: () => void }) {
         The agent on this machine reaches MIA by running agent-header. Allow it once here and its
         tokens get exactly these permissions; you can revoke it on the Agents page.
       </p>
+      <p>{ALLOW_AGENT_PROPOSE_NOTE}</p>
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium">Permissions</legend>
         {offered.map((scope) => (

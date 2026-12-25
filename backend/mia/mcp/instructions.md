@@ -32,7 +32,7 @@ Show weak matches.
 
 ## Writes
 
-`live_entity_get`, `actions_capabilities`, `actions_propose` (rationale, evidence), `actions_review_link`; MIA reports applied.
+`live_entity_get`, `actions_capabilities`, `actions_propose` (rationale, evidence), `actions_review_link`; MIA reports applied. A refused `actions_propose` names the human page.
 
 ## Code
 

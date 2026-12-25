@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createApiClient } from "@/api/client";
 
 import { App } from "./app";
-import { createAppRouter } from "./router";
+import { agentsSearch, createAppRouter } from "./router";
 
 // P24.17 (ADR-0063): every page outside the first screen loads on demand, one chunk per area. The shell,
 // sign-in and Home stay in the entry; every route still renders its page once its chunk has loaded.
@@ -158,4 +158,21 @@ describe("pages load on demand (P24.17)", () => {
       expect(screen.queryByText("Loading the page…")).toBeNull();
     });
   }
+});
+
+describe("agentsSearch (P24.79)", () => {
+  it("keeps only known, requestable permissions: admin and unknown ids are dropped", () => {
+    expect(agentsSearch({ permissions: "propose,admin,bogus" })).toEqual({
+      permissions: ["propose"],
+    });
+    expect(agentsSearch({ section: "connect", permissions: "propose" })).toEqual({
+      section: "connect",
+      permissions: ["propose"],
+    });
+    expect(agentsSearch({ permissions: ["propose", "admin"] })).toEqual({
+      permissions: ["propose"],
+    });
+    expect(agentsSearch({ permissions: "admin" })).toEqual({});
+    expect(agentsSearch({ section: "elsewhere" })).toEqual({});
+  });
 });

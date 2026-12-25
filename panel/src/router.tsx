@@ -11,6 +11,7 @@ import {
 
 import { type InboxSearch, parseInboxSearch } from "@/actions/inbox";
 import { type DataSearch, parseDataSearch } from "@/data/search";
+import { type Permission, requestedPermissions } from "@/mcp/requested";
 import { repoCitation } from "@/projects/repo-source";
 import { HomePage, ProjectsPage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
@@ -465,9 +466,20 @@ const settingsAboutRoute = createRoute({
   ...LAZY,
 });
 
-function agentsSearch(search: Record<string, unknown>): { section?: "connect" | "tokens" } {
+/**
+ * `/agents` search: the tab (`section`) and, P24.79, the permissions an agent asked for (`permissions`, a
+ * comma list; unknown ids and `admin` dropped), which preselect the token form for the human to confirm.
+ */
+export function agentsSearch(search: Record<string, unknown>): {
+  section?: "connect" | "tokens";
+  permissions?: Permission[];
+} {
   const section = search["section"];
-  return section === "connect" || section === "tokens" ? { section } : {};
+  const permissions = requestedPermissions(search["permissions"]);
+  return {
+    ...(section === "connect" || section === "tokens" ? { section } : {}),
+    ...(permissions.length > 0 ? { permissions } : {}),
+  };
 }
 
 // Labelled "Agents": /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
@@ -477,7 +489,8 @@ const agentsRoute = createRoute({
   // P24.60: Home's expiring-token row and the palette open the Access tokens tab (`?section=tokens`)
   validateSearch: agentsSearch,
   component: preloading(function AgentsRoute() {
-    return <McpPage initialSection={agentsSearch(agentsRoute.useSearch()).section} />;
+    const search = agentsSearch(agentsRoute.useSearch());
+    return <McpPage initialSection={search.section} requested={search.permissions} />;
   }, McpPage),
   ...LAZY,
 });

@@ -35,8 +35,10 @@
   HTTP 403 ``WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`` when the token lacks
   the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
-  body: the tool's own ``Caller.require`` answers with the same text as a tool error. A demo read of the
-  setup principal (``BOOTSTRAP_DEMO_READS``, P21.04) passes through: ``call_tool`` decides it on every call.
+  body: the tool's own ``Caller.require`` answers with the same text as a tool error. A token without
+  ``propose`` gets the propose tools' human-page refusal (``no_propose_refusal``, P24.79) both ways. A demo
+  read of the setup principal (``BOOTSTRAP_DEMO_READS``, P21.04) passes through: ``call_tool`` decides it
+  on every call.
 - The guide resources ``mia://guide/setup``, ``mia://guide/tools``, ``mia://guide/source/{source_id}`` and
   the setup prompts ``setup`` (P21.05), ``connect_source`` and ``first_question`` (P16.16,
   ``mia.mcp.guide``) are always registered; their text is generated from the live tool registry,
@@ -101,7 +103,7 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mia import __version__
-from mia.mcp.action_tools import ActionToolService, register_action_tools
+from mia.mcp.action_tools import PROPOSE_SCOPE, ActionToolService, register_action_tools
 from mia.mcp.admin_tools import (
     ActivityToolService,
     AuditToolService,
@@ -121,7 +123,7 @@ from mia.mcp.connection_tools import ConnectionToolService, register_connection_
 from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.guide import register_guide
-from mia.mcp.human_tools import HumanStepService, register_human_tools
+from mia.mcp.human_tools import HumanStepService, no_propose_refusal, register_human_tools
 from mia.mcp.memory_tools import MemoryToolService, register_memory_tools
 from mia.mcp.memory_write_tools import MemoryWriteToolService, register_memory_write_tools
 from mia.mcp.project_tools import ProjectToolService, register_project_tools
@@ -142,6 +144,7 @@ from mia.mcp.tokens import (
     MiaAccessToken,
     endpoint_url,
     local_endpoint,
+    local_origin,
 )
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
@@ -604,8 +607,13 @@ class ScopeStepUp:
         settings = self._server.session_manager.security_settings
         if await TransportSecurityMiddleware(settings).validate_request(Request(scope), is_post=True):
             return None  # the transport answers it (421/403/400) as before
+        caller = Caller.of(user.access_token)
+        if needed == PROPOSE_SCOPE and not caller.bootstrap and not caller.has(needed):
+            # P24.79: the same human-page refusal the tool gives (public URL, else loopback)
+            origin = allowed_public_url(self._server) or local_origin()
+            return tool, needed, no_propose_refusal(tool, origin), user
         try:
-            Caller.of(user.access_token).require(needed, tool=tool)
+            caller.require(needed, tool=tool)
         except ReadError as exc:
             return tool, needed, str(exc), user
         return None

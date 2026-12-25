@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { ageTitle } from "@/lib/time";
 import {
   type AgentPlace,
+  askedScopes,
   CLIENTS,
   PLACES,
   type ClientId,
@@ -26,7 +27,12 @@ import {
   TRY_ASKING,
   usesToken,
 } from "@/mcp/clients";
+import type { Permission } from "@/mcp/requested";
 import { TokenCreateForm } from "@/mcp/token-flow";
+
+/** P24.79: shown above the token form when the agent's link asked for Suggest ad changes. */
+export const PROPOSE_ASKED_NOTE =
+  "Your agent asked to suggest ad changes. Each change still waits for your approval; agent-header never gets this permission.";
 
 const CALLS_POLL_MS = 5_000;
 const CLOCK_MS = 30_000;
@@ -88,12 +94,14 @@ function ClientSteps({
   client,
   tab,
   token,
+  replacesHelper = false,
 }: {
   client: ClientId;
   tab: McpTab;
   token: string | null;
+  replacesHelper?: boolean;
 }) {
-  const steps = clientSteps(client, { endpoint: tab.endpoint, token });
+  const steps = clientSteps(client, { endpoint: tab.endpoint, token, replacesHelper });
   const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
   // P13.28 (R-18): the client's steps sit inside step 4, so they are 4a, 4b, 4c, never a second 1, 2, 3
   return (
@@ -286,6 +294,7 @@ export function ConnectTab({
   onSignsIn,
   tryAsking = true,
   handOver = false,
+  requested,
 }: {
   tab: McpTab;
   issued: McpIssuedToken | null;
@@ -299,6 +308,8 @@ export function ConnectTab({
   tryAsking?: boolean;
   /** The Agents & access page offers the hand-over prompt after the client's steps (P24.06). */
   handOver?: boolean;
+  /** P24.79: permissions the agent's link asked for (`/agents?permissions=propose`), preselected. */
+  requested?: Permission[] | undefined;
 }) {
   const id = useId();
   const [client, setClient] = useState<ClientId>("claude_desktop");
@@ -307,6 +318,8 @@ export function ConnectTab({
   const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
   const blocked = place === "remote" && tab.public_url === null;
   const signsIn = !blocked && !usesToken(client);
+  const asked = requested !== undefined && requested.length > 0 ? requested : null;
+  const asksPropose = asked?.includes("propose") === true;
   useEffect(() => {
     onSignsIn?.(signsIn);
   }, [onSignsIn, signsIn]);
@@ -343,16 +356,24 @@ export function ConnectTab({
                 {label} signs in to MIA with your panel password instead of a token.
               </p>
             ) : issued === null ? (
-              <TokenCreateForm
-                key={`${client}-${place}`}
-                projects={tab.projects}
-                presets={tab.presets}
-                defaultPreset={tab.default_preset}
-                defaultName={defaultTokenName(client, place)}
-                onCreated={(created) => {
-                  onIssued(created);
-                }}
-              />
+              <>
+                {asksPropose ? (
+                  <Alert role="note">
+                    <AlertDescription>{PROPOSE_ASKED_NOTE}</AlertDescription>
+                  </Alert>
+                ) : null}
+                <TokenCreateForm
+                  key={`${client}-${place}`}
+                  projects={tab.projects}
+                  presets={tab.presets}
+                  defaultPreset={tab.default_preset}
+                  defaultName={defaultTokenName(client, place)}
+                  {...(asked === null ? {} : { initialScopes: askedScopes(tab, asked) })}
+                  onCreated={(created) => {
+                    onIssued(created);
+                  }}
+                />
+              </>
             ) : (
               <ShownOnceToken
                 issued={issued}
@@ -366,7 +387,12 @@ export function ConnectTab({
             <h2 id={`${id}-steps`} className="text-lg font-semibold">
               {SETUP_STEP}. Set up {label}
             </h2>
-            <ClientSteps client={client} tab={tab} token={issued?.token ?? null} />
+            <ClientSteps
+              client={client}
+              tab={tab}
+              token={issued?.token ?? null}
+              replacesHelper={asksPropose}
+            />
           </section>
           {handOver ? <HandOver client={client} endpoint={tab.endpoint} /> : null}
         </>

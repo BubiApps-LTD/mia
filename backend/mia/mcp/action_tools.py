@@ -64,10 +64,12 @@ from mia.actions.proposals import (
     MAX_ACTIONS,
     MAX_EVIDENCE,
     ActionInput,
+    ActionTypeOffError,
     EvidenceInput,
     ProposalError,
     ProposalService,
     Proposer,
+    WritesOffError,
 )
 from mia.actions.state_machine import PENDING
 from mia.manage.guardrails import (
@@ -85,10 +87,11 @@ from mia.manage.guardrails import (
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, CELL_CHARS, DEFAULT_BUDGET
 from mia.mcp.elicit import PrintedLink, asked_link, declares_url, earlier_link, loopback_hint, need_url
-from mia.mcp.human_tools import STEP_PAGES, page_origin
+from mia.mcp.human_tools import STEP_PAGES, no_propose_refusal, page_origin
 from mia.mcp.provenance import TableProvenance
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
+from mia.mcp.tokens import local_origin
 from mia.mcp.untrusted import escape, field_mark
 from mia.state.demo import demo_connections
 from mia.state.human_links import HumanLinkStore, LinkState
@@ -148,6 +151,15 @@ VERIFY_PROVENANCE: Final = (
     "with the action's expected values in state.sqlite; nothing was sent to the platform"
 )
 REVIEW_LINK: Final = "actions_review_link"
+WRITES_OFF_NEXT: Final = (
+    ' The human turns on "Allow ad account changes" and the action type {action_type} for {source} on '
+    "MIA's Guardrails page {origin}/actions/guardrails (human_step_link step=guardrails); then call "
+    "actions_propose again."
+)
+TYPE_OFF_NEXT: Final = (
+    " The human turns on the action type {action_type} for {source} on MIA's Guardrails page "
+    "{origin}/actions/guardrails (human_step_link step=guardrails)."
+)
 REVIEW_PURPOSE: Final = "review"
 REVIEW_PATH: Final = "/review/"
 """The single-use review page (``mia.panel_api.review_page``)."""
@@ -740,10 +752,28 @@ class ActionToolService:
         given = self._proposals_of
         return given if isinstance(given, ProposalService) else given()
 
-    @staticmethod
-    def _proposer(caller: Caller, scope: str) -> Proposer:
+    def _origin(self) -> str:
+        """The panel origin the human pages of a refusal start on (``page_origin``; loopback before start)."""
+        engine = self._engine() if self._engine is not None else None
+        return page_origin(engine) if engine is not None else local_origin().rstrip("/")
+
+    def _proposer(self, caller: Caller, scope: str, tool: str | None = None) -> Proposer:
+        if scope == PROPOSE_SCOPE and tool is not None and not caller.bootstrap and not caller.has(scope):
+            # P24.79: name the human page that gives an agent propose; no tool grants it (U-02)
+            raise ReadError(no_propose_refusal(tool, self._origin()))
         caller.require(scope)
         return Proposer(caller.token_id, caller.projects)
+
+    def _guardrail_refusal(self, exc: ProposalError) -> ReadError:
+        """A writes-off or type-off refusal with the Guardrails page appended (P24.79); others unchanged."""
+        if isinstance(exc, WritesOffError):
+            extra = WRITES_OFF_NEXT
+        elif isinstance(exc, ActionTypeOffError):
+            extra = TYPE_OFF_NEXT
+        else:
+            return ReadError(str(exc))
+        sentence = extra.format(action_type=exc.action_type, source=exc.source, origin=self._origin())
+        return ReadError(f"{exc}.{sentence}")
 
     @staticmethod
     def _one(project: str) -> str:
@@ -837,17 +867,20 @@ class ActionToolService:
         evidence: list[EvidenceArg],
         idempotency_key: str | None,
     ) -> dict[str, Any]:
-        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        proposer = self._proposer(caller, PROPOSE_SCOPE, "actions_propose")
         project = self._one(project)
-        data = await self._proposals.propose(
-            proposer,
-            project,
-            [ActionInput(a.source, a.entity, a.action_type, a.params, a.connection_id) for a in actions],
-            rationale,
-            evidence=[EvidenceInput(e.sql, e.label) for e in evidence],
-            evidence_run=self._evidence_run(caller, project),
-            idempotency_key=idempotency_key,
-        )
+        try:
+            data = await self._proposals.propose(
+                proposer,
+                project,
+                [ActionInput(a.source, a.entity, a.action_type, a.params, a.connection_id) for a in actions],
+                rationale,
+                evidence=[EvidenceInput(e.sql, e.label) for e in evidence],
+                evidence_run=self._evidence_run(caller, project),
+                idempotency_key=idempotency_key,
+            )
+        except (WritesOffError, ActionTypeOffError) as exc:
+            raise self._guardrail_refusal(exc) from None
         guardrails = [
             {
                 "action_id": a["action_id"],
@@ -867,13 +900,13 @@ class ActionToolService:
         action_ids: list[str] | None,
         reason: str | None = None,
     ) -> dict[str, Any]:
-        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        proposer = self._proposer(caller, PROPOSE_SCOPE, "actions_cancel")
         data = self._proposals.cancel(proposer, self._one(project), proposal_id, action_ids, reason)
         return _fit(self._head(caller, data))
 
     async def undo(self, caller: Caller, project: str, action_id: str) -> dict[str, Any]:
         """The panel's ``undoAction`` (P17.26): a new proposal from the stored inverse, by this token."""
-        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        proposer = self._proposer(caller, PROPOSE_SCOPE, UNDO_PROPOSE)
         data = await self._proposals.propose_undo(
             proposer, self._one(project), action_id, requested="by the agent"
         )
@@ -882,7 +915,7 @@ class ActionToolService:
 
     async def verify_manual(self, caller: Caller, project: str, action_id: str) -> dict[str, Any]:
         """The panel's ``verifyManualAction`` (P17.26): read back a manual step; nothing is sent."""
-        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        proposer = self._proposer(caller, PROPOSE_SCOPE, VERIFY_MANUAL)
         project = self._one(project)
         outcome = await self._proposals.verify_manual(proposer, project, action_id)
         action = await anyio.to_thread.run_sync(self._proposals.action, proposer, project, action_id)
@@ -1099,7 +1132,7 @@ class ActionToolService:
         new_link: bool,
     ) -> ReviewLinkResult | InputRequiredResult:
         """``actions_review_link``: a single-use review link for one pending action; the outcome on retry."""
-        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        proposer = self._proposer(caller, PROPOSE_SCOPE, REVIEW_LINK)
         project = self._one(project)
         engine = self._engine() if self._engine is not None else None
         if engine is None:

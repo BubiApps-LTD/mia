@@ -25,6 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AllowAgent } from "@/mcp/allow-agent";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
+import type { Permission } from "@/mcp/requested";
 import { liveGrant, PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
 import { UtcTime } from "@/components/utc-time";
 import { expiresSoonText, utcText } from "@/lib/time";
@@ -172,7 +173,14 @@ type Section = "connect" | "tokens";
  * first call, hand-over prompt, try asking) and Access tokens (expiry, last call, revoke, OAuth clients). What
  * agents did is the Activity page. Path `/agents`; `/mcp` is the endpoint.
  */
-export function McpPage({ initialSection = "connect" }: { initialSection?: Section | undefined }) {
+export function McpPage({
+  initialSection = "connect",
+  requested,
+}: {
+  initialSection?: Section | undefined;
+  /** P24.79: the permissions an agent asked for (`?permissions=`), preselected in the token form. */
+  requested?: Permission[] | undefined;
+}) {
   const tab = useMcpTab();
   const queryClient = useQueryClient();
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
@@ -212,6 +220,7 @@ export function McpPage({ initialSection = "connect" }: { initialSection?: Secti
               tab={data}
               issued={issued}
               handOver
+              requested={requested}
               onIssued={(created) => {
                 setIssued(created);
                 if (created !== null)

@@ -1428,3 +1428,77 @@ describe("MCP tab accessibility (P2.10)", () => {
     await expectAccessible();
   });
 });
+
+describe("An agent's link asks for Suggest ad changes (P24.79)", () => {
+  const ASKED =
+    "Your agent asked to suggest ad changes. Each change still waits for your approval; agent-header never gets this permission.";
+
+  function withGrant(): FakeMcp {
+    const server = new FakeMcp();
+    server.tokens = [
+      ...server.tokens,
+      token({
+        token_id: "grant_local",
+        name: "Local agent (agent-header)",
+        kind: "grant",
+        scopes: ["read", "sync", "memory"],
+      }),
+    ];
+    return server;
+  }
+
+  it("opens the form on Custom with the grant's permissions plus Suggest ad changes; nothing is sent first", async () => {
+    const server = withGrant();
+    renderPanel(server, "/agents?section=connect&permissions=propose");
+    await choose("Claude Code");
+    expect(await screen.findByText(ASKED)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^Custom/ })).toBeChecked();
+    const ticked = (label: RegExp) =>
+      screen.getByRole<HTMLInputElement>("checkbox", { name: label }).checked;
+    expect(ticked(/^Read data/)).toBe(true);
+    expect(ticked(/^Request syncs/)).toBe(true);
+    expect(ticked(/^Write project memory/)).toBe(true);
+    expect(ticked(/^Suggest ad changes/)).toBe(true);
+    expect(ticked(/^Change setup/)).toBe(false);
+    expect(ticked(/^Manage agent tokens/)).toBe(false);
+    // the link grants nothing: no POST until the human presses Create token
+    expect(server.requests.filter((r) => r.path === "/api/mcp/tokens")).toEqual([]);
+    expect(
+      screen.getByText(/Replace the agent-header entry of your client with this line\./),
+    ).toBeInTheDocument();
+
+    await createToken("Claude Code suggestions");
+    const posted = server.requests.filter((r) => r.path === "/api/mcp/tokens");
+    expect(posted).toHaveLength(1);
+    expect((posted[0]?.body as { scopes: string[] }).scopes).toEqual([
+      "read",
+      "sync",
+      "propose",
+      "memory",
+    ]);
+    const line = screen.getByRole("region", { name: "Claude Code command" }).textContent;
+    expect(line.startsWith("claude mcp remove mia && claude mcp add")).toBe(true);
+    expect(line).toContain(SECRET);
+  });
+
+  it("starts from Read data plus Suggest ad changes without a grant", async () => {
+    renderPanel(new FakeMcp(), "/agents?section=connect&permissions=propose");
+    await screen.findByText(ASKED);
+    const ticked = (label: RegExp) =>
+      screen.getByRole<HTMLInputElement>("checkbox", { name: label }).checked;
+    expect(ticked(/^Read data/)).toBe(true);
+    expect(ticked(/^Suggest ad changes/)).toBe(true);
+    expect(ticked(/^Request syncs/)).toBe(false);
+  });
+
+  it("keeps the usual form and command without the parameter", async () => {
+    renderPanel(withGrant(), "/agents?section=connect");
+    await choose("Claude Code");
+    await screen.findByLabelText("Token name");
+    expect(screen.queryByText(ASKED)).toBeNull();
+    expect(screen.getByRole("radio", { name: /^Set up MIA with my agent/ })).toBeChecked();
+    expect(screen.getByRole("region", { name: "Claude Code command" }).textContent).toMatch(
+      /^claude mcp add/,
+    );
+  });
+});

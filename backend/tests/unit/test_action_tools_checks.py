@@ -50,7 +50,7 @@ from mia.mcp.action_tools import (
     _text,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, DEFAULT_BUDGET
-from mia.mcp.reader import ReadService
+from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.state.schema import action_approvals
 from tests.unit import test_apple_ads_writes as apple
 from tests.unit.test_action_tools_budget import CALLER, KEYWORDS, fifty, tools
@@ -342,3 +342,91 @@ async def test_actions_list_get_and_propose_say_demo_sandbox_like_the_panel(pane
     assert await flags() == (False, False, False, False)  # a real connection
     mark_demo_connections(panel.engine, ["conn-meta"])
     assert await flags() == (True, True, True, True)
+
+
+# --- P24.79: a refused proposal names the next human page -------------------------------------------------
+
+READ_ONLY = Caller("tok-read", ("read",), None)
+ORIGIN = "http://127.0.0.1:8790"  # no public URL set: the loopback panel (MIA_LOCAL_URL default)
+
+
+def _no_scope(tool: str) -> str:
+    return (
+        f"this token has no propose scope; {tool} needs propose. The local agent of agent-header never holds "
+        f"it. Ask the human to open {ORIGIN}/agents?section=connect&permissions=propose (human_step_link "
+        'step=propose_access), confirm the token with "Suggest ad changes" there and put it in your client '
+        'in place of the agent-header line. Proposals also need "Allow ad account changes" and the action '
+        f"type turned on at {ORIGIN}/actions/guardrails (human_step_link step=guardrails)."
+    )
+
+
+async def test_a_token_without_propose_is_told_the_token_page_and_guardrails(
+    site: apple.Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MIA_LOCAL_URL", raising=False)
+    mcp = ActionToolService(site.proposals, cast(ReadService, None), engine=lambda: site.engine)
+    with pytest.raises(ReadError) as refused:
+        await mcp.propose(READ_ONLY, apple.PROJECT, [fifty()], "why", [], None)
+    assert str(refused.value) == _no_scope("actions_propose")
+    with pytest.raises(ReadError) as link:
+        mcp.review_link(READ_ONLY, cast(Any, None), apple.PROJECT, "act-x", False)
+    assert str(link.value) == _no_scope("actions_review_link")
+    with pytest.raises(ReadError) as cancel:
+        mcp.cancel(READ_ONLY, apple.PROJECT, "prp-x", None)
+    assert str(cancel.value) == _no_scope("actions_cancel")
+    with pytest.raises(ReadError) as undo:
+        await mcp.undo(READ_ONLY, apple.PROJECT, "act-x")
+    assert str(undo.value) == _no_scope("actions_undo_propose")
+    with pytest.raises(ReadError) as verify:
+        await mcp.verify_manual(READ_ONLY, apple.PROJECT, "act-x")
+    assert str(verify.value) == _no_scope("action_verify_manual")
+
+
+async def test_writes_off_and_a_disabled_type_name_the_guardrails_page(
+    site: apple.Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MIA_LOCAL_URL", raising=False)
+    mcp = ActionToolService(site.proposals, cast(ReadService, None), engine=lambda: site.engine)
+    rules = site.proposals.guardrails()
+    rules.set_master_switch(False, actor="test")
+    with pytest.raises(ReadError) as off:
+        await mcp.propose(CALLER, apple.PROJECT, [fifty()], "why", [], None)
+    assert str(off.value) == (
+        "proposal refused, nothing recorded: action 1: writes are off: the write master switch is off (the "
+        "user turns it on in the panel). The human "
+        'turns on "Allow ad account changes" and the action type keywords_add for apple_ads on MIA\'s '
+        f"Guardrails page {ORIGIN}/actions/guardrails (human_step_link step=guardrails); then call "
+        "actions_propose again."
+    )
+    caps = mcp.capabilities(CALLER, apple.PROJECT)
+    why = {
+        a["action_type"]: a["why_not_enabled"]
+        for p in caps["platforms"]
+        if p["platform"] == "apple_ads"
+        for a in p["actions"]
+    }
+    assert why["keywords_add"] == (
+        'writes are off: the human turns on "Allow ad account changes" on MIA\'s Guardrails page '
+        "/actions/guardrails"
+    )
+
+    rules.set_master_switch(True, actor="test")
+    rules.set_enabled("apple_ads", "keywords_add", False, actor="test")
+    with pytest.raises(ReadError) as disabled:
+        await mcp.propose(CALLER, apple.PROJECT, [fifty()], "why", [], None)
+    assert str(disabled.value) == (
+        "proposal refused, nothing recorded: action 1: keywords_add on apple_ads is not enabled (the user "
+        "enables it in the panel). The human turns on "
+        "the action type keywords_add for apple_ads on MIA's Guardrails page "
+        f"{ORIGIN}/actions/guardrails (human_step_link step=guardrails)."
+    )
+    caps = mcp.capabilities(CALLER, apple.PROJECT)
+    why = {
+        a["action_type"]: a["why_not_enabled"]
+        for p in caps["platforms"]
+        if p["platform"] == "apple_ads"
+        for a in p["actions"]
+    }
+    assert why["keywords_add"] == (
+        "not enabled for this platform: the human turns it on on MIA's Guardrails page /actions/guardrails"
+    )

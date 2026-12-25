@@ -37,13 +37,17 @@ from mia.app import create_app
 from mia.mcp.reader import Caller, ReadError
 from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import (
+    GRANT_SCOPES,
     LOCAL_ENDPOINT,
     MiaAccessToken,
     TokenError,
     TokenStore,
     client_snippets,
     endpoint_url,
+    grant_local_agent,
     hash_token,
+    issue_helper_token,
+    local_agent_grant,
 )
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
@@ -485,3 +489,32 @@ def test_cli_creates_a_token_with_an_expiry(
         )
     assert exited.value.code == 2
     assert {t.name for t in TokenStore(engine).list()} == {"quarter", "forever"}
+
+
+# --- P24.79: the local agent grant never holds propose or admin (U-02) -----------------------------------
+
+
+@pytest.mark.parametrize("extra", ["propose", "admin"])
+def test_the_local_agent_grant_refuses_propose_and_admin(engine: Engine, extra: str) -> None:
+    """P24.79 sends an agent without propose to a token form the human confirms; the grant itself never
+    widens, so no helper token can hold propose or admin (U-02, S-03)."""
+    assert "propose" not in GRANT_SCOPES
+    assert "admin" not in GRANT_SCOPES
+    with pytest.raises(TokenError, match=f"{extra} is not offered"):
+        grant_local_agent(engine, scopes=["read", extra], projects=None, session_id="sess")
+    assert local_agent_grant(engine) is None  # nothing was stored
+
+
+def test_a_helper_token_never_holds_propose_from_any_grant(engine: Engine) -> None:
+    # setup still open, no grant: the setup principal (configure, secrets)
+    issued = issue_helper_token(engine)
+    assert not {"propose", "admin"} & set(issued.info.scopes)
+    # every grant up to the widest one
+    for scopes in (("read",), ("read", "sync", "memory"), GRANT_SCOPES):
+        grant_local_agent(engine, scopes=scopes, projects=None, session_id="sess")
+        helper = issue_helper_token(engine)
+        assert set(helper.info.scopes) == set(scopes)
+        assert not {"propose", "admin"} & set(helper.info.scopes)
+        found = TokenStore(engine).verify(helper.token)
+        assert found is not None
+        assert not {"propose", "admin"} & set(found.scopes)

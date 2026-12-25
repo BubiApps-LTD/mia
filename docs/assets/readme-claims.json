@@ -163,15 +163,15 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:82",
+   "source": "file:docs/operations/deployment.md:96",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
   },
   {
    "page": "README.md",
    "values": [
-    "501,953",
-    "167,318",
-    "2026-12-24"
+    "502,062",
+    "167,354",
+    "2026-12-25"
    ],
    "source": "file:docs/mcp/tool-schemas.md:7",
    "note": "the measured tools/list size (P21.06), kept equal to the live list by mcp:parity"
@@ -266,7 +266,7 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:82",
+   "source": "file:docs/operations/deployment.md:96",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
   },
   {
@@ -296,9 +296,9 @@
   {
    "page": "docs/product/launch-kit.md",
    "values": [
-    "501,953",
-    "167,318",
-    "2026-12-24"
+    "502,062",
+    "167,354",
+    "2026-12-25"
    ],
    "source": "file:docs/mcp/tool-schemas.md:7",
    "note": "the measured tools/list size (P21.06)"

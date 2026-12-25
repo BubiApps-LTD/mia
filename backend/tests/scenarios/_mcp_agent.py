@@ -37,7 +37,7 @@ then retries with the returned ``requestState``.
   every page it opens and completes there.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
@@ -173,6 +173,26 @@ class HumanBrowser:
             self._fill(key, url)
         if self.ledger is not None:
             self.ledger.submit_page(url)
+
+    def panel_page(self, url: str, steps: Sequence[tuple[str, str, Mapping[str, Any]]]) -> list[Any]:
+        """A panel page the agent named (P24.79): open it, sign in if needed, do ``steps`` (method, API path,
+        JSON body) as the page's buttons do, and count it once as a completed page."""
+        parts = urlsplit(url)
+        assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {url}"
+        if self.ledger is not None:
+            self.ledger.open_page(url)
+        self.opened.append(url)  # the panel's own page (the built SPA is not served in tests)
+        if self._http.get("/api/auth/status").json().get("authenticated") is not True:
+            self._sign_in()
+        replies = []
+        for method, api, body in steps:
+            reply = self._http.request(method, api, json=dict(body), headers={CSRF_HEADER: self._csrf()})
+            self.submitted.append((api, reply.status_code))
+            assert reply.status_code in (200, 201), reply.text
+            replies.append(reply.json())
+        if self.ledger is not None:
+            self.ledger.submit_page(url)
+        return replies
 
     def _fill(self, key: str, url: str) -> None:
         parts = urlsplit(url)
@@ -357,6 +377,11 @@ class McpAgent:
             },
         )
         body: dict[str, Any] = reply.json()
+        if reply.status_code == 403 and body.get("error") == "insufficient_scope":
+            # the step-up refusal (P16.07) reaches the model as the client shows it: a refused call's text
+            refused = {"isError": True, "content": [{"type": "text", "text": body["error_description"]}]}
+            self.rounds.append(refused)
+            return refused
         assert "error" not in body, body
         result: dict[str, Any] = body["result"]
         self.rounds.append(result)

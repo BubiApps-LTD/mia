@@ -141,8 +141,38 @@ def approve_all_eligible(action: ActionRecord) -> bool:
     )
 
 
+WHY_WRITES_OFF: Final = (
+    'writes are off: the human turns on "Allow ad account changes" on MIA\'s Guardrails page '
+    "/actions/guardrails"
+)
+WHY_TYPE_OFF: Final = (
+    "not enabled for this platform: the human turns it on on MIA's Guardrails page /actions/guardrails"
+)
+"""``actions_capabilities``' ``why_not_enabled`` names the page where the human turns writes on (P24.79)."""
+
+
 class ProposalError(ValueError):
     """A refused request; the message is safe to show the agent."""
+
+
+class GuardrailOffError(ProposalError):
+    """A proposal refused because the human has not turned writes or its action type on (P24.79).
+
+    The message is the guardrail's own text (``writes:guard`` checks it); ``source`` and ``action_type`` let
+    the MCP layer name the Guardrails page where the human turns them on."""
+
+    def __init__(self, message: str, source: str, action_type: str) -> None:
+        super().__init__(message)
+        self.source = source
+        self.action_type = action_type
+
+
+class WritesOffError(GuardrailOffError):
+    """The write master switch is off."""
+
+
+class ActionTypeOffError(GuardrailOffError):
+    """The master switch is on but this action type is not enabled for the platform."""
 
 
 @dataclass(frozen=True)
@@ -389,13 +419,19 @@ class ProposalService:
         rules = await anyio.to_thread.run_sync(self.guardrails().settings)
         planned: list[tuple[NewAction, Impact]] = []
         errors: list[str] = []
+        off: GuardrailOffError | None = None
         for n, action in enumerate(actions, start=1):
             try:
                 planned.append(await self._plan(snapshot, project, action, rules))
             except ProposalError as exc:
                 errors.append(f"action {n}: {exc}")
+                if off is None and isinstance(exc, GuardrailOffError):
+                    off = exc
         if errors:
-            raise ProposalError("proposal refused, nothing recorded: " + "; ".join(errors))
+            message = "proposal refused, nothing recorded: " + "; ".join(errors)
+            if off is not None:  # P24.79: the MCP layer names the Guardrails page for the first one
+                raise type(off)(message, off.source, off.action_type)
+            raise ProposalError(message)
         await anyio.to_thread.run_sync(self._guarded, planned, None)
         snapshots = await anyio.to_thread.run_sync(self._evidence, evidence, evidence_run)
         now = self._clock()
@@ -544,7 +580,8 @@ class ProposalService:
         try:
             rules.check_enabled(source, action_type)
         except GuardrailViolation as exc:
-            raise ProposalError(str(exc)) from None
+            off = WritesOffError if not rules.master_switch else ActionTypeOffError
+            raise off(str(exc), source, action_type) from None
         connection = self._connection(snapshot, project, action)
         entity = f"{kind}/{entity_id}"
         if kind == "campaign" and not await anyio.to_thread.run_sync(
@@ -997,9 +1034,9 @@ class ProposalService:
                 elif not supported:
                     why = "not supported by this version yet"
                 elif not rules.master_switch:
-                    why = "writes are off: the write master switch is off (set in the panel)"
+                    why = WHY_WRITES_OFF
                 else:
-                    why = "not enabled for this platform (enabled one by one in the panel)"
+                    why = WHY_TYPE_OFF
                 actions.append(
                     {
                         "action_type": action_type,

@@ -97,7 +97,15 @@ export interface ClientContext {
   endpoint: string;
   /** The token created on this page; null before one exists (the steps show `TOKEN_PLACEHOLDER`). */
   token: string | null;
+  /**
+   * The token replaces the client's agent-header entry (P24.79, an agent that asked for Suggest ad
+   * changes): Claude Code removes the `mia` server the helper added before adding it with the token.
+   */
+  replacesHelper?: boolean;
 }
+
+/** P24.79: the hand-over line of a token made because the agent asked to suggest ad changes. */
+export const REPLACE_HELPER_TEXT = "Replace the agent-header entry of your client with this line.";
 
 const SAFE_SHELL = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
@@ -151,11 +159,14 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
       return [
         {
           title: "Add MIA to Claude Code",
-          text: "Run this in a terminal.",
+          text:
+            ctx.replacesHelper === true
+              ? `${REPLACE_HELPER_TEXT} Run it in a terminal.`
+              : "Run this in a terminal.",
           code: [
             {
               label: "Claude Code command",
-              text: `claude mcp add --transport http mia ${shellQuote(ctx.endpoint)} --header ${shellQuote(header)}`,
+              text: `${ctx.replacesHelper === true ? "claude mcp remove mia && " : ""}claude mcp add --transport http mia ${shellQuote(ctx.endpoint)} --header ${shellQuote(header)}`,
             },
           ],
         },
@@ -380,4 +391,16 @@ export function liveGrant(tab: McpTab): McpTokenInfo | undefined {
 /** "Allowed: Read data, Change setup": the grant's permissions in the panel's words (P24.59). */
 export function grantText(grant: McpTokenInfo): string {
   return `Allowed: ${grant.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}`;
+}
+
+/**
+ * The scopes the token form starts on for a link that asked for permissions (P24.79): the live local agent
+ * grant's scopes plus the ones asked for, or Read data plus them without a grant.
+ */
+export function askedScopes(
+  tab: McpTab,
+  requested: readonly McpTokenInfo["scopes"][number][],
+): McpTokenInfo["scopes"][number][] {
+  const base = liveGrant(tab)?.scopes ?? ["read"];
+  return [...base, ...requested.filter((p) => !base.includes(p))];
 }

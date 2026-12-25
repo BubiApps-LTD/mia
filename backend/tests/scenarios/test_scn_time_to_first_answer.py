@@ -15,7 +15,11 @@ The scripted agent then follows the ``setup`` prompt: ``setup_status`` -> ``setu
 ``setup_status`` -> ``projects_list`` -> ``sql_query`` with rows. The continuation "Connect my RevenueCat."
 adds exactly three actions (the sentence, the admin setup page with "Allow this agent", the key page) and
 ends in ``sql_query`` rows from the fake RevenueCat API, read with the token the helper mints from the grant
-once setup is complete.
+once setup is complete. P24.79's continuation "Let my agent suggest ad changes." adds the sentence and three
+more: the local agent never holds ``propose`` (U-02), so ``actions_propose`` is refused with the
+``propose_access`` token page; the human confirms a token there (page 1), replaces the client's agent-header
+line (line 1) and turns writes and the action type on on the Guardrails page the next refusal names (page 1);
+the retry is ``pending_approval`` with ``demo_sandbox`` true, and the agent never calls ``/api/*``.
 
 Time: K1 and K2 stub the demo load with one month of data; under the ``slow`` marker ``verify:smoke`` runs the
 real twelve-month load and fails above ``FIRST_ANSWER_LIMIT_S`` from the start to the first answer, printing
@@ -44,7 +48,7 @@ from mia.connectors.pulls import ConnectionPulls
 from mia.connectors.revenuecat.connector import RevenueCatConnector
 from mia.connectors.revenuecat.fake import FakeRevenueCatApi
 from mia.demo import generator
-from mia.demo.identity import ADS_PROJECT_ID
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, build_identity
 from mia.mcp.tokens import GRANT_SCOPES, first_start_banner
 from mia.state.schema import mcp_calls
 from mia.vault import MASTER_KEY_PATH_ENV
@@ -69,6 +73,11 @@ DEMO_PROJECT = ADS_PROJECT_ID
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 TOKEN_SHAPE = re.compile(r"mia_[A-Za-z0-9_-]{20,}")
 CLIENT_LINE = re.compile(r"^Claude Code, run:\n  (claude mcp add-json .+)$", re.MULTILINE)
+PUZZLE_SEA = next(
+    c.campaign_id
+    for c in build_identity().campaigns
+    if c.source == "tiktok_ads" and c.name == f"{PROJECT_NAMES[0]} android sea"
+)
 SENTENCE = re.compile(r'^Then tell your agent: "(.+)"$', re.MULTILINE)
 
 
@@ -76,6 +85,10 @@ def _ok(result: dict[str, Any]) -> dict[str, Any]:
     assert result.get("isError") is not True, result
     content: dict[str, Any] = result["structuredContent"]
     return content
+
+
+def _text(result: dict[str, Any]) -> str:
+    return " ".join(str(c.get("text", "")) for c in result.get("content", []))
 
 
 def _wait(predicate: Any, seconds: float = 300) -> Any:
@@ -348,13 +361,63 @@ def test_scn_time_to_first_answer(
     assert subscriptions > 0, rows
     assert ledger.count == 6, ledger
 
+    # P24.79, the continuation "Let my agent suggest ad changes.": the local agent never holds propose
+    # (U-02), so the refusal names the token page; the human confirms a token there, replaces the client
+    # line, turns writes on in Guardrails, and the retry waits for the human's approval
+    ledger.say("Let my agent suggest ad changes.")
+    pause = {
+        "project": DEMO_PROJECT,
+        "actions": [
+            {
+                "source": "tiktok_ads",
+                "entity": f"campaign/{PUZZLE_SEA}",
+                "action_type": "set_status",
+                "params": {"status": "paused"},
+            }
+        ],
+        "rationale": "Pause the sea Android campaign.",
+    }
+    refused = analyst.call("actions_propose", pause)
+    assert refused.get("isError") is True, refused
+    token_page = f"{LOOPBACK}/agents?section=connect&permissions=propose"
+    assert f"open {token_page} (human_step_link step=propose_access)" in _text(refused), refused
+    [made] = browser.panel_page(
+        token_page,
+        [("POST", "/api/mcp/tokens", {"name": "Agent suggestions", "scopes": [*GRANT_SCOPES, "propose"]})],
+    )
+    assert "propose" in made["info"]["scopes"]
+    suggestion_token = made["token"]
+    ledger.type_line(f"claude mcp remove mia && {made['snippets']['claude_code']}")
+    proposer = McpAgent(client, suggestion_token)
+    off = proposer.call("actions_propose", pause)
+    assert off.get("isError") is True, off
+    guardrails_page = f"{LOOPBACK}/actions/guardrails"
+    assert f"Guardrails page {guardrails_page} (human_step_link step=guardrails)" in _text(off), off
+    browser.panel_page(
+        guardrails_page,
+        [
+            ("PUT", "/api/actions/settings/master-switch", {"on": True}),
+            (
+                "PUT",
+                "/api/actions/settings/enablement",
+                {"platform": "tiktok_ads", "action_type": "set_status", "enabled": True},
+            ),
+        ],
+    )
+    proposed = _ok(proposer.call("actions_propose", pause))
+    [action] = proposed["actions"]
+    assert action["status"] == "pending_approval", proposed
+    assert action["demo_sandbox"] is True, proposed
+    assert ledger.count == 10, ledger  # the sentence, the token page, the client line, the Guardrails page
+
     # MCP only, and no secret where the agent, the audit or a log can see it
     recorder: Recorder = site["recorder"]
     assert recorder.api_calls(AGENT) == []
     assert set(recorder.calls[AGENT]) == {"/mcp"}
     logs = [r.getMessage() for r in caplog.records] + site["outputs"] + helper.outputs
-    secrets = [RC_KEY, PASSWORD, *helper.tokens] + ([master_key.hex()] if master_key else [])
-    _no_secret_anywhere(site, agent.rounds + analyst.rounds, logs, secrets)
+    secrets = [RC_KEY, PASSWORD, *helper.tokens, suggestion_token]
+    secrets += [master_key.hex()] if master_key else []
+    _no_secret_anywhere(site, agent.rounds + analyst.rounds + proposer.rounds, logs, secrets)
     assert site["outbound"] == []
 
 
