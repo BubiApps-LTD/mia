@@ -474,6 +474,71 @@ def test_the_close_says_revenue_counts_only_events_with_an_exchange_rate():
     assert any('exchange rate' in p for p in rh.copy_source_problems(bad, cfg['said']))
 
 
+INFERRED = 'the link to #212 is inferred from timing and the code'
+NOTE = ('It looks for the product ID saffron_premium_annual; on Play that ID is saffron_premium_annual:annual-p1y, '
+        'so no plan gets selected')
+
+
+def _shown(svg):
+    return ' '.join(' '.join(media.visible_text(svg)).split())
+
+
+def test_the_close_keeps_the_inferred_link_caveat():
+    """P25.31 (RINDIE-02): REC-1 says the link to #212 is inferred from timing and the code; the close keeps
+    that limit, backed by its transcript line, and a close without it is refused at build time."""
+    cfg = rh.load(REPO)
+    assert INFERRED in cfg['copy']['close'], cfg['copy']['close']
+    assert cfg['copy']['close_from'].get(INFERRED) == 'The link to #212 is inferred from timing and the code'
+    for rel, svg in BUILT.items():
+        assert INFERRED in _shown(svg), (rel, 'the hero hides the inferred-link caveat')
+    bad = copy.deepcopy(cfg['copy'])
+    bad['close'] = ('Caveats: the data stops at the Oct 1 pull; revenue counts only events with an exchange rate')
+    assert any('inferred from timing and the code' in p for p in rh.copy_source_problems(bad, cfg['said']))
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.dirname(os.path.join(d, rh.HERO_JSON)), exist_ok=True)
+        planted = json.load(open(os.path.join(REPO, rh.HERO_JSON), encoding='utf-8'))
+        planted['close'] = bad['close']
+        with open(os.path.join(d, rh.HERO_JSON), 'w', encoding='utf-8') as f:
+            json.dump(planted, f)
+        msg = _raises(lambda: rh.load(d))
+        assert msg and 'inferred from timing and the code' in msg, msg
+
+
+def test_the_finding_note_explains_the_play_product_id():
+    """P25.31 (RGROWTH-02): under the finding, the hero says why no plan is selected on Google Play, in REC-1's
+    words (its first clause verbatim, the second backed by finding_note_from); other wording is refused."""
+    cfg = rh.load(REPO)
+    assert cfg['copy']['finding_note'] == NOTE
+    for rel, svg in BUILT.items():
+        assert NOTE in _shown(svg), (rel, 'the hero does not draw the finding note')
+        assert re.search(r'<text [^>]*class="rd">[^<]*saffron_premium_annual:annual-p1y', svg), rel
+    assert rh.copy_source_problems(cfg['copy'], cfg['said']) == []
+    bad = copy.deepcopy(cfg['copy'])
+    bad['finding_note'] = 'It looks for the product ID saffron_premium_annual; Google Play spells it differently'
+    assert any('Google Play spells it differently' in p for p in rh.copy_source_problems(bad, cfg['said']))
+    bad = copy.deepcopy(cfg['copy'])
+    bad['finding_note_from'] = {k: 'On Play the ID differs' for k in bad['finding_note_from']}
+    assert any('not in the transcript' in p for p in rh.copy_source_problems(bad, cfg['said']))
+    bad = copy.deepcopy(cfg['copy'])
+    bad['finding_note'] = 'It looks for the product ID saffron_annual; ' + NOTE.split('; ', 1)[1]
+    assert any('finding note' in p for p in rh.copy_source_problems(bad, cfg['said']))
+
+
+def test_the_ios_row_says_kept_and_the_first_row_is_saffrons_revenue():
+    """P25.31 (HERO-09): row 1 is Saffron's revenue drop, row 4 the iOS control 'kept about 60'; the
+    'Plan preselected on Play' row is gone (the finding note carries it)."""
+    ev = rh.load(REPO)['copy']['evidence']
+    assert [e['label'] for e in ev] == ['Saffron revenue, EUR', 'Play revenue, EUR', 'Android trial starts',
+                                        'iOS trial starts a week', 'Google Play release'], ev
+    assert ev[0]['glyph'] == 'revenue' and ev[0]['value'] == '3,290 to 2,446 (−26%)'
+    assert ev[0]['value_phone'] == '3,290 to 2,446'
+    assert ev[3]['glyph'] == 'convert' and ev[3]['value'] == 'kept about 60'
+    for rel, svg in BUILT.items():
+        shown = _shown(svg)
+        assert 'Saffron revenue, EUR' in shown and 'kept about 60' in shown, rel
+        assert 'Plan preselected' not in shown, rel
+
+
 def test_the_repository_hero_passes_and_is_fresh():
     assert rh.problems(REPO) == [], rh.problems(REPO)
     for rel, text in BUILT.items():

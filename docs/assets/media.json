@@ -296,7 +296,7 @@
    "generator": "python3 infra/scripts/readme_hero.py",
    "transcript": "docs/assets/recordings/REC-1.json",
    "inputs": {
-    "docs/assets/readme/hero.json": "sha256:c66c1ef3ed91ec7c54b3f7b0a934bf6f8d12b04a2141893a861f5e9386a0a3ad",
+    "docs/assets/readme/hero.json": "sha256:e101aee23978c2f463456947f0bc2ff31d173fa3cfb6fafc5a7a6d62bb559909",
     "docs/assets/recordings/REC-1.json": "sha256:94a825a325e5976ffc1cd0545c7ace4d26235e90fec332a0da711e3e07f6e510",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
@@ -318,7 +318,7 @@
     "desktop": 11,
     "phone": 11
    },
-   "alt": "MIA's app data sources feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, Claude Code read RevenueCat and store rows and the app's repository through MIA: Android trial starts 141 to 44 from July to September 2026, Google Play revenue 1,127 to 466 EUR, Google Play release 4.12.0 on Aug 21, no plan preselected on Play. The cause is PR #212, which preselects the annual trial plan by a product ID that Google Play writes differently. Revenue counts only events with an exchange rate.",
+   "alt": "MIA's app data sources and the app's GitHub repository feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, comparing July with September 2026, Claude Code read RevenueCat and store rows and the app's repository through MIA: Saffron revenue 3,290 to 2,446 EUR, Google Play revenue 1,127 to 466 EUR, Android trial starts 141 to 44, iOS kept about 60 trial starts a week, Google Play release 4.12.0 on Aug 21. The cause is PR #212: it looks for the product ID saffron_premium_annual, and on Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected. The link to #212 is inferred from timing and the code; revenue counts only events with an exchange rate.",
    "fold": true,
    "site": {
     "site/public/media/hero-dark.svg": "docs/assets/readme/hero-dark.svg",

@@ -236,6 +236,7 @@ def delivered(text):
 
 
 RATE_LIMIT = 'only events with an exchange rate'
+INFERRED = 'inferred from timing and the code'
 NUM = re.compile(r'\d[\d,.]*\d|\d')
 MARKUP = re.compile(r'\*\*|`')
 
@@ -263,6 +264,17 @@ def copy_source_problems(copy, said):
     # P25.19: REC-1's revenue query leaves out events without a rate; the hero says so beside the pull date
     if not any(RATE_LIMIT in clause for clause in copy['close'].split('; ')):
         out.append(f'the close does not say that revenue counts only events with an exchange rate ({RATE_LIMIT!r})')
+    # P25.31: REC-1 says its link to #212 is inferred, not reproduced; the hero keeps that limit
+    if not any(INFERRED in clause for clause in copy['close'].split('; ')):
+        out.append(f'the close does not keep REC-1\'s caveat that the link to #212 is inferred ({INFERRED!r})')
+    # P25.31: the finding note (why no plan is selected on Play), clause by clause like the close
+    note_backing = copy.get('finding_note_from', {})
+    for clause in (copy['finding_note'].split('; ') if copy.get('finding_note') else []):
+        line = note_backing.get(clause)
+        if line is None and clause not in norm:
+            out.append(f'finding note line {clause!r} is not in the transcript')
+        elif line is not None and line not in norm:
+            out.append(f'finding note line {clause!r} cites {line!r}, which is not in the transcript')
     for s in copy.get('read_from', []):
         if s not in norm:
             out.append(f'read line source {s!r} is not in the transcript')
@@ -279,6 +291,7 @@ def copy_source_problems(copy, said):
             if n not in cited:
                 out.append(f'number {n} of {ev["label"]!r} is not in its transcript line')
     texts = [copy[k] for k in ('agent', 'question', 'question_note', 'read_line', 'finding', 'close', 'server')]
+    texts += [copy['finding_note']] if copy.get('finding_note') else []
     texts += copy['builtins']
     for n in NUM.findall(' '.join(texts)):
         if n not in numbers:
@@ -495,11 +508,63 @@ def describe(cfg):
     soon = f' ({later}: soon, not connectable in this version)' if later else ''
     ev = '; '.join(f'{e["label"]}: {e["value"]}' for e in c['evidence'])
     return (f'Data sources ({names}) feed MIA on your server{soon}, with {" and ".join(c["builtins"])}. One MCP channel '
-            f'leads to your agent ({c["agent"]}). Asked "{c["question"]}", it read {ev}. {c["finding"]} '
-            f'{c["close"]}.')
+            f'leads to your agent ({c["agent"]}). Asked "{c["question"]}", it read {ev}. {c["finding"]}'
+            + (f': {c["finding_note"]}. ' if c.get('finding_note') else ' ') + f'{c["close"]}.')
 
 
 TITLE = 'MIA: your app data on your server, one MCP channel, and the answer your agent found'
+
+
+def desktop_card(doc, c, size, pal, CX0, CY0, CX1):
+    """The desktop agent card's content (the card rect aside) and the baseline of its last line: laid out
+    before the canvas height is set, so a longer card grows the canvas (P25.31), never shrinks type."""
+    out = []
+    PAD = 24
+    IX, IW = CX0 + PAD, CX1 - CX0 - 2 * PAD
+    out.append(doc.text(IX, CY0 + 34, [(c['agent_label'], '', True)], IW, 'agl', ls=2))
+    out.append(doc.text(IX, CY0 + 60, [(c['agent'], '', False)], IW, 'agn'))
+    out.append(f'<path d="M{CX0} {CY0 + 76}H{CX1}" stroke="{pal["rule"]}" stroke-width="1.5"/>')
+    q = wrap(c['question'], size['q'], False, IW)
+    y = CY0 + 118
+    for i, ln in enumerate(q):
+        out.append(doc.text(IX, y + i * 38, [(ln, '', False)], IW, 'q'))
+    y += (len(q) - 1) * 38 + 30
+    out.append(doc.text(IX, y, [(c['question_note'], '', False)], IW, 'rd'))
+    y += 25
+    rl = wrap(c['read_line'], size['rd'], False, IW)
+    for i, ln in enumerate(rl):
+        out.append(doc.text(IX, y + i * 24, [(ln, '', False)], IW, 'rd'))
+    y += (len(rl) - 1) * 24 + 16
+    parts = []
+    EH, EP = 38, 47  # P25.19: three px less between rows makes room for the two-clause close
+    for k, e in enumerate(c['evidence']):
+        yy = y + k * EP
+        vbox = measure(e['value'], size['evv'], True) * (1 + HEADROOM)
+        # both boxes carry the 15 % headroom, so the drawn gap stays wide (P25.31: Saffron's longer revenue row)
+        lbox = IW - 44 - 12 - vbox - 4
+        el = (f'<rect x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="8" class="evc"/>'
+              f'<rect id="w{k}" x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="8" class="wsh"/>'
+              f'<rect x="{IX + 5}" y="{yy + 6}" width="26" height="26" rx="6" class="gw"/>'
+              + glyph(e['glyph'], IX + 7, yy + 8, 22, 'gl')
+              + doc.text(IX + 42, yy + 25, [(e['label'], '', False)], lbox, 'ev')
+              + doc.text(IX + IW - 12, yy + 25, [(e['value'], '', True)], vbox, 'evv', anchor='end'))
+        parts.append((f'e{k}', el))
+    y += len(c["evidence"]) * EP + 14
+    fl = wrap(c['finding'], size['fd'], True, IW - 20)
+    fd = [f'<rect x="{IX}" y="{y + 4}" width="5" height="{len(fl) * 34 - 6}" rx="2.5" fill="{pal["brass"]}"/>']
+    for i, ln in enumerate(fl):
+        fd.append(doc.text(IX + 20, y + 28 + i * 34, [(ln, '', True)], IW - 20, 'fd'))
+    y += len(fl) * 34
+    # P25.31: the finding note says why no plan is selected on Google Play (REC-1's words)
+    nl = wrap(c['finding_note'], size['rd'], False, IW - 20) if c.get('finding_note') else []
+    for i, ln in enumerate(nl):
+        fd.append(doc.text(IX + 20, y + 20 + i * 22, [(ln, '', False)], IW - 20, 'rd'))
+    parts.append(('fd', ''.join(fd)))
+    y += len(nl) * 22 + 4 * bool(nl) + 26
+    cls = wrap(c['close'], size['cl'], False, IW)
+    parts.append(('cl', ''.join(doc.text(IX, y + i * 22, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls))))
+    y += (len(cls) - 1) * 22
+    return out, parts, y
 
 
 # ================================================================================================ desktop
@@ -547,8 +612,9 @@ def desktop(cfg, theme):
             y += CH + 5
         rows_of.append(ends)
         y += 6
-    # the column sets the canvas height (P25.30: the CODE group grows the canvas, type never shrinks)
-    doc.H = H = max(720, int(math.ceil(y + 14)))
+    # the column or the agent card sets the canvas height (P25.30, P25.31: either grows it, type never shrinks)
+    card_body, parts, card_end = desktop_card(doc, c, size, pal, CX0_MCP, 24, 1256)
+    doc.H = H = max(720, int(math.ceil(y + 14)), int(math.ceil(card_end + 18 + 24)))
 
     # ---- server box: the caps label, the nameplate under it, the built-ins; the box ends at its content
     PW = 150
@@ -615,48 +681,11 @@ def desktop(cfg, theme):
              f'fill="{pal["bg"]}" stroke="{pal["brass"]}" stroke-width="2"/>')
     b.append(doc.text((PR + CX0) / 2 + 1, NY - 25, [(c['mcp'], '', True)], pw - 16, 'mcpt', anchor='middle', ls=2))
 
-    # ---- the agent card
-    PAD = 24
-    IX, IW = CX0 + PAD, CX1 - CX0 - 2 * PAD
+    # ---- the agent card (laid out before the canvas height; the card's rect goes under its content)
     b.append(f'<rect x="{CX0}" y="{CY0}" width="{CX1 - CX0}" height="{CY1 - CY0}" rx="16" fill="{pal["card"]}" '
              f'stroke="{pal["card_edge"]}"/>')
-    b.append(doc.text(IX, CY0 + 34, [(c['agent_label'], '', True)], IW, 'agl', ls=2))
-    b.append(doc.text(IX, CY0 + 60, [(c['agent'], '', False)], IW, 'agn'))
-    b.append(f'<path d="M{CX0} {CY0 + 76}H{CX1}" stroke="{pal["rule"]}" stroke-width="1.5"/>')
-    q = wrap(c['question'], size['q'], False, IW)
-    y = CY0 + 118
-    for i, ln in enumerate(q):
-        b.append(doc.text(IX, y + i * 38, [(ln, '', False)], IW, 'q'))
-    y += (len(q) - 1) * 38 + 30
-    b.append(doc.text(IX, y, [(c['question_note'], '', False)], IW, 'rd'))
-    y += 25
-    rl = wrap(c['read_line'], size['rd'], False, IW)
-    for i, ln in enumerate(rl):
-        b.append(doc.text(IX, y + i * 24, [(ln, '', False)], IW, 'rd'))
-    y += (len(rl) - 1) * 24 + 16
-    parts = []
-    EH, EP = 38, 47  # P25.19: three px less between rows makes room for the two-clause close
-    for k, e in enumerate(c['evidence']):
-        yy = y + k * EP
-        vbox = measure(e['value'], size['evv'], True) * (1 + HEADROOM)
-        lbox = IW - 44 - 12 - vbox - 10
-        el = (f'<rect x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="8" class="evc"/>'
-              f'<rect id="w{k}" x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="8" class="wsh"/>'
-              f'<rect x="{IX + 5}" y="{yy + 6}" width="26" height="26" rx="6" class="gw"/>'
-              + glyph(e['glyph'], IX + 7, yy + 8, 22, 'gl')
-              + doc.text(IX + 42, yy + 25, [(e['label'], '', False)], lbox, 'ev')
-              + doc.text(IX + IW - 12, yy + 25, [(e['value'], '', True)], vbox, 'evv', anchor='end'))
-        parts.append((f'e{k}', el))
-    y += len(c["evidence"]) * EP + 14
-    fl = wrap(c['finding'], size['fd'], True, IW - 20)
-    fd = [f'<rect x="{IX}" y="{y + 4}" width="5" height="{len(fl) * 34 - 6}" rx="2.5" fill="{pal["brass"]}"/>']
-    for i, ln in enumerate(fl):
-        fd.append(doc.text(IX + 20, y + 28 + i * 34, [(ln, '', True)], IW - 20, 'fd'))
-    parts.append(('fd', ''.join(fd)))
-    y += len(fl) * 34 + 26
-    cls = wrap(c['close'], size['cl'], False, IW)
-    parts.append(('cl', ''.join(doc.text(IX, y + i * 22, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls))))
-    y += (len(cls) - 1) * 22
+    b.extend(card_body)
+    y = card_end
     if y + 18 > CY1:
         raise SystemExit(f'readme_hero: the card overflows at {y}')
 
@@ -731,26 +760,33 @@ def phone(cfg, theme):
         card.append(doc.text(IX, y + i * 36, [(ln, '', False)], IW, 'rd'))
     y += (len(rl) - 1) * 36 + 22
     parts = []
-    EH, EP = 54, 62
+    EH, EP, EL = 54, 62, 34  # EL: a label's second line (P25.31: a long label wraps; the row grows, type stays)
     for k, e in enumerate(c['evidence']):
-        yy = y + k * EP
+        yy = y
         value = e.get('value_phone', e['value'])
         vbox = measure(value, size['evv'], True) * (1 + HEADROOM)
         lbox = IW - 56 - 12 - vbox - 8
-        el = (f'<rect x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="10" class="evc"/>'
-              f'<rect id="w{k}" x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="10" class="wsh"/>'
-              f'<rect x="{IX + 7}" y="{yy + 8}" width="38" height="38" rx="8" class="gw"/>'
-              + glyph(e['glyph'], IX + 10, yy + 11, 32, 'gl')
-              + doc.text(IX + 56, yy + 37, [(e['label'], '', False)], lbox, 'ev')
-              + doc.text(IX + IW - 12, yy + 37, [(value, '', True)], vbox, 'evv', anchor='end'))
+        ll = wrap(e['label'], size['ev'], False, lbox)
+        eh = EH + (len(ll) - 1) * EL
+        el = (f'<rect x="{IX}" y="{yy}" width="{IW}" height="{eh}" rx="10" class="evc"/>'
+              f'<rect id="w{k}" x="{IX}" y="{yy}" width="{IW}" height="{eh}" rx="10" class="wsh"/>'
+              f'<rect x="{IX + 7}" y="{yy + 8 + (eh - EH) / 2:.1f}" width="38" height="38" rx="8" class="gw"/>'
+              + glyph(e['glyph'], IX + 10, yy + 11 + (eh - EH) / 2, 32, 'gl')
+              + ''.join(doc.text(IX + 56, yy + 37 + i * EL, [(ln, '', False)], lbox, 'ev') for i, ln in enumerate(ll))
+              + doc.text(IX + IW - 12, yy + 37 + (eh - EH) / 2, [(value, '', True)], vbox, 'evv', anchor='end'))
         parts.append((f'e{k}', el))
-    y += len(c['evidence']) * EP + 16
+        y += eh + EP - EH
+    y += 16
     fl = wrap(c['finding'], size['fd'], True, IW - 22)
     fd = [f'<rect x="{IX}" y="{y + 4}" width="6" height="{len(fl) * 44 - 8}" rx="3" fill="{pal["brass"]}"/>']
     for i, ln in enumerate(fl):
         fd.append(doc.text(IX + 22, y + 34 + i * 44, [(ln, '', True)], IW - 22, 'fd'))
+    y += len(fl) * 44
+    nl = wrap(c['finding_note'], size['rd'], False, IW - 22) if c.get('finding_note') else []
+    for i, ln in enumerate(nl):
+        fd.append(doc.text(IX + 22, y + 30 + i * 36, [(ln, '', False)], IW - 22, 'rd'))
     parts.append(('fd', ''.join(fd)))
-    y += len(fl) * 44 + 38
+    y += len(nl) * 36 + 8 * bool(nl) + 38
     cls = wrap(c['close'], size['cl'], False, IW)
     cl = ''.join(doc.text(IX, y + i * 36, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls))
     parts.append(('cl', cl))

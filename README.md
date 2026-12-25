@@ -16,7 +16,7 @@
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-phone-dark.svg">
     <source media="(max-width: 600px)" srcset="docs/assets/readme/hero-phone-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.svg">
-    <img src="docs/assets/readme/hero-light.svg" width="838" alt="MIA's app data sources feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, Claude Code read RevenueCat and store rows and the app's repository through MIA: Android trial starts 141 to 44 from July to September 2026, Google Play revenue 1,127 to 466 EUR, Google Play release 4.12.0 on Aug 21, no plan preselected on Play. The cause is PR #212, which preselects the annual trial plan by a product ID that Google Play writes differently. Revenue counts only events with an exchange rate.">
+    <img src="docs/assets/readme/hero-light.svg" width="838" alt="MIA's app data sources and the app's GitHub repository feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, comparing July with September 2026, Claude Code read RevenueCat and store rows and the app's repository through MIA: Saffron revenue 3,290 to 2,446 EUR, Google Play revenue 1,127 to 466 EUR, Android trial starts 141 to 44, iOS kept about 60 trial starts a week, Google Play release 4.12.0 on Aug 21. The cause is PR #212: it looks for the product ID saffron_premium_annual, and on Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected. The link to #212 is inferred from timing and the code; revenue counts only events with an exchange rate.">
   </picture>
 </a>
 

@@ -1,5 +1,5 @@
 {
- "_doc": "P25.03, P25.30: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there; a close clause in short form names its transcript line in close_from (P25.19: the ECB name stays off the hero, J-08). read_sources are the sources the agent read: `tables` for its sql_query calls (a pulse leaves from the source whose table a query names), `tools` for its repo_* calls (P25.30: the app's repository is the CODE source; a tool the transcript never calls is refused). soon_ids are sources drawn with a 'soon' tag and no feed line: the sources that cannot be connected in this version (P25.23; readme:truth holds them equal to infra/scripts/source_status.py and to the `soon` flags of site/src/data/source-grid.json). Source groups and names come from site/src/data/source-grid.json (the README's groups plus its Code group), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
+ "_doc": "P25.03, P25.30: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there; a close clause in short form names its transcript line in close_from (P25.19: the ECB name stays off the hero, J-08; P25.31: the close keeps REC-1's caveat that the link to #212 is inferred from timing and the code). finding_note, drawn under the finding, says why no plan is selected on Google Play: each clause verbatim, or a short form that names its transcript line in finding_note_from (P25.31). read_sources are the sources the agent read: `tables` for its sql_query calls (a pulse leaves from the source whose table a query names), `tools` for its repo_* calls (P25.30: the app's repository is the CODE source; a tool the transcript never calls is refused). soon_ids are sources drawn with a 'soon' tag and no feed line: the sources that cannot be connected in this version (P25.23; readme:truth holds them equal to infra/scripts/source_status.py and to the `soon` flags of site/src/data/source-grid.json). Source groups and names come from site/src/data/source-grid.json (the README's groups plus its Code group), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
  "transcript": "docs/assets/recordings/REC-1.json",
  "agent_label": "YOUR AGENT",
  "agent": "Claude Code, recorded on MIA's demo data",
@@ -12,13 +12,13 @@
  "read_line": "RevenueCat and store rows and the app's repository read through MIA; your agent did the arithmetic.",
  "evidence": [
   {
-   "glyph": "trials",
-   "label": "Android trial starts",
-   "value": "141 to 44 (−69%)",
+   "glyph": "revenue",
+   "label": "Saffron revenue, EUR",
+   "value": "3,290 to 2,446 (−26%)",
    "from": [
-    "trial starts fell 69% (141 → 44)"
+    "Saffron Ladder's revenue fell 26%, from €3,290 in July to €2,446 in September"
    ],
-   "value_phone": "141 to 44"
+   "value_phone": "3,290 to 2,446"
   },
   {
    "glyph": "revenue",
@@ -29,9 +29,18 @@
    ]
   },
   {
+   "glyph": "trials",
+   "label": "Android trial starts",
+   "value": "141 to 44 (−69%)",
+   "from": [
+    "trial starts fell 69% (141 → 44)"
+   ],
+   "value_phone": "141 to 44"
+  },
+  {
    "glyph": "convert",
    "label": "iOS trial starts a week",
-   "value": "about 60",
+   "value": "kept about 60",
    "from": [
     "kept about 60 trials a week"
    ]
@@ -43,20 +52,17 @@
    "from": [
     "Play release 4.12.0: 20% of users got it Aug 18 and everyone by Aug 21"
    ]
-  },
-  {
-   "glyph": "code",
-   "label": "Plan preselected on Play",
-   "value": "none",
-   "from": [
-    "On Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected"
-   ]
   }
  ],
  "finding": "The cause is PR #212, \"paywall: preselect the annual trial plan\"",
- "close": "Caveats: the data stops at the Oct 1 pull; revenue counts only events with an exchange rate",
+ "finding_note": "It looks for the product ID saffron_premium_annual; on Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected",
+ "finding_note_from": {
+  "on Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected": "On Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected"
+ },
+ "close": "Caveats: the data stops at the Oct 1 pull; revenue counts only events with an exchange rate; the link to #212 is inferred from timing and the code",
  "close_from": {
-  "revenue counts only events with an exchange rate": "Events in currencies the ECB doesn't publish are left out"
+  "revenue counts only events with an exchange rate": "Events in currencies the ECB doesn't publish are left out",
+  "the link to #212 is inferred from timing and the code": "The link to #212 is inferred from timing and the code"
  },
  "server": "YOUR SERVER",
  "builtins": [
