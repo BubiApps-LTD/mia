@@ -157,40 +157,47 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
               </div>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Connection actions">
-            {detail.connector_available ? <SyncNowButton connection={c} /> : null}
-            <Button
-              variant="outline"
-              disabled={!canCheck || testBlocked || tester.busy}
-              onClick={() => void tester.run()}
-              {...(testBlocked ? { "aria-describedby": "connection-test-blocked" } : {})}
-            >
-              <PlugZapIcon aria-hidden="true" />
-              Test
-            </Button>
-            <Button
-              variant="outline"
-              disabled={!canCheck || discovery.busy}
-              onClick={() => void discovery.run()}
-            >
-              <SearchIcon aria-hidden="true" />
-              Find apps and campaigns
-            </Button>
-            {c.level === "account" ? (
-              // a project-only connection belongs to its project: nothing to assign (P13.20, V-04)
-              // R-02: Assign is the primary only until something is assigned, never before sign-in
+          {c.demo ? (
+            // P24.82: a demo connection runs on loaded sample data; nothing there syncs, tests or assigns
+            <p className="text-sm text-muted-foreground" data-demo-actions="">
+              Demo connection: sample data, nothing to sync, test or assign.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Connection actions">
+              {detail.connector_available ? <SyncNowButton connection={c} /> : null}
               <Button
-                variant={c.needs_sign_in || detail.bindings.length > 0 ? "outline" : "default"}
-                disabled={!canCheck}
-                onClick={() => {
-                  openAssign(null);
-                }}
+                variant="outline"
+                disabled={!canCheck || testBlocked || tester.busy}
+                onClick={() => void tester.run()}
+                {...(testBlocked ? { "aria-describedby": "connection-test-blocked" } : {})}
               >
-                <FolderInputIcon aria-hidden="true" />
-                Assign
+                <PlugZapIcon aria-hidden="true" />
+                Test
               </Button>
-            ) : null}
-          </div>
+              <Button
+                variant="outline"
+                disabled={!canCheck || discovery.busy}
+                onClick={() => void discovery.run()}
+              >
+                <SearchIcon aria-hidden="true" />
+                Find apps and campaigns
+              </Button>
+              {c.level === "account" ? (
+                // a project-only connection belongs to its project: nothing to assign (P13.20, V-04)
+                // R-02: Assign is the primary only until something is assigned, never before sign-in
+                <Button
+                  variant={c.needs_sign_in || detail.bindings.length > 0 ? "outline" : "default"}
+                  disabled={!canCheck}
+                  onClick={() => {
+                    openAssign(null);
+                  }}
+                >
+                  <FolderInputIcon aria-hidden="true" />
+                  Assign
+                </Button>
+              ) : null}
+            </div>
+          )}
         </div>
         <StatusSummary detail={detail} />
         {testBlocked ? (
@@ -198,7 +205,7 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
             {testBlockedText(c.source)}
           </p>
         ) : null}
-        {canCheck ? null : (
+        {canCheck || c.demo ? null : (
           <p className="text-sm text-muted-foreground">
             {detail.connector_available
               ? "Save a credential to test it, find apps and campaigns, and assign them."
@@ -266,11 +273,14 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
       ? { term: "Sign-in", value: "Needed" }
       : {
           term: "Key",
+          // P24.82: a demo connection has no key and takes none
           value: c.credential_set
             ? expiryText(c.expires_at)
-            : c.status === "disconnected"
-              ? "Deleted when you disconnected"
-              : "Not saved yet",
+            : c.demo
+              ? "Demo data, no key"
+              : c.status === "disconnected"
+                ? "Deleted when you disconnected"
+                : "Not saved yet",
         },
     // P24.31: the last success and the last attempt are two facts; a failed attempt never hides behind
     // a recent success
@@ -459,6 +469,11 @@ function AssignmentsSection({
             </Link>
           )}
           . Everything this key reads goes to that project, so there is nothing to assign.
+        </p>
+      ) : detail.bindings.length === 0 && detail.connection.demo ? (
+        // P24.82: a demo connection takes no key and no assignment, so it never asks for either
+        <p className="text-sm" data-demo-assignments="">
+          Not assigned to a project. A demo connection takes no assignments.
         </p>
       ) : detail.bindings.length === 0 ? (
         <EmptyState

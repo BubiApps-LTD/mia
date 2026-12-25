@@ -250,6 +250,33 @@ def test_a_file_that_is_not_yaml_is_rejected(tmp_path: Path) -> None:
         load_spec(bad)
 
 
+# P24.82: every connector instance loads its spec, and the panel makes instances per request; the parsed
+# spec of an unchanged file is reused, a changed file is read again
+def test_load_spec_reuses_the_parse_of_an_unchanged_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "connector.yaml"
+    path.write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    parses: list[str] = []
+    real = yaml.safe_load
+
+    def counting(text: str) -> Any:
+        parses.append(text)
+        return real(text)
+
+    monkeypatch.setattr(yaml, "safe_load", counting)
+    first = load_spec(path, api_version="v3.1")
+    assert load_spec(path, api_version="v3.1") is first
+    assert len(parses) == 1
+    # the API version check is part of the key: a wrong one is still refused after a cached parse
+    with pytest.raises(SpecError, match="API_VERSION"):
+        load_spec(path, api_version="v9")
+    changed = path.read_text(encoding="utf-8").replace("display_name:", "display_name: Renamed #", 1)
+    path.write_text(changed, encoding="utf-8")
+    assert load_spec(path, api_version="v3.1") is not first
+    assert len(parses) == 3
+
+
 # --- windows ----------------------------------------------------------------------------------------
 
 

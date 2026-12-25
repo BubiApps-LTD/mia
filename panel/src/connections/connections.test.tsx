@@ -943,6 +943,55 @@ describe("connections", () => {
     await expectAccessible();
   });
 
+  // P24.82 (P13): a demo connection offers nothing to sync, test, find or assign, and asks for no key
+  it("a demo connection has no Sync, Test, Find or Assign and reads Demo data, no key", async () => {
+    const server = new FakeConnections();
+    server.demo = true;
+    server.detail = ((original) => () => ({ ...original(), bindings: [] }))(
+      server.detail.bind(server),
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    for (const name of ["Sync now", "Test", "Find apps and campaigns", "Assign"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.queryByRole("group", { name: "Connection actions" })).toBeNull();
+    expect(
+      screen.getByText("Demo connection: sample data, nothing to sync, test or assign."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Save a credential to test it/)).toBeNull();
+    expect(screen.queryByText("Save a credential first.")).toBeNull();
+    expect(
+      screen.getByText("Not assigned to a project. A demo connection takes no assignments."),
+    ).toBeInTheDocument();
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("KeyDemo data, no key");
+    expect(summary).not.toHaveTextContent("Not saved yet");
+    await expectAccessible();
+  });
+
+  it("a real connection without a credential keeps its disabled actions and the sentence (P24.82)", async () => {
+    const server = new FakeConnections();
+    server.detail = ((original) => () => ({ ...original(), bindings: [] }))(
+      server.detail.bind(server),
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    for (const name of ["Test", "Find apps and campaigns", "Assign"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByText("Save a credential to test it, find apps and campaigns, and assign them."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Save a credential first.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent("KeyNot saved yet");
+    expect(
+      screen.queryByText("Demo connection: sample data, nothing to sync, test or assign."),
+    ).toBeNull();
+    await expectAccessible();
+  });
+
   it("shows each feed's effective interval and why", async () => {
     const server = new FakeConnections();
     server.streams = [

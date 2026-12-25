@@ -9,6 +9,7 @@ inconsistent value, and lists every problem with its path, so a bad declaration 
 """
 
 import re
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -714,10 +715,25 @@ def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | N
     return spec
 
 
+# P24.82: a connector instance loads its spec in ``__init__`` and the panel makes instances per request, so
+# the parse of an unchanged file is reused (keyed by path, API version, mtime and size; the spec is frozen)
+_SPEC_CACHE: dict[tuple[str, str | None, int, int], ConnectorSpec] = {}
+_SPEC_CACHE_LOCK = threading.Lock()
+
+
 def load_spec(path: Path, api_version: str | None = None) -> ConnectorSpec:
-    """Read and validate ``connector.yaml`` (safe YAML only)."""
+    """Read and validate ``connector.yaml`` (safe YAML only); an unchanged file is parsed once."""
+    stat = path.stat()
+    key = (str(path.resolve()), api_version, stat.st_mtime_ns, stat.st_size)
+    with _SPEC_CACHE_LOCK:
+        cached = _SPEC_CACHE.get(key)
+    if cached is not None:
+        return cached
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise SpecError(str(path), [f"not valid YAML: {exc}"]) from exc
-    return parse_spec(raw, str(path), api_version)
+    spec = parse_spec(raw, str(path), api_version)
+    with _SPEC_CACHE_LOCK:
+        _SPEC_CACHE[key] = spec
+    return spec
