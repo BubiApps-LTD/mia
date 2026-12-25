@@ -296,7 +296,7 @@
    "generator": "python3 infra/scripts/readme_hero.py",
    "transcript": "docs/assets/recordings/REC-1.json",
    "inputs": {
-    "docs/assets/readme/hero.json": "sha256:da8c83a7529696a557fa5b8bcb070e694512ef8fd2653de0c1ab87dbf9329153",
+    "docs/assets/readme/hero.json": "sha256:ddba0e3e0f8470da5b43cb4c6110c6f36fe19a83d7bfd9ca4e26660784d48bfb",
     "docs/assets/recordings/REC-1.json": "sha256:94a825a325e5976ffc1cd0545c7ace4d26235e90fec332a0da711e3e07f6e510",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",

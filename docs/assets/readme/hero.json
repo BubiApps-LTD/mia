@@ -1,5 +1,5 @@
 {
- "_doc": "P25.03: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there; a close clause in short form names its transcript line in close_from (P25.19: the ECB name stays off the hero, J-08). read_sources are the README sources the agent's sql_query calls read (a pulse leaves from the source whose table a query names). Source groups and names come from site/src/data/source-grid.json (the README's groups), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
+ "_doc": "P25.03, P25.30: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there; a close clause in short form names its transcript line in close_from (P25.19: the ECB name stays off the hero, J-08). read_sources are the sources the agent read: `tables` for its sql_query calls (a pulse leaves from the source whose table a query names), `tools` for its repo_* calls (P25.30: the app's repository is the CODE source; a tool the transcript never calls is refused). soon_ids are sources drawn with a 'soon' tag and no feed line (empty here; P25.23 fills it). Source groups and names come from site/src/data/source-grid.json (the README's groups plus its Code group), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
  "transcript": "docs/assets/recordings/REC-1.json",
  "agent_label": "YOUR AGENT",
  "agent": "Claude Code, recorded on MIA's demo data",
@@ -58,7 +58,7 @@
  "close_from": {
   "revenue counts only events with an exchange rate": "Events in currencies the ECB doesn't publish are left out"
  },
- "server": "your server",
+ "server": "YOUR SERVER",
  "builtins": [
   "project memory",
   "FX rates built in"
@@ -82,6 +82,15 @@
    "tables": [
     "hist.app_builds"
    ]
+  },
+  {
+   "id": "github",
+   "tools": [
+    "repo_log",
+    "repo_read",
+    "repo_search"
+   ]
   }
- ]
+ ],
+ "soon_ids": []
 }

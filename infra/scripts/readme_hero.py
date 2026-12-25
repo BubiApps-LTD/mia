@@ -10,9 +10,15 @@ Writes docs/assets/readme/hero-{dark,light}.svg and hero-phone-{dark,light}.svg;
 the static siblings (media.static_of: the reduced-motion block applied, which is frame 0).
 
 Rules (hero design, J-05…J-10, J-39):
-  * frame 0 is the complete still: every default style is the complete frame. The loop holds it for HOLD
-    seconds, fades the answer out as one group, plays one pulse per sql_query of the transcript, then the rows
-    one at a time, and rests on the complete frame until the loop ends, so t = T equals t = 0;
+  * frame 0 is the complete still: every default style is the complete frame. The hero plays once and holds
+    the complete frame; nothing is ever hidden: it holds the still for HOLD seconds, plays the request pulse,
+    one read pulse per sql_query and per repo_* call of the transcript (in transcript order, from the source
+    each read), then a brass wash behind each evidence row brightens and returns, so frame 0 = the final
+    frame = the static sibling (P25.30);
+  * the app's repository is a lit CODE source with the GitHub mark (the answer joins code and data); ECB
+    rates stay text (J-08);
+  * lines and pulses keep out of the nameplate's clear space (its inner-rule gap, 8 px at least): sources end
+    on a port left of the plate, the MCP channel starts at a port right of it (above and below on the phone);
   * at most two things change at once; no scan ring; the nameplate never moves;
   * vendor marks are the delivered files nested verbatim (only an XML declaration dropped), never inside an
     animated, transformed, faded or filtered element, never larger than the nameplate; Apple sources are text
@@ -52,6 +58,15 @@ def readme_categories(grid):
     """The README's source groups: the site grid's categories without the `site_only` ones (P23.07: the
     landing also tiles ECB exchange rates and GitHub, which the README media show as built-ins or not at all)."""
     return [c for c in grid['categories'] if not c.get('site_only')]
+
+
+CODE_GROUP = 'Code'
+
+
+def hero_categories(grid):
+    """The hero's source groups (P25.30): the README's groups plus the grid's Code group, because the hero's
+    answer joined code and data; ECB rates stay text ("FX rates built in", J-08)."""
+    return readme_categories(grid) + [c for c in grid['categories'] if c['title'] == CODE_GROUP]
 CX0_MCP = 664  # desktop: the left edge of the agent card, where the MCP channel ends
 
 MAX_BYTES = 120 * 1024
@@ -66,15 +81,15 @@ SHORT = {'google_ads': 'GA', 'meta_ads': 'MA', 'apple_ads': 'AA', 'tiktok_ads': 
          'tenjin': 'TJ'}
 FILL_TILE = {'applovin_max', 'superwall'}  # files with their own clear space fill the tile (provider-marks.ts)
 
-# timeline (seconds); every animation lasts T with no delay
-T = 18.0
+# timeline (seconds); every animation lasts T with no delay, plays once and holds its last frame (= frame 0)
+T = 15.0
 HOLD = 3.0              # frame 0 holds the complete still
-OUT_T = (3.0, 0.4)      # the answer fades out as one group
-REQ = (3.5, 0.5)        # request pulse: card -> MIA
-READ0, READ_STEP, PULSE, FADE = 4.1, 0.8, 0.6, 0.3
-ROW_STEP = 0.35         # the evidence rows fade in one after another once the reads are back
-FIND_T = 8.3
-CLOSE_T = 8.8
+REQ = (3.2, 0.5)        # request pulse: card -> MIA
+READ0, READ_STEP = 3.9, 0.7
+LEG_A, LEG_B = 0.4, 0.2  # a read pulse: source -> left port, then right port -> card
+PULSE = LEG_A + LEG_B
+ROW_STEP, WASH = 0.55, 0.5  # the brass wash behind each evidence row brightens and returns, one row after another
+RULE_GAP_FLOOR = 8.0    # the nameplate's clear space in px at least (P25.30)
 
 DJ = {False: '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
       True: '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'}
@@ -172,7 +187,7 @@ def load(root=REPO, mode=None):
         raise SystemExit(f'readme_hero: flag mode {flag!r} is neither logos nor text')
     tokens = json.loads(_read(_base(root, TOKENS), TOKENS))
     marks = {}
-    for cat in readme_categories(grid):
+    for cat in hero_categories(grid):
         for s in cat['sources']:
             f = s.get('file')
             if f and f.endswith('.svg') and s['id'] not in APPLE:
@@ -181,22 +196,35 @@ def load(root=REPO, mode=None):
     problems = copy_source_problems(copy, said)
     if problems:
         raise SystemExit('readme_hero: ' + '; '.join(problems))
-    queries = [s for s in tr.get('steps', []) if s.get('kind') == 'tool' and s.get('name') == 'sql_query']
-    reads = len(queries)
-    fx_reads = {k for k, q in enumerate(queries) if 'fx_rates' in q.get('args', '')}
-    known = {s['id'] for cat in readme_categories(grid) for s in cat['sources']}
+    tool_steps = [s for s in tr.get('steps', []) if s.get('kind') == 'tool']
+    queries = [s for s in tool_steps if s.get('name') == 'sql_query']
+    called = {s.get('name') for s in tool_steps}
+    # the reads in transcript order: every sql_query and every repo_* call (P25.30: the repository is a source)
+    steps = [s for s in tool_steps if s.get('name') == 'sql_query' or str(s.get('name', '')).startswith('repo_')]
+    fx_reads = {k for k, q in enumerate(steps) if q.get('name') == 'sql_query' and 'fx_rates' in q.get('args', '')}
+    known = {s['id'] for cat in hero_categories(grid) for s in cat['sources']}
     read = copy['read_sources']
     for r in read:
         if r['id'] not in known:
-            raise SystemExit(f'readme_hero: read source {r["id"]!r} is not one of the README\'s sources')
+            raise SystemExit(f'readme_hero: read source {r["id"]!r} is not one of the hero\'s sources')
         for table in r.get('tables', []):
             if not any(table in q.get('args', '') for q in queries):
                 raise SystemExit(f'readme_hero: read source {r["id"]!r} names table {table!r}, which no '
                                  'sql_query of the transcript reads')
-    # each read pulse leaves from the source whose table the query reads (the first read source by default)
-    read_from = [next((r['id'] for r in read if any(t in q.get('args', '') for t in r.get('tables', []))),
-                      read[0]['id']) for q in queries] or [read[0]['id']]
-    return {'copy': copy, 'said': said, 'reads': max(1, reads), 'fx_reads': fx_reads, 'read_from': read_from,
+        for tool in r.get('tools', []):
+            if tool not in called:
+                raise SystemExit(f'readme_hero: read source {r["id"]!r} names tool {tool!r}, which the '
+                                 'transcript never calls')
+
+    def source_of(step):
+        """A sql_query leaves from the source whose table it reads (the first read source by default); a
+        repo_* call from the source that names the tool."""
+        if step.get('name') == 'sql_query':
+            return next((r['id'] for r in read if any(t in step.get('args', '') for t in r.get('tables', []))),
+                        read[0]['id'])
+        return next((r['id'] for r in read if step.get('name') in r.get('tools', [])), read[0]['id'])
+    read_from = [source_of(q) for q in steps] or [read[0]['id']]
+    return {'copy': copy, 'said': said, 'reads': len(read_from), 'fx_reads': fx_reads, 'read_from': read_from,
             'read_ids': [r['id'] for r in read], 'grid': grid, 'mode': flag, 'tokens': tokens,
             'marks': marks,
             'plates': plates}
@@ -265,7 +293,7 @@ def palette(tokens, theme):
                 'text': p['paper'], 'soft': p['bone'], 'muted': p['slate-light'], 'brass': p['brass'],
                 'line': p['slate'], 'lit': p['brass'], 'chip': p['ink-raised'], 'chip_edge': p['ink-rule'],
                 'ev': p['ink'], 'wash': p['brass-wash-dark'], 'tile': p['paper-raised'], 'tile_edge': p['bone'],
-                'tile_text': p['ink'], 'pulse': p['paper'], 'rule': p['ink-rule']}
+                'tile_text': p['ink'], 'pulse': p['brass-pulse'], 'rule': p['ink-rule']}
     return {'bg': p['paper'], 'edge': p['bone'], 'card': p['paper-raised'], 'card_edge': p['bone'],
             'text': p['ink'], 'soft': p['ink'], 'muted': p['slate'], 'brass': p['brass-text'],
             'line': p['slate-light'], 'lit': p['brass-text'], 'chip': p['paper-raised'], 'chip_edge': p['bone'],
@@ -298,35 +326,57 @@ class Doc:
         return name
 
     def animate(self, eid, frames):
-        self.rules.append(f'#{eid}{{animation:{self.kf(frames)} {T:g}s linear infinite}}')
-
-
-def story_frames():
-    """The answer group: complete at 0, fades out once, snaps back while its parts are hidden."""
-    a, d = OUT_T
-    return [(0, 'opacity:1'), (a, 'opacity:1'), (a + d, 'opacity:0'), (a + d + 0.05, 'opacity:0'),
-            (a + d + 0.06, 'opacity:1'), (T, 'opacity:1')]
-
-
-def part_frames(on):
-    """One part of the answer: visible at 0, hidden under the faded group, fades in at its beat."""
-    a, d = OUT_T
-    return [(0, 'opacity:1'), (a + d, 'opacity:1'), (a + d + 0.01, 'opacity:0'), (on, 'opacity:0'),
-            (on + FADE, 'opacity:1'), (T, 'opacity:1')]
+        """One pass that holds its last frame (P25.30: never `infinite`; the last frame is frame 0)."""
+        self.rules.append(f'#{eid}{{animation:{self.kf(frames)} {T:g}s linear 1 forwards}}')
 
 
 def row_time(cfg, k):
-    """When evidence row k fades in: after the last read pulse (one pulse per sql_query of the transcript)."""
+    """When the wash behind evidence row k brightens: after the last read pulse is back."""
     return READ0 + (cfg['reads'] - 1) * READ_STEP + PULSE + 0.1 + k * ROW_STEP
 
 
-def pulse(doc, eid, d, length, start, dash=34):
+def wash(doc, eid, start):
+    """The brass wash behind an evidence row: hidden at frame 0, brightens and returns to frame 0."""
+    doc.animate(eid, [(0, 'opacity:0'), (start, 'opacity:0'), (start + WASH / 2, 'opacity:1'),
+                      (start + WASH, 'opacity:0'), (T, 'opacity:0')])
+
+
+def pulse(doc, eid, d, length, start, dur=PULSE, dash=34):
+    """A dash that runs `d` once from `start` for `dur` seconds, then hides and resets (frame 0 = last frame)."""
     doc.body.append(f'<path id="{eid}" d="{d}" class="pul" style="stroke-dasharray:{dash} {length + 80:.0f};'
                     f'stroke-dashoffset:{dash}"/>')
     doc.animate(eid, [(0, f'stroke-dashoffset:{dash};opacity:0'), (start, f'stroke-dashoffset:{dash};opacity:0'),
-                      (start + 0.01, 'opacity:1'), (start + PULSE - 0.01, 'opacity:1'),
-                      (start + PULSE, f'stroke-dashoffset:{-length:.0f};opacity:0'),
-                      (T, f'stroke-dashoffset:{-length:.0f};opacity:0')])
+                      (start + 0.01, 'opacity:1'), (start + dur - 0.01, 'opacity:1'),
+                      (start + dur, f'stroke-dashoffset:{-length:.0f};opacity:0'),
+                      (start + dur + 0.01, f'stroke-dashoffset:{dash};opacity:0'),
+                      (T, f'stroke-dashoffset:{dash};opacity:0')])
+
+
+def source_state(cfg, pid):
+    """How the hero draws a source: 'read' (framed, lit, pulses), 'feed' (a line into MIA) or 'soon' (a small
+    'soon' tag, no feed line, no pulse). hero.json `soon_ids` is empty here; P25.23 fills it."""
+    soon = cfg['copy'].get('soon_ids', [])
+    if pid in cfg['read_ids']:
+        if pid in soon:
+            raise SystemExit(f'readme_hero: {pid!r} is both a read source and a soon source')
+        return 'read'
+    return 'soon' if pid in soon else 'feed'
+
+
+def rule_gap(root=REPO):
+    """The nameplate's inner-rule gap in plate units: from the outer rule's inner edge to the inner rule."""
+    logo = _read(_base(root, NAMEPLATE['light']), NAMEPLATE['light'])
+    outer = re.search(r'data-rule="outer"[^>]*\sd="([^"]+)"', logo).group(1)
+    inner = re.search(r'data-rule="inner"[^>]*\sd="([^"]+)"', logo).group(1)
+    return round(float(re.findall(r'M([\d.]+)', inner)[0]) - float(re.findall(r'M([\d.]+)', outer)[1]), 6)
+
+
+PLATE_UNITS = 321.52
+
+
+def clear_space(pw, root=REPO):
+    """The clear space around a nameplate `pw` px wide: its inner-rule gap scaled, RULE_GAP_FLOOR at least."""
+    return max(RULE_GAP_FLOOR, rule_gap(root) * pw / PLATE_UNITS)
 
 
 def _dims(file_text):
@@ -394,6 +444,10 @@ def style(doc, pal):
         f'.evc{{fill:{pal["ev"]};stroke:{pal["chip_edge"]}}}',
         f'.tl{{fill:{pal["tile"]};stroke:{pal["tile_edge"]}}}',
         f'.gw{{fill:{pal["wash"]}}}',
+        f'.wsh{{fill:{pal["wash"]};opacity:0}}',
+        f'.sn{{font-size:{s["sn"]}px;font-style:italic;fill:{pal["muted"]}}}',
+        f'.ah{{fill:{pal["lit"]}}}',
+        f'.ahm{{fill:{pal["brass"]}}}',
         f'.gl{{fill:none;stroke:{pal["brass"]};stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}}',
         f'.hl{{fill:none;stroke:{pal["lit"]};stroke-width:2.5}}',
         f'.pul{{fill:none;stroke:{pal["pulse"]};stroke-width:7;stroke-linecap:round;opacity:0}}',
@@ -425,7 +479,7 @@ def finish(doc, cfg, theme, kind, title, desc):
 
 
 def sources(cfg):
-    return [(c['title'], [(s['id'], s['name']) for s in c['sources']]) for c in readme_categories(cfg['grid'])]
+    return [(c['title'], [(s['id'], s['name']) for s in c['sources']]) for c in hero_categories(cfg['grid'])]
 
 
 def group_label(title):
@@ -449,18 +503,16 @@ TITLE = 'MIA: your app data on your server, one MCP channel, and the answer your
 def desktop(cfg, theme):
     c = cfg['copy']
     size = dict(grp=17, chipt=17, tt=17, srv=17, bi=17, agl=17, agn=18, mcpt=18, q=30, rd=17, ev=18, evv=18,
-                fd=26, cl=17)
+                fd=26, cl=17, sn=17)
     doc = Doc(1280, 720, size)
     pal = palette(cfg['tokens'], theme)
-    W, H = doc.W, doc.H
+    W = doc.W
     b = doc.body
-    b.append(f'<rect width="{W}" height="{H}" rx="20" fill="{pal["bg"]}"/>')
-    b.append(f'<rect x=".75" y=".75" width="{W - 1.5}" height="{H - 1.5}" rx="19.25" fill="none" '
-             f'stroke="{pal["edge"]}" stroke-width="1.5"/>')
 
-    # ---- sources: one labelled group per README group, chips packed in rows
-    SX0, SX1, SPINE = 28, 380, 396
+    # ---- sources: one labelled group per hero group (the README's, then CODE), chips packed in rows
+    SX0, SX1, SPINE = 28, 372, 386
     CH, TS, GAP = 40, 34, 8
+    tag_w = measure("soon", size["sn"]) * (1 + HEADROOM)
     y = 24
     geo, rows_of = {}, []
     for title, ss in sources(cfg):
@@ -468,51 +520,66 @@ def desktop(cfg, theme):
         y += 24
         rows, cur, cx = [], [], SX0
         for pid, name in ss:
-            w = 4 + TS + 8 + measure(name, size['chipt']) * (1 + HEADROOM) + 8
-            if cur and (cx + w > SX1 or cur[-1][0] in cfg['read_ids']):
-                # a source the agent read ends its row, so its lit line leaves from its own edge
+            state = source_state(cfg, pid)
+            w = 4 + TS + 8 + measure(name, size['chipt']) * (1 + HEADROOM) + 8 + (tag_w + 6) * (state == 'soon')
+            if cur and (cx + w > SX1 or cur[-1][4] != 'feed' or state == 'soon'):
+                # a source the agent read ends its row, so its lit line leaves from its own edge; a soon source
+                # has a row of its own, which feeds nothing
                 rows.append(cur)
                 cur, cx = [], SX0
-            cur.append((pid, name, cx, w))
+            cur.append((pid, name, cx, w, state))
             cx += w + GAP
         rows.append(cur)
         ends = []
         for row in rows:
-            for pid, name, x, w in row:
-                tb = w - (4 + TS + 8 + 8)
-                b.append(f'<rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="{CH}" rx="8" class="chip"/>'
-                         + tile(doc, cfg, pid, x + 3, y + 3, TS)
-                         + doc.text(x + 3 + TS + 8, y + 26, [(name, '', False)], tb, 'chipt'))
+            for pid, name, x, w, state in row:
+                nb = measure(name, size['chipt']) * (1 + HEADROOM)
+                tag = (doc.text(x + 3 + TS + 8 + nb + 2, y + 26, [('soon', '', False)], tag_w, 'sn')
+                       if state == 'soon' else '')
+                b.append(f'<g data-source="{pid}"><rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="{CH}" rx="8" '
+                         f'class="chip"/>' + tile(doc, cfg, pid, x + 3, y + 3, TS)
+                         + doc.text(x + 3 + TS + 8, y + 26, [(name, '', False)], nb, 'chipt') + tag + '</g>')
                 geo[pid] = (x, y, w, len(rows_of), len(ends))
-            ends.append((row[-1][2] + row[-1][3], y + CH / 2))
+            ends.append((row[-1][2] + row[-1][3], y + CH / 2, row[-1][4] != 'soon'))
             y += CH + 5
         rows_of.append(ends)
         y += 6
-    if y > H - 14:
-        raise SystemExit(f'readme_hero: the source column runs to {y}, past {H - 14}')
+    # the column sets the canvas height (P25.30: the CODE group grows the canvas, type never shrinks)
+    doc.H = H = max(720, int(math.ceil(y + 14)))
 
-    # ---- server box with the nameplate and the built-ins
-    BX0, BX1, BY0, BY1 = 410, 576, 140, 670
-    NX, NY = (BX0 + BX1) / 2, 340
+    # ---- server box: the caps label, the nameplate under it, the built-ins; the box ends at its content
     PW = 150
-    PH = PW * 188.2 / 321.52
+    PH = PW * 188.2 / PLATE_UNITS
+    G = clear_space(PW) + 2  # ports sit just outside the plate's clear space
+    BI_STEP = 62
+    content = 46 + PH + 34 + BI_STEP * (len(c['builtins']) - 1) + 30 + 18
+    BX0, BX1 = 404, 590
+    BY0 = round((H - content) / 2)
+    BY1 = round(BY0 + content)
+    NX, NY = (BX0 + BX1) / 2, BY0 + 46 + PH / 2
+    PL, PR = NX - PW / 2 - G, NX + PW / 2 + G  # the left (sources) and right (MCP) ports
     b.append(f'<rect x="{BX0}" y="{BY0}" width="{BX1 - BX0}" height="{BY1 - BY0}" rx="16" class="box"/>')
-    b.append(doc.text(NX, BY0 + 30, [(c['server'], '', False)], BX1 - BX0 - 20, 'srv', anchor='middle'))
+    b.append(doc.text(NX, BY0 + 30, [(c["server"], "", True)], BX1 - BX0 - 8, "agl", anchor="middle", ls=2))
     entry_y = {}
-    for gi, ends in enumerate(rows_of):
+    feeding = [gi for gi, ends in enumerate(rows_of) if any(f for _, _, f in ends)]
+    for n, gi in enumerate(feeding):
+        ends = [(xe, ym) for xe, ym, f in rows_of[gi] if f]
         ymid = (ends[0][1] + ends[-1][1]) / 2
         for xe, ym in ends:
             b.append(f'<path d="M{xe + 4:.1f} {ym:.1f}H{SPINE}" class="ln"/>')
         if len(ends) > 1:
             b.append(f'<path d="M{SPINE} {ends[0][1]:.1f}V{ends[-1][1]:.1f}" class="ln"/>')
-        ey = NY - 40 + gi * 16
-        b.append(f'<path d="M{SPINE} {ymid:.1f}C{SPINE + 20} {ymid:.1f} {NX - PW / 2 - 30:.1f} {ey:.1f} '
-                 f'{NX - PW / 2:.1f} {ey:.1f}" class="ln"/>')
+        ey = NY + (n - (len(feeding) - 1) / 2) * 12
+        b.append(f'<path d="M{SPINE} {ymid:.1f}C{SPINE + 20} {ymid:.1f} {PL - 30:.1f} {ey:.1f} '
+                 f'{PL:.1f} {ey:.1f}" class="ln"/>')
         entry_y[gi] = (ymid, ey)
-    bi_y = NY + PH / 2 + 40
+    if feeding:
+        eys = [entry_y[gi][1] for gi in feeding]
+        b.append(f'<path d="M{PL:.1f} {min(eys):.1f}V{max(eys):.1f}" class="ln"/>')  # the port: a vertical bus
+    bi_y = NY + PH / 2 + 34
     fx_at = None
     for k, label in enumerate(c['builtins']):
-        yy = bi_y + k * 62
+        yy = bi_y + k * BI_STEP
         if k == 1:
             fx_at = (BX0 + 16, yy + 15)
         lines = wrap(label, size['bi'], False, BX1 - BX0 - 66)
@@ -527,23 +594,23 @@ def desktop(cfg, theme):
     for rid in cfg['read_ids']:
         rx, ry, rw, rgi, rr = geo[rid]
         ymid, ey = entry_y[rgi]
-        rxe, rym = rows_of[rgi][rr]
-        lit = (f'M{rxe + 4:.1f} {rym:.1f}H{SPINE}V{ymid:.1f}C{SPINE + 20} {ymid:.1f} {NX - PW / 2 - 30:.1f} '
-               f'{ey:.1f} {NX - PW / 2:.1f} {ey:.1f}')
+        rxe, rym, _ = rows_of[rgi][rr]
+        lit = (f'M{rxe + 4:.1f} {rym:.1f}H{SPINE}V{ymid:.1f}C{SPINE + 20} {ymid:.1f} {PL - 30:.1f} '
+               f'{ey:.1f} {PL:.1f} {ey:.1f}')
         b.append(f'<path d="{lit}" class="lit"/>')
         b.append(f'<rect x="{rx - 3.5:.1f}" y="{ry - 3.5:.1f}" width="{rw + 7:.1f}" height="{CH + 7}" rx="10" '
                  f'class="hl"/>')
-        curve = bezier((SPINE, ymid), (SPINE + 20, ymid), (NX - PW / 2 - 30, ey), (NX - PW / 2, ey))
-        pts = [(rxe + 4, rym), (SPINE, rym), (SPINE, ymid)] + curve + [(NX, NY), (CX0_MCP, NY)]
-        routes[rid] = (f'{lit}L{NX} {NY}H{CX0_MCP}', sum(math.dist(a, p) for a, p in zip(pts, pts[1:])))
+        curve = bezier((SPINE, ymid), (SPINE + 20, ymid), (PL - 30, ey), (PL, ey))
+        pts = [(rxe + 4, rym), (SPINE, rym), (SPINE, ymid)] + curve
+        routes[rid] = (lit, sum(math.dist(a, p) for a, p in zip(pts, pts[1:])))
 
-    # ---- MCP channel
-    CX0, CY0, CX1, CY1 = CX0_MCP, 24, 1256, 696
-    b.append(f'<path d="M{BX1} {NY}H{CX0}" class="mcpl"/>')
+    # ---- MCP channel: from the right port to the agent card
+    CX0, CY0, CX1, CY1 = CX0_MCP, 24, 1256, H - 24
+    b.append(f'<path d="M{PR:.1f} {NY:.1f}H{CX0}" class="mcpl"/>')
     pw = measure(c['mcp'], size['mcpt'], True, 2) * (1 + HEADROOM) + 18
-    b.append(f'<rect x="{(BX1 + CX0) / 2 - pw / 2:.1f}" y="{NY - 46}" width="{pw:.1f}" height="30" rx="15" '
+    b.append(f'<rect x="{(PR + CX0) / 2 - pw / 2:.1f}" y="{NY - 46:.1f}" width="{pw:.1f}" height="30" rx="15" '
              f'fill="{pal["bg"]}" stroke="{pal["brass"]}" stroke-width="2"/>')
-    b.append(doc.text((BX1 + CX0) / 2 + 1, NY - 25, [(c['mcp'], '', True)], pw - 16, 'mcpt', anchor='middle', ls=2))
+    b.append(doc.text((PR + CX0) / 2 + 1, NY - 25, [(c['mcp'], '', True)], pw - 16, 'mcpt', anchor='middle', ls=2))
 
     # ---- the agent card
     PAD = 24
@@ -571,53 +638,65 @@ def desktop(cfg, theme):
         vbox = measure(e['value'], size['evv'], True) * (1 + HEADROOM)
         lbox = IW - 44 - 12 - vbox - 10
         el = (f'<rect x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="8" class="evc"/>'
+              f'<rect id="w{k}" x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="8" class="wsh"/>'
               f'<rect x="{IX + 5}" y="{yy + 6}" width="26" height="26" rx="6" class="gw"/>'
               + glyph(e['glyph'], IX + 7, yy + 8, 22, 'gl')
               + doc.text(IX + 42, yy + 25, [(e['label'], '', False)], lbox, 'ev')
               + doc.text(IX + IW - 12, yy + 25, [(e['value'], '', True)], vbox, 'evv', anchor='end'))
-        parts.append((f'e{k}', el, row_time(cfg, k)))
+        parts.append((f'e{k}', el))
     y += len(c["evidence"]) * EP + 14
     fl = wrap(c['finding'], size['fd'], True, IW - 20)
     fd = [f'<rect x="{IX}" y="{y + 4}" width="5" height="{len(fl) * 34 - 6}" rx="2.5" fill="{pal["brass"]}"/>']
     for i, ln in enumerate(fl):
         fd.append(doc.text(IX + 20, y + 28 + i * 34, [(ln, '', True)], IW - 20, 'fd'))
-    parts.append(('fd', ''.join(fd), FIND_T))
+    parts.append(('fd', ''.join(fd)))
     y += len(fl) * 34 + 26
     cls = wrap(c['close'], size['cl'], False, IW)
-    parts.append(('cl', ''.join(doc.text(IX, y + i * 22, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls)),
-                  CLOSE_T))
+    parts.append(('cl', ''.join(doc.text(IX, y + i * 22, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls))))
     y += (len(cls) - 1) * 22
     if y + 18 > CY1:
         raise SystemExit(f'readme_hero: the card overflows at {y}')
 
-    # ---- the answer group: complete at rest
+    # ---- the answer group: complete at every moment; only the wash behind each row moves
     b.append('<g id="story">')
-    for eid, svg, on in parts:
+    for eid, svg in parts:
         b.append(f'<g id="{eid}">{svg}</g>')
-        doc.animate(eid, part_frames(on))
     b.append('</g>')
-    doc.animate('story', story_frames())
+    for k in range(len(c['evidence'])):
+        wash(doc, f'w{k}', row_time(cfg, k))
 
-    # ---- pulses (one at a time): request, then one per sql_query of the transcript, from the read source to the card
-    pulse(doc, 'preq', f'M{CX0} {NY}H{NX}', CX0 - NX, REQ[0])
+    # ---- pulses (one at a time): the request, then one per read of the transcript: source -> left port, then
+    # right port -> card; never through the nameplate
+    pulse(doc, 'preq', f'M{CX0} {NY:.1f}H{PR:.1f}', CX0 - PR, REQ[0], REQ[1])
+    back = f'M{PR:.1f} {NY:.1f}H{CX0}'
     for k in range(cfg['reads']):
         route, length = routes[cfg['read_from'][k]]
-        pulse(doc, f'p{k}', route, length, READ0 + k * READ_STEP)
+        start = READ0 + k * READ_STEP
+        pulse(doc, f'p{k}', route, length, start, LEG_A)
+        pulse(doc, f'q{k}', back, CX0 - PR, start + LEG_A, LEG_B)
         if k in cfg['fx_reads'] and fx_at:
-            # this query also read the FX rates MIA keeps built in: a second pulse, the second moving thing
-            fx = f'M{fx_at[0]:.1f} {fx_at[1]:.1f}H{BX0 + 6}V{NY}H{CX0}'
-            pulse(doc, f'x{k}', fx, 10 + (fx_at[1] - NY) + (CX0 - BX0 - 6), READ0 + k * READ_STEP)
-    b.append(plate)  # above the pulses: a pulse passes under the nameplate, which never moves
+            # this query also read the FX rates MIA keeps built in: a second pulse into the left port
+            fx = f'M{fx_at[0]:.1f} {fx_at[1]:.1f}H{BX0 + 6}V{NY:.1f}H{PL:.1f}'
+            pulse(doc, f'x{k}', fx, 10 + (fx_at[1] - NY) + (PL - BX0 - 6), start, LEG_A)
+    b.insert(0, f'<rect x=".75" y=".75" width="{W - 1.5}" height="{H - 1.5}" rx="19.25" fill="none" '
+                f'stroke="{pal["edge"]}" stroke-width="1.5"/>')
+    b.insert(0, f'<rect width="{W}" height="{H}" rx="20" fill="{pal["bg"]}"/>')
+    b.append(plate)  # above the pulses; no pulse or line enters its clear space, and it never moves
     return finish(doc, cfg, theme, 'desktop', TITLE, describe(cfg))
 
 
 # ================================================================================================ phone
+def arrow_up(x, tip, cls, half=8, tall=14):
+    """A small filled arrowhead pointing up (toward the agent) with its tip at (x, tip)."""
+    return f'<path d="M{x:.1f} {tip:.1f}L{x - half:.1f} {tip + tall:.1f}L{x + half:.1f} {tip + tall:.1f}Z" class="{cls}"/>'
+
+
 def phone(cfg, theme):
     """The phone file: the agent card first (the answer is the first thing a phone shows), then the MCP
-    channel, the nameplate on your server, and every source named in text on a spine into MIA (J-09)."""
+    channel, the nameplate on your server, and every source named in text on a trunk into MIA (J-09)."""
     c = cfg['copy']
     size = dict(grp=28, chipt=28, tt=28, srv=28, bi=28, agl=28, agn=28, mcpt=28, q=36, rd=28, ev=28, evv=28,
-                fd=34, cl=28)
+                fd=34, cl=28, sn=28)
     doc = Doc(760, 0, size)
     pal = palette(cfg['tokens'], theme)
     W = doc.W
@@ -656,23 +735,24 @@ def phone(cfg, theme):
         vbox = measure(value, size['evv'], True) * (1 + HEADROOM)
         lbox = IW - 56 - 12 - vbox - 8
         el = (f'<rect x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="10" class="evc"/>'
+              f'<rect id="w{k}" x="{IX}" y="{yy}" width="{IW}" height="{EH}" rx="10" class="wsh"/>'
               f'<rect x="{IX + 7}" y="{yy + 8}" width="38" height="38" rx="8" class="gw"/>'
               + glyph(e['glyph'], IX + 10, yy + 11, 32, 'gl')
               + doc.text(IX + 56, yy + 37, [(e['label'], '', False)], lbox, 'ev')
               + doc.text(IX + IW - 12, yy + 37, [(value, '', True)], vbox, 'evv', anchor='end'))
-        parts.append((f'e{k}', el, row_time(cfg, k)))
+        parts.append((f'e{k}', el))
     y += len(c['evidence']) * EP + 16
     fl = wrap(c['finding'], size['fd'], True, IW - 22)
     fd = [f'<rect x="{IX}" y="{y + 4}" width="6" height="{len(fl) * 44 - 8}" rx="3" fill="{pal["brass"]}"/>']
     for i, ln in enumerate(fl):
         fd.append(doc.text(IX + 22, y + 34 + i * 44, [(ln, '', True)], IW - 22, 'fd'))
-    parts.append(('fd', ''.join(fd), FIND_T))
+    parts.append(('fd', ''.join(fd)))
     y += len(fl) * 44 + 38
     cls = wrap(c['close'], size['cl'], False, IW)
     cl = ''.join(doc.text(IX, y + i * 36, [(ln, '', False)], IW, 'cl') for i, ln in enumerate(cls))
-    parts.append(('cl', cl, CLOSE_T))
+    parts.append(('cl', cl))
     CY1 = y + (len(cls) - 1) * 36 + 30
-    # ---- MCP channel down to MIA, the nameplate, your server
+    # ---- MCP channel down to MIA (from a port above the plate), the nameplate, your server
     NX = W / 2
     m0, m1 = CY1, CY1 + 80
     pw = measure(c['mcp'], size['mcpt'], True, 2) * (1 + HEADROOM) + 28
@@ -681,16 +761,20 @@ def phone(cfg, theme):
             f'stroke="{pal["brass"]}" stroke-width="2.5"/>'
             + doc.text(NX + 22 + pw / 2 + 1, pm + 10, [(c['mcp'], '', True)], pw - 24, 'mcpt', anchor='middle', ls=2))
     PW = 240
-    PH = PW * 188.2 / 321.52
+    PH = PW * 188.2 / PLATE_UNITS
+    G = clear_space(PW) + 2
     py = m1
+    top, bottom = py - G, py + PH + G  # the ports above (MCP) and below (sources) the plate
+    bus = bottom + 16
     plate = nested(cfg['plates'][theme], NX - PW / 2, py, PW, PH, 'data-nameplate="mia"')
-    y = py + PH + 44
+    y = bus + 44
     box = W - 2 * PADX
-    srv = []
-    for ln in wrap(c['server'] + ': ' + ', '.join(c['builtins']), size['srv'], False, box - 60):
+    srv = [doc.text(NX, y, [(c['server'], '', True)], box - 60, 'agl', anchor='middle', ls=2)]
+    y += 38
+    for ln in wrap(', '.join(c['builtins']), size['srv'], False, box - 60):
         srv.append(doc.text(NX, y, [(ln, '', False)], box - 60, 'srv', anchor='middle'))
         y += 36
-    # ---- the sources, named in text, on a spine into MIA
+    # ---- the sources, named in text, on a trunk into MIA's lower port
     SX = PADX + 6
     y += 22
     rids = set(cfg['read_ids'])
@@ -701,7 +785,7 @@ def phone(cfg, theme):
         # whole names per line, measured bold (the wide case); the first line starts with the brass group label
         lines, cur = [], [head]
         for i, (pid, n) in enumerate(ss):
-            word = n + (',' if i < len(ss) - 1 else '')
+            word = n + (' (soon)' if source_state(cfg, pid) == 'soon' else '') + (',' if i < len(ss) - 1 else '')
             wbox = W - PADX - TX - 24 * bool(lines)
             if len(cur) > 1 and not fits(measure(' '.join(cur + [word]), size['chipt'], True), wbox):
                 lines.append(cur)
@@ -724,39 +808,42 @@ def phone(cfg, theme):
             y += 38
         y += 6
     last = ticks[-1]
-    mid = py + PH / 2
-    net = [f'<path d="M{NX - PW / 2:.1f} {mid:.1f}H{SX}V{last:.1f}" class="ln"/>']
+    net = [f'<path d="M{NX:.1f} {bottom:.1f}V{bus:.1f}H{SX}V{last:.1f}" class="ln"/>']
     net += [f'<path d="M{SX} {t:.1f}H{TX - 6}" class="ln"/>' for t in ticks]
     lits = {}
     for rid in cfg['read_ids']:
-        lits[rid] = f'M{TX - 6} {read_y[rid]:.1f}H{SX}V{mid:.1f}H{NX - PW / 2:.1f}'
+        lits[rid] = f'M{TX - 6} {read_y[rid]:.1f}H{SX}V{bus:.1f}H{NX:.1f}V{bottom:.1f}'
     for d in dict.fromkeys(lits.values()):
         net.append(f'<path d="{d}" class="lit"/>')
+    net.append(arrow_up(NX, bottom, 'ah'))
     doc.H = H = int(y + 6)
     b.append(f'<rect width="{W}" height="{H}" rx="20" fill="{pal["bg"]}"/>')
     b.append(f'<rect x=".75" y=".75" width="{W - 1.5}" height="{H - 1.5}" rx="19.25" fill="none" '
              f'stroke="{pal["edge"]}" stroke-width="1.5"/>')
-    b.append(f'<path d="M{NX} {m0}V{m1}" class="mcpl"/>')
+    b.append(f'<path d="M{NX} {top:.1f}V{m0 + 13}" class="mcpl"/>')
     b.extend(net)
     b.extend(srv)
     b.extend(src_lines)
     b.append(f'<rect x="{CX0}" y="{CY0}" width="{CX1 - CX0}" height="{CY1 - CY0}" rx="18" fill="{pal["card"]}" '
              f'stroke="{pal["card_edge"]}"/>')
+    b.append(arrow_up(NX, m0, 'ahm'))
     b.append(door)
     b.append(f'<path d="M{CX0} {rule_y}H{CX1}" stroke="{pal["rule"]}" stroke-width="1.5"/>')
     b.extend(card)
     b.append('<g id="story">')
-    for eid, svg, on in parts:
+    for eid, svg in parts:
         b.append(f'<g id="{eid}">{svg}</g>')
-        doc.animate(eid, part_frames(on))
     b.append('</g>')
-    doc.animate('story', story_frames())
-    pulse(doc, 'preq', f'M{NX} {m0}V{py + PH / 2:.1f}', py + PH / 2 - m0, REQ[0])
+    for k in range(len(c['evidence'])):
+        wash(doc, f'w{k}', row_time(cfg, k))
+    pulse(doc, 'preq', f'M{NX} {m0}V{top:.1f}', top - m0, REQ[0], REQ[1])
     for k in range(cfg['reads']):
         rid = cfg['read_from'][k]
-        length = (TX - 6 - SX) + (read_y[rid] - mid) + (NX - SX) + (mid - m0)
-        pulse(doc, f'p{k}', f'{lits[rid]}H{NX}V{m0}', length, READ0 + k * READ_STEP)
-    b.append(plate)  # above the pulses: a pulse passes under the nameplate, which never moves
+        length = (TX - 6 - SX) + (read_y[rid] - bus) + (NX - SX) + (bus - bottom)
+        start = READ0 + k * READ_STEP
+        pulse(doc, f'p{k}', lits[rid], length, start, LEG_A)
+        pulse(doc, f'q{k}', f'M{NX} {top:.1f}V{m0}', top - m0, start + LEG_A, LEG_B)
+    b.append(plate)  # above the pulses; no pulse or line enters its clear space, and it never moves
     return finish(doc, cfg, theme, 'phone', TITLE + ' (phone layout)', describe(cfg))
 
 
@@ -774,7 +861,9 @@ def expected(root=REPO):
 
 # ------------------------------------------------------------------------------------------------ checks
 KEYFRAMES = re.compile(r'@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}')
-RULE = re.compile(r'#([\w-]+)\s*\{\s*animation:\s*([\w-]+)\s+([\d.]+)s\s+linear\s+infinite\s*\}')
+RULE = re.compile(r'#([\w-]+)\s*\{\s*animation:\s*([\w-]+)\s+([\d.]+)s\s+linear\s+1\s+forwards\s*\}')
+ANIMATION = re.compile(r'animation:\s*([^;}]+)')
+ONCE = re.compile(r'[\w-]+ [\d.]+s linear 1 forwards')
 STOP = re.compile(r'([\d.]+)%\s*\{([^{}]*)\}')
 
 
@@ -837,8 +926,98 @@ def frame0_problems(svg):
             last = float(_value_at(props['opacity'], T))
             first = float(_value_at(props['opacity'], 0.0))
             if first != last:
-                out.append(f'#{eid} does not end the loop as it starts (seam)')
+                out.append(f'#{eid} does not end the pass as it starts (seam)')
     return out
+
+
+def once_problems(svg):
+    """P25.30: every animation plays one pass and holds (iteration count 1, fill-mode forwards), never loops."""
+    style = re.search(r'<style>(.*?)</style>', svg, re.S).group(1)
+    out = []
+    for d in (m.strip() for m in ANIMATION.findall(style)):
+        if d != 'none!important' and not ONCE.fullmatch(d):
+            out.append(f'animation "{d}" does not play once and hold (linear 1 forwards; never infinite)')
+    for eid, props in timelines(svg).items():
+        for prop, seq in props.items():
+            if _value_at(seq, 0.0) != _value_at(seq, T):
+                out.append(f'#{eid} {prop} ends the pass away from frame 0')
+    return out
+
+
+def hidden_text_problems(svg):
+    """P25.30: no element that holds a <text> has an opacity keyframe below 1, at any time."""
+    import xml.etree.ElementTree as ET
+    tl = timelines(svg)
+    out = []
+    for el in ET.fromstring(svg).iter():
+        eid = el.get('id')
+        if eid and eid in tl and any(ch.tag.endswith('}text') for ch in el.iter()):
+            for t, v in tl[eid].get('opacity', []):
+                if float(v) < 1:
+                    out.append(f'#{eid} holds text and reaches opacity {v} at {t:.2f} s')
+                    break
+    return out
+
+
+PATH_CMD = re.compile(r'([MLHVCZ])([^MLHVCZ]*)')
+
+
+def path_points(d):
+    """Sample points of a path made of absolute M, L, H, V and C commands (C curves via bezier())."""
+    pts, cur = [], (0.0, 0.0)
+    for cmd, args in PATH_CMD.findall(d):
+        v = [float(n) for n in re.findall(r'-?[\d.]+', args)]
+        if cmd in 'ML':
+            for i in range(0, len(v), 2):
+                if cmd == 'L' or i:
+                    pts += [(cur[0] + (v[i] - cur[0]) * j / 20, cur[1] + (v[i + 1] - cur[1]) * j / 20)
+                            for j in range(1, 21)]
+                cur = (v[i], v[i + 1])
+                if cmd == 'M' and not i:
+                    pts.append(cur)
+        elif cmd in 'HV':
+            for n in v:
+                nxt = (n, cur[1]) if cmd == 'H' else (cur[0], n)
+                pts += [(cur[0] + (nxt[0] - cur[0]) * j / 40, cur[1] + (nxt[1] - cur[1]) * j / 40)
+                        for j in range(1, 41)]
+                cur = nxt
+        elif cmd == 'C':
+            for i in range(0, len(v), 6):
+                p1, p2, p3 = (v[i], v[i + 1]), (v[i + 2], v[i + 3]), (v[i + 4], v[i + 5])
+                pts += bezier(cur, p1, p2, p3)[1:]
+                cur = p3
+    return pts
+
+
+def plate_box(svg, root=REPO):
+    """The nameplate's box grown by its clear space (the inner-rule gap scaled, RULE_GAP_FLOOR at least)."""
+    tag = PLATE_OPEN.search(svg).group()
+    x, y = (float(re.search(rf'\s{a}="([\d.]+)"', tag).group(1)) for a in ('x', 'y'))
+    w, h = _box(tag)
+    g = clear_space(w, root)
+    return x - g, y - g, x + w + g, y + h + g
+
+
+LINE_CLASSES = ('ln', 'lit', 'mcpl', 'pul')
+
+
+def clearance_problems(svg, root=REPO):
+    """P25.30: no ln, lit, mcpl or pul path has a point inside the nameplate's clear space."""
+    x0, y0, x1, y1 = plate_box(svg, root)
+    out = []
+    for tag in re.findall(r'<path\b[^>]*>', svg):
+        cls = re.search(r'\sclass="([\w-]+)"', tag)
+        d = re.search(r'\sd="([^"]+)"', tag)
+        if cls and d and cls.group(1) in LINE_CLASSES:
+            if any(x0 < px < x1 and y0 < py < y1 for px, py in path_points(d.group(1))):
+                out.append(f'a {cls.group(1)} path enters the nameplate\'s clear space ({d.group(1)[:48]})')
+    return out
+
+
+def chip_of(svg, pid):
+    """(x, y, width) of a desktop source chip."""
+    m = re.search(rf'<g data-source="{pid}"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)"', svg)
+    return float(m.group(1)), float(m.group(2)), float(m.group(3))
 
 
 def motion_problems(svg, limit=2):
@@ -910,7 +1089,7 @@ def mark_problems(svg, root=REPO, mode=None):
     import xml.etree.ElementTree as ET
     out = []
     grid = json.loads(_read(_base(root, GRID), GRID))
-    files = {s['id']: s['file'] for cat in readme_categories(grid) for s in cat['sources'] if s.get('file')}
+    files = {s['id']: s['file'] for cat in hero_categories(grid) for s in cat['sources'] if s.get('file')}
     flag = json.loads(_read(_base(root, FLAG), FLAG))['mode'] if mode is None else mode
     built = re.search(r'data-marks="(\w+)"', svg)
     if not built or built.group(1) != flag:
@@ -1022,9 +1201,16 @@ def problems(root=REPO):
             data = f.read()
         svg = data.decode('utf-8')
         kind = 'phone' if variant.startswith('phone') else 'desktop'
-        out += [f'{rel}: {p}' for p in frame0_problems(svg) + motion_problems(svg) + label_problems(svg, kind)
-                + copy_problems(svg) + size_problems(data) + mark_problems(svg, root)]
+        out += [f'{rel}: {p}' for p in problems_of(svg, kind, root, data)]
     return out
+
+
+def problems_of(svg, kind, root=REPO, data=None):
+    """Every rule here, for one hero file."""
+    data = svg.encode() if data is None else data
+    return (frame0_problems(svg) + once_problems(svg) + hidden_text_problems(svg) + motion_problems(svg)
+            + clearance_problems(svg, root) + label_problems(svg, kind) + copy_problems(svg) + size_problems(data)
+            + mark_problems(svg, root))
 
 
 def main(argv=None):

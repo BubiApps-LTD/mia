@@ -36,25 +36,187 @@ def test_frame_zero_shows_every_text_at_full_opacity():
     for rel, svg in BUILT.items():
         assert rh.frame0_problems(svg) == [], (rel, rh.frame0_problems(svg))
     # the round-2 hero built up from an empty frame: the answer starting hidden fails
-    empty_start = DESKTOP.replace('0.00%{opacity:1}', '0.00%{opacity:0}', 1)
+    empty_start = DESKTOP.replace('</style>', '@keyframes zz{0%{opacity:0}100%{opacity:0}}'
+                                  '#story{animation:zz 15s linear 1 forwards}</style>', 1)
     assert empty_start != DESKTOP
     assert any('starts hidden' in p or 'seam' in p for p in rh.frame0_problems(empty_start))
     hidden_class = DESKTOP.replace('.cl{', '.cl{opacity:0;', 1)
     assert any('not at full opacity' in p for p in rh.frame0_problems(hidden_class))
 
 
-def test_the_static_sibling_is_frame_zero_and_the_loop_rests_on_it():
+def test_the_static_sibling_is_frame_zero_and_the_final_state():
+    """P25.30: the static sibling is frame 0, and the pass ends where it started (nothing moved stays moved)."""
     style = re.search(r'<style>(.*?)</style>', DESKTOP, re.S).group(1)
     assert '@media (prefers-reduced-motion: reduce) {*{animation:none!important}}' in style
     still = media.static_of(DESKTOP)
     assert 'prefers-reduced-motion' not in still and '*{animation:none!important}' in still
-    for eid, props in rh.timelines(DESKTOP).items():
-        if 'opacity' in props and eid in ('story', 'fd', 'cl', 'e0'):
-            # complete for the first HOLD seconds and again at the end of the loop
-            assert float(rh._value_at(props['opacity'], 0)) == 1, eid
-            assert float(rh._value_at(props['opacity'], rh.HOLD - 0.01)) == 1, eid
-            assert float(rh._value_at(props['opacity'], rh.T)) == 1, eid
+    for rel, svg in BUILT.items():
+        tl = rh.timelines(svg)
+        assert tl, rel
+        for eid, props in tl.items():
+            for prop, seq in props.items():
+                assert rh._value_at(seq, 0) == rh._value_at(seq, rh.T), (rel, eid, prop)
+                # the complete frame holds for the first HOLD seconds
+                assert rh._value_at(seq, rh.HOLD - 0.01) == rh._value_at(seq, 0), (rel, eid, prop)
     assert 'id="scan"' not in DESKTOP, 'no always-moving scan ring'
+
+
+def test_the_hero_plays_once_and_holds_the_complete_frame():
+    """P25.30 (HERO-02): every animation runs one pass and holds (iteration count 1, fill-mode forwards)."""
+    for rel, svg in BUILT.items():
+        style = re.search(r'<style>(.*?)</style>', svg, re.S).group(1)
+        decls = [d.strip() for d in re.findall(r'animation:\s*([^;}]+)', style)]
+        moving = [d for d in decls if d != 'none!important']
+        assert moving, rel
+        for d in moving:
+            assert re.fullmatch(r'[\w-]+ [\d.]+s linear 1 forwards', d), (rel, d)
+        assert 'infinite' not in style, rel
+        assert rh.once_problems(svg) == [], (rel, rh.once_problems(svg))
+        assert len(rh.timelines(svg)) == len(moving), rel
+    looping = DESKTOP.replace('linear 1 forwards', 'linear infinite', 1)
+    assert any('infinite' in p or 'once' in p for p in rh.once_problems(looping)), rh.once_problems(looping)
+    assert any('infinite' in p or 'once' in p for p in rh.problems_of(looping, 'desktop'))
+
+
+def _text_holders(svg):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(svg)
+    return {el.get('id') for el in root.iter() if el.get('id') and any(ch.tag.endswith('}text') for ch in el.iter())}
+
+
+def test_no_text_is_hidden_at_any_time():
+    """P25.30 (HERO-03): no element that holds a <text> ever goes below full opacity."""
+    for rel, svg in BUILT.items():
+        holders = _text_holders(svg)
+        assert {'story', 'e0', 'fd', 'cl'} <= holders, (rel, holders)
+        tl = rh.timelines(svg)
+        for eid in holders:
+            for t, v in tl.get(eid, {}).get('opacity', []):
+                assert float(v) == 1, (rel, eid, t, v)
+        assert rh.hidden_text_problems(svg) == [], rel
+    # the old loop faded the answer out at 3.4 s
+    faded = DESKTOP.replace('</style>', '@keyframes zz{0%{opacity:1}20%{opacity:1}22%{opacity:0}100%{opacity:1}}'
+                            '#story{animation:zz 15s linear 1 forwards}</style>', 1)
+    assert any('story' in p for p in rh.hidden_text_problems(faded)), rh.hidden_text_problems(faded)
+
+
+def test_the_repository_is_a_lit_code_source():
+    """P25.30 (HERO-06): the answer joined code and data, so the app's repository is a lit CODE source."""
+    github = rh.delivered(open(os.path.join(REPO, rh.MARKS, 'github.svg'), encoding='utf-8').read())
+    cfg = rh.load(REPO, mode='logos')
+    assert 'github' in cfg['read_ids'], cfg['read_ids']
+    tools = [s['name'] for s in json.load(open(os.path.join(REPO, cfg['copy']['transcript']), encoding='utf-8'))
+             ['steps'] if s.get('kind') == 'tool' and (s['name'] == 'sql_query' or s['name'].startswith('repo_'))]
+    assert len(cfg['read_from']) == len(tools)
+    for name, src in zip(tools, cfg['read_from']):
+        if name.startswith('repo_'):
+            assert src == 'github', (name, src)
+    logos = rh.build(REPO, mode='logos')
+    for variant in ('dark', 'light'):
+        svg = logos[rh.FILES[variant]]
+        assert 'CODE' in media.visible_text(svg) or 'CODE' in ' '.join(media.visible_text(svg))
+        i = svg.index('data-mark="github"')
+        assert svg.startswith(github, svg.index('>', i) + 1), 'github.svg nested byte for byte'
+        x, y, w = rh.chip_of(svg, 'github')
+        frames = [tuple(float(v) for v in m) for m in
+                  re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="[\d.]+" rx="10" '
+                             r'class="hl"/>', svg)]
+        assert any(abs(fx + 3.5 - x) < .2 and abs(fy + 3.5 - y) < .2 for fx, fy, _ in frames), (x, y, frames)
+        starts = [tuple(float(v) for v in m) for m in
+                  re.findall(r'<path d="M([\d.]+) ([\d.]+)[^"]*" class="lit"/>', svg)]
+        assert any(abs(sy - (y + 20)) < .2 and sx >= x + w for sx, sy in starts), (x, y, w, starts)
+        assert rh.mark_problems(svg, REPO, mode='logos') == []
+    for variant in ('phone-dark', 'phone-light'):
+        svg = BUILT[rh.FILES[variant]]
+        assert re.search(r'<tspan class="gph">CODE ?</tspan>', svg), variant
+        assert re.search(r'<tspan class="evv">GitHub[^<]*</tspan>', svg), variant
+    # a read source naming a tool the transcript never calls is refused at build time
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, os.path.dirname(rh.HERO_JSON)))
+        planted = json.load(open(os.path.join(REPO, rh.HERO_JSON), encoding='utf-8'))
+        gh = next(r for r in planted['read_sources'] if r['id'] == 'github')
+        gh['tools'] = gh['tools'] + ['repo_blame']
+        with open(os.path.join(d, rh.HERO_JSON), 'w', encoding='utf-8') as f:
+            json.dump(planted, f)
+        msg = _raises(lambda: rh.load(d))
+        assert msg and 'repo_blame' in msg, msg
+
+
+def test_lines_and_pulses_keep_out_of_the_plate():
+    """P25.30 (HERO-07): no line or pulse enters the nameplate box grown by its inner-rule gap."""
+    gap = rh.rule_gap(REPO)
+    assert abs(gap - 4.4) < 1e-6, gap
+    for rel, svg in BUILT.items():
+        x0, y0, x1, y1 = rh.plate_box(svg, REPO)
+        assert x1 - x0 > 0 and y1 - y0 > 0
+        paths = re.findall(r'<path\b[^>]*\bd="([^"]+)"[^>]*class="(ln|lit|mcpl|pul)"', svg)
+        paths += [(d, c) for c, d in re.findall(r'<path\b[^>]*class="(ln|lit|mcpl|pul)"[^>]*\bd="([^"]+)"', svg)]
+        assert len(paths) > 10, rel
+        for d, cls in paths:
+            for px, py in rh.path_points(d):
+                assert not (x0 < px < x1 and y0 < py < y1), (rel, cls, d[:60], px, py)
+        assert rh.clearance_problems(svg, REPO) == [], rel
+    # the old route ran the pulse through the plate centre
+    x0, y0, x1, y1 = rh.plate_box(DESKTOP, REPO)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    through = DESKTOP.replace('</svg>\n', f'<path d="M100 {cy:.1f}H{cx:.1f}" class="pul"/></svg>\n')
+    assert rh.clearance_problems(through, REPO), 'a pulse through the plate fails'
+    assert rh.path_points('M0 0C10 0 10 10 20 10')[-1] == (20, 10)
+
+
+def test_the_dark_pulse_is_brass_pulse():
+    tokens = json.load(open(os.path.join(REPO, rh.TOKENS), encoding='utf-8'))['primitive']
+    assert rh.palette({'primitive': tokens}, 'dark')['pulse'] == tokens['brass-pulse'] == '#ecd9a8'
+    assert rh.palette({'primitive': tokens}, 'light')['pulse'] == tokens['brass-text']
+    for variant in ('dark', 'phone-dark'):
+        assert re.search(r'\.pul\{[^}]*stroke:#ecd9a8', BUILT[rh.FILES[variant]]), variant
+
+
+def test_the_server_label_is_a_caps_label():
+    for rel, svg in BUILT.items():
+        assert re.search(r'<text [^>]*class="agl">YOUR SERVER</text>', svg), rel
+
+
+def test_phone_trunks_carry_arrowheads():
+    """The phone's source trunk and MCP line each end in a filled arrowhead pointing up, toward the agent."""
+    for variant in ('phone-dark', 'phone-light'):
+        svg = BUILT[rh.FILES[variant]]
+        heads = re.findall(r'<path d="M([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)Z" '
+                           r'class="(ah|ahm)"/>', svg)
+        assert {h[6] for h in heads} == {'ah', 'ahm'}, heads
+        for h in heads:
+            tip_y, base_y = float(h[1]), float(h[3])
+            assert tip_y < base_y and float(h[3]) == float(h[5]), h
+        assert re.search(r'\.ah\{fill:', svg) and re.search(r'\.ahm\{fill:', svg)
+    assert 'class="ah' not in DESKTOP
+
+
+def test_a_soon_source_has_a_tag_and_no_feed_line():
+    """P25.23 fills hero.json soon_ids; here a stub shows the look: a 'soon' tag, no feed line, no pulse."""
+    cfg = rh.load(REPO)
+    assert cfg['copy'].get('soon_ids') == [], 'empty by default'
+    assert rh.source_state(cfg, 'revenuecat') == 'read' and rh.source_state(cfg, 'adapty') == 'feed'
+    cfg = copy.deepcopy(cfg)
+    cfg['copy']['soon_ids'] = ['tiktok_ads']
+    assert rh.source_state(cfg, 'tiktok_ads') == 'soon'
+    svg = rh.desktop(cfg, 'dark')
+    x, y, w = rh.chip_of(svg, 'tiktok_ads')
+    chip = re.search(r'<g data-source="tiktok_ads">(.*?)</g>', svg, re.S).group(1)
+    assert re.search(r'class="sn">soon</text>', chip), 'a soon tag inside the chip'
+    assert 'class="sn"' not in rh.desktop(rh.load(REPO), 'dark'), 'no soon tag without the stub'
+    for d in re.findall(r'<path d="([^"]+)" class="(?:ln|lit|pul)"', svg) + \
+            re.findall(r'<path id="[^"]+" d="([^"]+)" class="pul"', svg):
+        sx, sy = rh.path_points(d)[0]
+        assert not (abs(sy - (y + 20)) < .5 and sx >= x), ('a line leaves the soon row', d[:60])
+    base = rh.desktop(rh.load(REPO), 'dark')
+    x, y, w = rh.chip_of(base, 'tiktok_ads')
+    assert any(abs(rh.path_points(d)[0][1] - (y + 20)) < .5
+               for d in re.findall(r'<path d="([^"]+)" class="ln"', base)), 'without the stub its row feeds'
+    ph = rh.phone(cfg, 'dark')
+    assert 'TikTok Ads (soon)' in ' '.join(media.visible_text(ph)), 'the phone names it with its tag'
+    bad = copy.deepcopy(cfg)
+    bad['copy']['soon_ids'] = ['revenuecat']
+    assert _raises(lambda: rh.desktop(bad, 'dark')), 'a read source cannot be soon'
 
 
 def test_at_most_two_things_move_at_once():
@@ -62,8 +224,8 @@ def test_at_most_two_things_move_at_once():
         assert rh.motion_problems(svg) == [], rel
     # three fades planted at the same time
     crowded = DESKTOP.replace('</style>', '@keyframes zz{0%{opacity:1}30%{opacity:1}40%{opacity:0}100%{opacity:0}}'
-                              '#e0{animation:zz 18s linear infinite}#e1{animation:zz 18s linear infinite}'
-                              '#e2{animation:zz 18s linear infinite}</style>', 1)
+                              '#e0{animation:zz 15s linear 1 forwards}#e1{animation:zz 15s linear 1 forwards}'
+                              '#e2{animation:zz 15s linear 1 forwards}</style>', 1)
     assert rh.motion_problems(crowded), 'three simultaneous fades must fail'
 
 
@@ -220,7 +382,7 @@ def test_the_hero_shows_the_pr_212_finding_from_rec1():
     assert any('PR #212' in p for p in rh.copy_problems(gone)), rh.copy_problems(gone)
     # the agent read RevenueCat and both stores: each is framed, and a pulse leaves from the stores for the
     # release query
-    assert cfg['read_ids'] == ['revenuecat', 'google_play', 'app_store_connect'], cfg['read_ids']
+    assert cfg['read_ids'] == ['revenuecat', 'google_play', 'app_store_connect', 'github'], cfg['read_ids']
     assert 'google_play' in cfg['read_from'] and cfg['read_from'][0] == 'revenuecat', cfg['read_from']
     for rel, svg in BUILT.items():
         assert svg.count('class="lit"') >= 2, rel
@@ -233,11 +395,11 @@ def test_the_hero_shows_the_pr_212_finding_from_rec1():
             json.dump(planted, f)
         msg = _raises(lambda: rh.load(d))
         assert msg and 'no sql_query' in msg, msg
-        planted['read_sources'][1] = {'id': 'github', 'tables': []}
+        planted['read_sources'][1] = {'id': 'ecb_fx', 'tables': []}
         with open(os.path.join(d, rh.HERO_JSON), 'w', encoding='utf-8') as f:
             json.dump(planted, f)
         msg = _raises(lambda: rh.load(d))
-        assert msg and "not one of the README's sources" in msg, msg
+        assert msg and "not one of the hero's sources" in msg, msg
 
 
 def test_source_groups_are_the_readmes_and_the_phone_names_every_source():
@@ -246,9 +408,12 @@ def test_source_groups_are_the_readmes_and_the_phone_names_every_source():
     readme = open(os.path.join(REPO, 'README.md'), encoding='utf-8').read()
     listed = re.findall(r'^- \*\*([^*:]+):\*\* ', readme, re.M)
     assert [t for t in listed if t in titles] == titles, (listed, titles)
+    # P25.30: the hero adds the grid's Code group (the app's repository) after the README's groups; ECB stays text
+    hero = [c['title'] for c in rh.hero_categories(grid)]
+    assert hero == titles + ['Code'], hero
     for rel in (rh.FILES['phone-dark'], rh.FILES['phone-light']):
         visible = ' '.join(media.visible_text(BUILT[rel]))
-        for c in rh.readme_categories(grid):
+        for c in rh.hero_categories(grid):
             assert rh.group_label(c['title']) in visible, (rel, c['title'])
             for s in c['sources']:
                 assert s['name'] in visible, (rel, s['name'])
