@@ -23,7 +23,17 @@ A "number" is a run of digits (with `,` or `.` groups) or an ISO date, in prose:
 comments and tags, link targets, ordered-list markers, the step number of a heading (`### 2. Connect`) and the `> Last updated` / `> Source` header lines are not prose; a run glued to
 a letter, `-`, `.` or `/` on either side (`REC-2`, `GA4`, `P25.05`, `AGPL-3.0`) is a name, not a number.
 Every number of a checked page must be a value of a claim for that page, and every claim value must appear on
-its page. Usage: doc_claims.py [--root .]   Exit: 0 clean · 1 problem
+its page.
+
+Sentence claims (P25.24): a claim may carry `"text": ["<exact text as on the page>", ...]` in addition to, or
+instead of, `values`, and an optional `"evidence": ["<fragment>", ...]` (without it, each text is its own evidence):
+
+    {"page": "README.md", "text": ["Tested on Linux."], "evidence": ["tested on Linux"], "source": "file:docs/x.md:3-4"}
+
+Each text must be on the page after whitespace is collapsed to single spaces, the `**`, `*` and `_` emphasis markers
+are removed and link targets `](...)` are cut to `]` (code spans stay); each evidence fragment must be in the source
+(`file:`, `test:` with its line range, or `recording:`) after whitespace is collapsed. A `constant:` or `count:`
+source cannot back a text. A number inside a claimed text still needs a `values` entry. Usage: doc_claims.py [--root .]   Exit: 0 clean · 1 problem
 """
 import argparse
 import ast
@@ -53,6 +63,18 @@ def prose(text):
 def numbers(text):
     """Every number written in the prose of a Markdown page, in order."""
     return NUMBER.findall(prose(text))
+
+
+def _flat(text):
+    """Text with its whitespace collapsed to single spaces (how a sentence claim and its evidence are matched)."""
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def page_flat(text):
+    """A page as a sentence claim is matched against it: emphasis markers removed, link targets cut, flat."""
+    text = re.sub(r'\]\([^)\s]*(?:\s+"[^"]*")?\)', ']', text)
+    text = re.sub(r'\*\*|(?<![\w`])[*_]|[*_](?![\w`])', '', text)
+    return _flat(text)
 
 
 def _present(value, text):
@@ -103,6 +125,8 @@ def _strings(obj):
 
 def transcript(root, rec_id):
     """The text of a recording's transcript (every string in it), or None when the manifest has no such entry."""
+    if not os.path.isfile(os.path.join(root, MEDIA)):
+        return None
     media = json.load(open(os.path.join(root, MEDIA), encoding='utf-8'))
     for asset in media.get('assets', []):
         if asset.get('id') == rec_id and asset.get('transcript'):
@@ -117,6 +141,14 @@ def source_problems(root, claim):
     source, values = claim.get('source', ''), claim.get('values', [])
     kind, _, ref = source.partition(':')
     where = f'{claim.get("page")}: claim {values} ({source})'
+    texts = claim.get('text') or []
+    evidence = claim.get('evidence') or texts
+    if texts and kind in ('constant', 'count'):
+        return [f'{where}: a text claim needs a file, test or recording source']
+
+    def missing(text, label):
+        flat = _flat(text)
+        return [f'{where}: evidence {e[:60]!r} is not in {label}' for e in evidence if _flat(e) not in flat]
     if kind == 'constant':
         path, _, name = ref.rpartition(':')
         full = os.path.join(root, path)
@@ -131,7 +163,8 @@ def source_problems(root, claim):
         text = transcript(root, ref)
         if text is None:
             return [f'{where}: {MEDIA} has no recording {ref} with a transcript']
-        return [f'{where}: {v} is not in the transcript of {ref}' for v in values if not _present(v, text)]
+        return ([f'{where}: {v} is not in the transcript of {ref}' for v in values if not _present(v, text)]
+                + missing(text, f'the transcript of {ref}'))
     if kind in ('file', 'test'):
         m = re.fullmatch(r'(.+?)(?::(\d+)(?:-(\d+))?)?', ref)
         path, a, b = m.group(1), m.group(2), m.group(3)
@@ -142,7 +175,7 @@ def source_problems(root, claim):
         if a:
             lines = lines[int(a) - 1:int(b or a)]
         text = '\n'.join(lines)
-        return [f'{where}: {v} is not in {ref}' for v in values if not _present(v, text)]
+        return [f'{where}: {v} is not in {ref}' for v in values if not _present(v, text)] + missing(text, ref)
     if kind == 'count':
         import readme_truth
         counts = readme_truth.connector_counts(root)
@@ -189,6 +222,12 @@ def check(root, pages, claims=None, texts=None):
         for c in mine:
             problems += [f'{page}: claim value {v} is not on the page (stale claim)'
                          for v in c.get('values', []) if v not in seen]
+            flat = page_flat(text)
+            for t in c.get('text') or []:
+                if page_flat(t) not in flat:
+                    problems.append(f'{page}: claimed text {t[:60]!r} is not on the page (stale claim)')
+                for n in sorted(set(numbers(t)) - set(c.get('values', [])), key=numbers(t).index):
+                    problems.append(f'{page}: claimed text {t[:60]!r} holds the number {n} without a values entry')
             problems += source_problems(root, c)
     return problems
 

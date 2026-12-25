@@ -1,7 +1,7 @@
 {
  "format": "mia-claims",
  "version": 1,
- "_doc": "P25.05, README.md since P25.06, docs/product/launch-kit.md since P25.09 (readme:truth, infra/scripts/readme_truth.py): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page.",
+ "_doc": "P25.05, README.md since P25.06, docs/product/launch-kit.md since P25.09 (readme:truth, infra/scripts/readme_truth.py): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page. Since P25.24 a claim may also hold sentences: `text` (exact page text, matched with whitespace collapsed, emphasis markers removed and link targets cut) and optional `evidence` (fragments that must be in its file, test or recording source; without it each text is its own evidence); a number inside a text still needs a `values` entry.",
  "source_lists": {
   "_doc": "P25.23 (readme:truth): the pages that say which sources can be connected in this version. The lists come from the registry and the `schedulable = False` mark (infra/scripts/source_status.py, the mark backend/mia/connectors/base/card.py syncs_on_schedule reads); every line of these pages that names a source that cannot be connected yet must say so on that line, and the docs/connectors page of each such source says so before its first section. The counts are claims of the count kinds sources-connectable, sources-connectable-account, sources-connectable-docs and sources-not-connectable.",
   "pages": [

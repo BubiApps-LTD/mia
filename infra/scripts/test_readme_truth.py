@@ -317,6 +317,52 @@ def test_the_soon_flags_of_the_grid_and_the_hero_follow_the_registry():
     assert sorted(hero['soon_ids']) == sorted(source_status.not_connectable_ids(REPO))
 
 
+def test_text_claims():
+    """P25.24: a claim may hold exact page text (`text`) and the source fragment that backs it (`evidence`)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, 'docs'))
+        with open(os.path.join(root, 'docs', 'platforms.md'), 'w', encoding='utf-8') as f:
+            f.write('# Platforms\n\nThe image is built\n  and tested on Linux.\nmacOS is not tested.\n')
+        page = ('# Page\n\nMIA is **tested on Linux**; see the\n[platform notes](docs/platforms.md) before'
+                ' you `docker build`.\n')
+        sentence = 'MIA is tested on Linux; see the [platform notes] before you `docker build`.'
+        claim = {'page': 'p.md', 'text': [sentence], 'evidence': ['built and tested on Linux.'],
+                 'source': 'file:docs/platforms.md:3-4'}
+
+        def run(c, text=page):
+            return doc_claims.check(root, ['p.md'], {'claims': [c]}, {'p.md': text})
+
+        # on the page (across a line break, with bold and a link) and backed by the file range: passes
+        assert run(claim) == [], run(claim)
+        # text missing from the page: a stale claim
+        found = run(claim, page.replace('tested on Linux', 'tested on Windows'))
+        assert has(found, "claimed text 'MIA is tested on Linux") and has(found, 'stale claim'), found
+        # evidence missing from the source (outside the line range): fails
+        found = run(dict(claim, evidence=['macOS is not tested.']))
+        assert has(found, "evidence 'macOS is not tested.' is not in docs/platforms.md:3-4"), found
+        # without evidence the text is its own evidence: the page sentence is not in the file
+        assert has(run(dict(claim, evidence=None)), 'is not in docs/platforms.md:3-4'), run(dict(claim, evidence=None))
+        own = {'page': 'p.md', 'text': ['tested on Linux'], 'source': 'file:docs/platforms.md'}
+        assert run(own) == [], run(own)
+        # a constant or count source cannot back a text
+        for source in ('constant:backend/mia/memory/budget.py:MAX_BRIEF_BYTES', 'count:sources'):
+            found = run(dict(claim, source=source))
+            assert has(found, 'a text claim needs a file, test or recording source'), (source, found)
+        # a number inside a claimed text still needs a values entry
+        numbered = page.replace('MIA is', 'MIA, with 116 tests, is')
+        c116 = dict(claim, text=[sentence.replace('MIA is', 'MIA, with 116 tests, is')], evidence=['tested on Linux'])
+        found = run(c116, numbered)
+        assert has(found, 'the number 116 has no claims entry'), found
+        assert has(found, "claimed text 'MIA, with 116 tests, is tested on Linux") and has(found, 'values'), found
+        with open(os.path.join(root, 'docs', 'platforms.md'), 'a', encoding='utf-8') as f:
+            f.write('116 tests\n')
+        assert run(dict(c116, values=['116'], source='file:docs/platforms.md'), numbered) == []
+        # a recording source: the evidence must be in its transcript
+        rec = dict(claim, source='recording:REC-404')
+        assert has(run(rec), 'has no recording REC-404'), run(rec)
+
+
 def changed_text(old, new):
     text = readme()
     assert old in text, old
