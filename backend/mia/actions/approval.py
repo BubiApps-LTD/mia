@@ -54,6 +54,7 @@ from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
 from mia.actions.manual import (
     APPLIED_FIELD,
+    ENGINE_ACTOR,
     NOT_APPLIED_FIELD,
     NOT_CONFIRMED_FIELD,
     STALENESS_CHECK,
@@ -79,7 +80,7 @@ from mia.state.schema import action_approvals, action_dispatches, proposal_actio
 from mia.vault import REDACTOR, Redactor
 
 KEY_BYTES: Final = 32
-SYSTEM: Final = "system"
+SYSTEM: Final = ENGINE_ACTOR
 
 ApprovalKey = Callable[[], bytes]
 """The installation's approval HMAC key (32 bytes); the app keeps it as a vault record."""

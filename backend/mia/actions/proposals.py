@@ -69,7 +69,9 @@ from mia.actions.guardrails import (
     reservation,
 )
 from mia.actions.manual import (
+    ENGINE_ACTOR,
     GUARDRAIL_PREFIX,
+    GUARDRAIL_STATUS,
     MANUAL,
     NOT_CONFIRMED_FIELD,
     READ_BACK_CHECK,
@@ -243,10 +245,16 @@ def serialized_read_back(action: ActionRecord, kept: Mapping[str, Any] | None) -
 def outcome_kind(action: ActionRecord, newest: EventRecord | None) -> OutcomeKind | None:
     """What the newest event says beyond the status (P24.49): ``guardrail`` for a guardrail refusal,
     ``not_confirmed`` for a read-back whose changed fields held only through a moved dependency, else
-    ``None``. Engine verdicts only (U-01)."""
+    ``None``. Engine verdicts only (U-01): the prefix counts only on an event the engine wrote as a refusal
+    (status ``failed``, actor ``system``), never on a person's reject note that happens to start with it
+    (P24.73)."""
     if newest is None:
         return None
-    if (newest.detail or "").startswith(GUARDRAIL_PREFIX):
+    if (
+        newest.to_status == GUARDRAIL_STATUS
+        and newest.actor == ENGINE_ACTOR
+        and (newest.detail or "").startswith(GUARDRAIL_PREFIX)
+    ):
         return OUTCOME_GUARDRAIL
     if (
         newest.read_back is not None

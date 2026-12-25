@@ -686,7 +686,14 @@ async def test_saved_evidence_is_authorized_against_the_reading_token() -> None:
 # --- outcome_kind (P24.49) ---------------------------------------------------------------------------------
 
 
-def _kind(before: dict[str, Any], after: dict[str, Any], detail: str | None, kept: Any) -> str | None:
+def _kind(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    detail: str | None,
+    kept: Any,
+    to_status: str = "failed",
+    actor: str = "system",
+) -> str | None:
     from types import SimpleNamespace
     from typing import cast
 
@@ -694,7 +701,7 @@ def _kind(before: dict[str, Any], after: dict[str, Any], detail: str | None, kep
     from mia.actions.store import ActionRecord, EventRecord
 
     action = cast(ActionRecord, SimpleNamespace(before=before, after=after))
-    event = EventRecord(1, "act_1", "2026-10-31T09:00:00Z", "dispatching", "x", "system", detail, None, kept)
+    event = EventRecord(1, "act_1", "2026-10-31T09:00:00Z", "approved", to_status, actor, detail, None, kept)
     return outcome_kind(action, event)
 
 
@@ -729,6 +736,31 @@ def test_outcome_kind_names_the_moved_budget_and_the_guardrail_refusal_only() ->
     }
     assert _kind(before, after, "changed on the platform since the proposal: daily_budget", stale) is None
     assert _kind(before, after, None, None) is None
+
+
+def test_a_guardrail_prefix_typed_by_a_person_is_not_a_guardrail_refusal() -> None:
+    """P24.73: only the engine's own refusal (status ``failed``, actor ``system``) is classified."""
+    note = "guardrail: I do not want this paused before the launch"
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "rejected", "panel:s1") is None
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "failed", "panel:s1") is None
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "rejected", "system") is None
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "failed", "system") == "guardrail"
+
+
+async def test_a_manual_reject_note_starting_with_guardrail_reads_rejected_without_outcome_kind(
+    site: Site,
+) -> None:
+    """P24.73: ``actions_get`` and ``actions_list`` keep ``outcome_kind`` None for a human reject."""
+    result = await propose(site, PAUSE_C1)
+    action_id = result["actions"][0]["action_id"]
+    site.store().transition(
+        action_id, "rejected", actor="panel:s1", now=T0, detail="guardrail: not before the launch"
+    )
+    view = site.service.get(ALL, "p1", result["proposal_id"])
+    listed = site.service.list_proposals(ALL, "p1")
+    (summary,) = [p for p in listed["proposals"] if p["proposal_id"] == result["proposal_id"]]
+    for action in (view["actions"][0], summary["actions"][0]):
+        assert (action["status"], action["outcome_kind"]) == ("rejected", None)
 
 
 # --- params outside the action type (P24.87) ---------------------------------------------------------------
