@@ -38,7 +38,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | DONE | Brand system | — (phase review r0: no findings; P23.01–P23.09: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page, the hashed forbidden-name scan and filling marks under the MIA mark, ECB and GitHub tiles in the site grid, the name scan matching file-name stems, one-letter extensions in either case done) |
 | P24 | IN_PROGRESS | Panel console | P24.97 (Connect-tab call check and swept helper tokens); P24.92–P24.96 done: review follow-ups and the findings of the last clean-install walk; P24.08 done: the owner accepted the built panel at approval point 2; P24.22–P24.91 done) ([notes](docs/todo/status-notes.md#p24)) |
-| P25 | IN_PROGRESS | README, media, docs and discoverability | every task done: P25.10 applied the owner's picks of approval point 2 (approved as built); P25.22–P25.40 done ([notes](docs/todo/status-notes.md#p25)) |
+| P25 | IN_PROGRESS | README, media, docs and discoverability | every task done; P25.10 done: the owner's picks of approval point 2 applied (approved as built); P25.22–P25.40 done ([notes](docs/todo/status-notes.md#p25)) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
