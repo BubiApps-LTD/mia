@@ -444,7 +444,7 @@ function ValuesTable({ action, events }: { action: ActionReview; events: readonl
                 </TableHead>
                 {fields.map((field) => {
                   const read = kept.fields.find((f) => f.field === field);
-                  // a staleness read keeps only the fields that changed: the others were not read again
+                  // a field missing from the kept read was not read (an event kept before P24.74)
                   return read === undefined ? (
                     <TableCell key={field}>Not read</TableCell>
                   ) : (

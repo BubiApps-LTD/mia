@@ -104,11 +104,12 @@ def field_outcomes(action: ActionRecord, read_back: Mapping[str, Any]) -> dict[s
     with the value it had before (a routing dependency) that still holds; ``not_applied``: a field whose
     live value is not the expected one; ``not_confirmed``: a changed field that holds while a dependency
     moved, so the value was read through another resource or strategy and is not confirmed on the entity
-    MIA wrote to (the rule of :func:`changed_held`). Nothing was sent for a ``staleness`` read, so every
-    field there is ``not_applied``. Equality verdicts on source values only (U-01)."""
+    MIA wrote to (the rule of :func:`changed_held`). Nothing was sent for a ``staleness`` read, so a field
+    there is ``not_applied`` when it changed on the platform and ``unchanged`` when it still holds the
+    value read at proposal time (P24.74). Equality verdicts on source values only (U-01)."""
     fields = [f for f in read_back.get("fields") or [] if isinstance(f, Mapping) and "field" in f]
     if read_back.get("check", READ_BACK_CHECK) != READ_BACK_CHECK:
-        return {str(f["field"]): NOT_APPLIED_FIELD for f in fields}
+        return {str(f["field"]): UNCHANGED_FIELD if f.get("held") else NOT_APPLIED_FIELD for f in fields}
     out: dict[str, str] = {}
     moved = False
     for f in fields:

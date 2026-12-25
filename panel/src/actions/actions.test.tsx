@@ -2379,6 +2379,31 @@ function readBackServer(): FakeActions {
       [budget],
       { check: "staleness" },
     ),
+    // P24.74: only the status changed on the platform; the budget was read and is unchanged
+    sent(
+      "act_rb_stale_status",
+      10,
+      "stale",
+      "changed on the platform since the proposal: status; nothing was sent",
+      [
+        {
+          field: "daily_budget",
+          expected: "40.00",
+          live: "40.00",
+          held: true,
+          outcome: "unchanged",
+        },
+        {
+          field: "status",
+          expected: "ACTIVE",
+          live: "PAUSED",
+          held: false,
+          outcome: "not_applied",
+        },
+      ],
+      [budget],
+      { check: "staleness" },
+    ),
     // P24.49: a guardrail refused it at execute, before anything was sent
     sent(
       "act_rb_guardrail",
@@ -2516,6 +2541,18 @@ describe("A sent change says per field what is live now (P24.49)", () => {
       "It changed on Google Ads since it was suggested: Daily budget. Nothing was sent.",
     );
     expect(outsideTechnical(detail)).not.toContain("daily_budget");
+  });
+
+  it("shows the live value of a field a stale check read unchanged, never 'Not read'", async () => {
+    const { detail, row } = await valuesOf("act_rb_stale_status");
+    expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Blocked");
+    expect(row("Live now")).toBe("Live now 2026-10-31 10:00 UTC | 40.00 USD | Paused");
+    expect(detail.textContent).not.toContain("Not read");
+    expect(detail).toHaveTextContent("Daily budget is still 40.00 USD.");
+    expect(detail).toHaveTextContent("Status is now Paused; it was Active when suggested.");
+    expect(detail).toHaveTextContent(
+      "It changed on Google Ads since it was suggested: Status. Nothing was sent.",
+    );
   });
 
   it("reads a guardrail refusal as 'Blocked' with the guardrail's message", async () => {

@@ -855,6 +855,29 @@ async def test_a_platform_change_before_execute_keeps_a_staleness_read(site: Sit
     assert events[-1]["read_back"]["fields"][0]["live"] == "50.00"
 
 
+async def test_a_staleness_read_keeps_every_proposed_field_it_read(site: Site) -> None:
+    """P24.74: only the status changed on the platform; the budget MIA was to change was read and is
+    still the value of proposal time, so the kept read carries it (held) instead of leaving it out."""
+    action_id, approval = await approved(site, DECREASE_S1)
+    site.platform.entities["adset/s1"]["status"] = "PAUSED"  # changed on the platform meanwhile
+    assert (await site.approvals.execute(approval)).status == "stale"
+    assert site.platform.sent == []
+    detail, kept = read_back(site, action_id)
+    assert detail == "changed on the platform since the proposal: status; nothing was sent"
+    assert kept == {
+        "read_at": READ_AT,
+        "check": "staleness",
+        "fields": [
+            {"field": "daily_budget", "expected": "40.00", "live": "40.00", "held": True},
+            {"field": "status", "expected": "ACTIVE", "live": "PAUSED", "held": False},
+        ],
+    }
+    assert field_outcomes(_record(site, action_id), kept) == {
+        "daily_budget": "unchanged",
+        "status": "not_applied",
+    }
+
+
 async def test_a_guardrail_refusal_at_execute_starts_with_the_guardrail_prefix(site: Site) -> None:
     rules = site.proposals.guardrails()
     rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")

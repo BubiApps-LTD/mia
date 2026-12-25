@@ -139,16 +139,19 @@ def _write_lock(conn: SAConnection) -> None:
 
 
 def stale_read(action: ActionRecord, live: LiveEntity, changed: list[str]) -> dict[str, Any]:
-    """The live read a staleness refusal keeps on its event (P24.49): for every touched field that changed
-    on the platform since the proposal, the value MIA read then (expected), the value read now (live) and
-    ``held`` (always false here). Nothing was sent; platform data as read (U-01)."""
-    now = plain({f: live.fields.get(f) for f in changed})
-    before = plain({f: action.before.get(f) for f in changed})
+    """The live read a staleness refusal keeps on its event (P24.49): for every field the action was to
+    set and every touched field that changed on the platform since the proposal, the value MIA read then
+    (expected), the value read now (live) and ``held`` (true when it is still the value of proposal time).
+    A proposed field that did not change is kept too (P24.74), so the panel shows its live value instead
+    of 'Not read'. Nothing was sent; platform data as read (U-01)."""
+    fields = sorted(set(action.after) | set(changed))
+    now = plain({f: live.fields.get(f) for f in fields})
+    before = plain({f: action.before.get(f) for f in fields})
     return {
         "read_at": iso(live.read_at),
         "check": STALENESS_CHECK,
         "fields": [
-            {"field": f, "expected": before[f], "live": now[f], "held": now[f] == before[f]} for f in changed
+            {"field": f, "expected": before[f], "live": now[f], "held": now[f] == before[f]} for f in fields
         ],
     }
 

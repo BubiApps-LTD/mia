@@ -500,7 +500,10 @@ export function liveNowSentences(
     const live = value(f.field, f.live);
     const expected = value(f.field, f.expected);
     if (readBack.check === "staleness") {
-      return `${label} is now ${live}; it was ${expected} when suggested.`;
+      // P24.74: a field the check read and found unchanged is kept too
+      return f.held
+        ? `${label} is still ${live}.`
+        : `${label} is now ${live}; it was ${expected} when suggested.`;
     }
     const outcome = f.outcome ?? (f.held ? "applied" : "not_applied");
     switch (outcome) {
