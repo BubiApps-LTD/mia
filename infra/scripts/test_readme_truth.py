@@ -5,6 +5,7 @@
 README.md passes infra/scripts/readme_truth.py; DRAFT_WORDS is the word count of the round-2 draft; and each rule
 fails, red first, on a README broken in that one way (the repository README with one change, or a short
 synthetic text). Run: python3 this file"""
+import json
 import os
 import re
 import subprocess
@@ -534,6 +535,52 @@ def test_the_alternatives_rows_name_products_and_link_their_section():
     assert has(found, 'vendor-MCP sentence'), found
     found = changed('(docs/alternatives.md#build-it-yourself)', '(docs/alternatives.md)')
     assert has(found, 'build-it-yourself'), found
+
+
+# --- P25.32: the hero links REC-1 and REC-2 apart; the caption states the pinned demo end ---------------------
+
+def use_case():
+    return open(os.path.join(REPO, rt.USE_CASE), encoding='utf-8').read()
+
+
+def test_the_hero_links_rec1_short_and_rec2_long():
+    text, page = readme(), use_case()
+    assert rt.hero_link_problems(text, page) == [], rt.hero_link_problems(text, page)
+    assert rt.HERO_SHORT == 'docs/use-cases/why-revenue-dropped.md#the-short-session-rec-1'
+    assert rt.HERO_LONG == 'docs/use-cases/why-revenue-dropped.md#the-longer-investigation-rec-2'
+    # the hero's own <a href> points at the page, not at its REC-1 section
+    bad = text.replace(f'<a href="{rt.HERO_SHORT}">', f'<a href="{rt.USE_CASE}">', 1)
+    assert has(rt.hero_link_problems(bad, page), 'the hero links'), rt.hero_link_problems(bad, page)
+    # the caption's links swapped
+    swapped = text.replace(f']({rt.HERO_SHORT}) this picture', ']({X}) this picture', 1) \
+        .replace(f']({rt.HERO_LONG}) of the same', f']({rt.HERO_SHORT}) of the same', 1) \
+        .replace(']({X}) this picture', f']({rt.HERO_LONG}) this picture', 1)
+    found = rt.hero_link_problems(swapped, page)
+    assert has(found, "caption's first link") and has(found, "caption's second link"), found
+    # an anchor the page does not have
+    found = rt.hero_link_problems(text, page.replace('## The short session (REC-1)', '## The short one'))
+    assert has(found, 'no heading #the-short-session-rec-1'), found
+    found = rt.hero_link_problems(text, page.replace('## The longer investigation (REC-2)', '## The session'))
+    assert has(found, 'no heading #the-longer-investigation-rec-2'), found
+    # the whole gate runs the check
+    assert has(changed(f'<a href="{rt.HERO_SHORT}">', f'<a href="{rt.USE_CASE}">'), 'the hero links')
+
+
+def test_the_caption_states_the_pin_equal_to_the_hero_transcript():
+    rec1 = json.load(open(os.path.join(REPO, 'docs/assets/recordings/REC-1.json'), encoding='utf-8'))
+    end = rec1['demo']['end']
+    assert rt.hero_pin(REPO) == end
+    caption = rt.hero_caption(readme())
+    assert end in caption and f'`mia demo --end {end}`' in caption, caption
+    assert rt.pin_problems(readme(), end) == []
+    # REC-1.json pinned to another end: the caption no longer matches it
+    found = rt.pin_problems(readme(), '2026-08-31')
+    assert has(found, '2026-08-31') and has(found, 'mia demo --end 2026-08-31'), found
+    # a caption without the command
+    found = rt.pin_problems(readme().replace(f' (`mia demo --end {end}`)', '', 1), end)
+    assert has(found, f'mia demo --end {end}'), found
+    # the caption never says the J-24 phrase
+    assert rt.DEMO_PHRASE.rstrip('.') not in caption
 
 
 if __name__ == '__main__':

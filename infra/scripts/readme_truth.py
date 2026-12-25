@@ -45,6 +45,9 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
     default), "only reads" and "never pushes" for repositories and the memory pruning values of the claims file (J-29);
   - links the no-terminal path for a growth lead (docs/quickstart.md#ask-without-a-terminal, J-32);
   - shows REC-6 as its first recording and, as its second, one whose transcript ends on the approval card (J-37);
+  - links its hero (the `<a href>` and the caption's first link) to the REC-1 section of the use-case page and the
+    caption's second link to its REC-2 section, both headings of that page; the caption states the demo end the
+    hero transcript is pinned to (its `demo.end`) and the command `mia demo --end <that day>` (P25.32);
   - ends with the trademark footnote (ADR-0057); links no tracking file (TODO.md, RUNLOG.md: CONTRIBUTING does, S9);
     asks "Why do they differ?", never "Who is right?" (J-31); keeps code lines within MAX_CODE_LINE characters for
     the 324 px phone column (J-35); every Markdown link and HTML src, srcset and href resolves.
@@ -81,6 +84,9 @@ TRUST_SENTENCE = 'an agent with docker access is an administrator'
 TRUST_LINK = 'docs/security/threat-model.md#trust-boundary'
 GROWTH_LINK = 'docs/quickstart.md#ask-without-a-terminal'
 DEMO_PHRASE = 'Set up MIA with the demo data.'
+USE_CASE = 'docs/use-cases/why-revenue-dropped.md'
+HERO_SHORT = USE_CASE + '#the-short-session-rec-1'         # REC-1, the short session the hero comes from
+HERO_LONG = USE_CASE + '#the-longer-investigation-rec-2'   # REC-2, the longer investigation of the question
 CLIENT_LINE = 'docker exec mia agent-header'
 OTHER_CLIENTS = ('Codex', 'Cursor', 'Gemini CLI', 'VS Code')
 BUDGET = 'backend/mia/memory/budget.py'
@@ -528,6 +534,55 @@ def proof_problems(text, media):
     return p
 
 
+def _hero_block(text):
+    """The `<a href>` that wraps the hero picture and the `<sub>` caption under it: (href, caption) or (None, '')."""
+    m = re.search(r'<a href="([^"]+)">\s*<picture>(?:(?!</picture>).)*?readme/hero-.*?</a>\s*<sub>(.*?)</sub>',
+                  text, flags=re.S)
+    return (m.group(1), m.group(2)) if m else (None, '')
+
+
+def hero_caption(text):
+    return _hero_block(text)[1]
+
+
+def hero_pin(root):
+    """The demo end the hero's transcript was recorded on (its `demo.end`), or None."""
+    hero = json.loads(read(root, HERO) or '{}')
+    rec = json.loads(read(root, hero.get('transcript', '')) or '{}') if hero.get('transcript') else {}
+    return (rec.get('demo') or {}).get('end')
+
+
+def hero_link_problems(text, page):
+    """P25.32: the hero links REC-1's section, the caption REC-1's and then REC-2's; both are headings of `page`."""
+    href, caption = _hero_block(text)
+    p = []
+    if href != HERO_SHORT:
+        p.append(f'{README}: the hero links {href}, not the short session {HERO_SHORT} (P25.32)')
+    links = re.findall(r'\]\(([^)\s]+)\)', caption)
+    if (links[:1] or [None])[0] != HERO_SHORT:
+        p.append(f"{README}: the hero caption's first link is {links[:1]}, not the short session {HERO_SHORT}")
+    if (links[1:2] or [None])[0] != HERO_LONG:
+        p.append(f"{README}: the hero caption's second link is {links[1:2]}, not the longer investigation "
+                 f'{HERO_LONG}')
+    heads = {_slug(h) for h in re.findall(r'^#{1,6} (.+)$', page, flags=re.M)}
+    for target in (HERO_SHORT, HERO_LONG):
+        anchor = target.split('#', 1)[1]
+        if anchor not in heads:
+            p.append(f'{USE_CASE}: no heading #{anchor} for the hero caption (P25.32)')
+    return p
+
+
+def pin_problems(text, end):
+    """P25.32: the hero caption states the pinned demo end of the hero transcript and the command that loads it."""
+    caption = hero_caption(text)
+    p = []
+    if not end or f'pinned to end on {end}' not in ' '.join(caption.split()):
+        p.append(f"{README}: the hero caption does not say the demo data is pinned to end on {end} (the hero "
+                 f"transcript's demo.end)")
+    if not end or f'`mia demo --end {end}`' not in caption:
+        p.append(f'{README}: the hero caption does not give the command `mia demo --end {end}`')
+    return p
+
 def footer_problems(text, footnote):
     p = []
     section = text.rsplit('\n## ', 1)[-1]
@@ -755,6 +810,7 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)
     p += alternatives_problems(text, read(root, ALTERNATIVES))
     p += growth_problems(text) + proof_problems(text, media_with_steps(root))
+    p += hero_link_problems(text, read(root, USE_CASE)) + pin_problems(text, hero_pin(root))
     p += footer_problems(text, footnote(root)) + link_problems(text, root)
     srcs = source_status.data_sources(root)
     p += status_source_problems(text, srcs) + connect_list_problems(text, srcs) + writes_source_problems(text, srcs)

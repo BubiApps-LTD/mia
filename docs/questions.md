@@ -1,15 +1,15 @@
 # What can I ask?
 
-> Last updated: 2026-12-23 — P25.05 · Source: the recorded sessions REC-0…REC-6 ([manifest](assets/media.json)), [core questions](product/core-questions.md)
+> Last updated: 2026-12-25 — P25.32 · Source: the recorded sessions REC-0…REC-6 ([manifest](assets/media.json)), [core questions](product/core-questions.md)
 
 The questions you answer today by opening several consoles and finishing the sum in a spreadsheet. Your agent pulls the rows it needs from MIA, joins them, does the math and says where each number came from. MIA computes no metric itself ([why](product/philosophy.md)).
 
-Each recording is a real Claude Code session on MIA's demo data (three fictional apps), shortened only where it waited. The answers on your own data depend on which sources you connect.
+Each recording is a real Claude Code session on MIA's demo data (three fictional apps), shortened only where it waited. The recordings ran on demo data pinned to end on 2026-09-30; a fresh demo ends the day before you load it, so its months and counts differ: to see the recorded numbers, have your agent load the demo with `end` set to 2026-09-30 (`mia demo --end 2026-09-30`). The answers on your own data depend on which sources you connect.
 
 | You ask | Your agent reads | Recorded answer |
 |---|---|---|
 | *Which of my apps earned the most last month?* | Subscription revenue per app, exchange rates | [REC-0: zero to first answer](assets/recordings/REC-0-dark.svg) |
-| *Why is one of my apps earning less than the others?* | Revenue and installs per app, trial starts per store, the store release and the pull request behind the drop | [REC-1: the short version](assets/recordings/REC-1-dark.svg) |
+| *Why is one of my apps earning less than the others?* | Revenue and installs per app, trial starts per store, the store release and the pull request behind the drop | [REC-1: the short version](use-cases/why-revenue-dropped.md#the-short-session-rec-1) |
 | *Did the last release cost me trials?* | Revenue, installs, trials, store releases, analytics by app version, the app's code | [REC-2: the full investigation](assets/recordings/REC-2-dark.svg), written up in [why revenue dropped](use-cases/why-revenue-dropped.md) |
 | *What did we decide last time?* | The project memory: the decision a past conversation saved | [REC-3: the next conversation](assets/recordings/REC-3-dark.svg) |
 | *Which campaign should I pause?* | Spend per campaign, installs, subscribers; it ends in a change you approve | [REC-4: proposal and review card](assets/recordings/REC-4-dark.svg) |

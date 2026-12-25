@@ -171,32 +171,107 @@ def memory_problems(claims, budget_constants):
     return p
 
 
-def use_case_problems(text, answer, steps=None):
-    """REC-2 in full: its recording, every line of the session block a recorded step, the answer quoted whole."""
+USE_CASE = 'docs/use-cases/why-revenue-dropped.md'
+SHORT = '## The short session (REC-1)'
+LONG = '## The longer investigation (REC-2)'
+DIFFER = '## Why the two sessions differ'
+MONTH_DAY = re.compile(r'\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}\b')
+
+
+def doc_claims_slug(heading):
+    """The GitHub anchor of a heading: lower case, punctuation other than `-` dropped, spaces to `-`."""
+    return re.sub(r'\s+', '-', re.sub(r'[^\w\s-]', '', heading.strip().lower()))
+
+
+def _unquote(text):
+    """A page as a quoted answer is matched against it: the `> ` quote marks gone, whitespace collapsed."""
+    return ' '.join(text.replace('\n> ', '\n').replace('\n>\n', '\n').split())
+
+
+def section(text, heading):
+    """The body of a `## ` section (its heading line given whole), up to the next `## ` heading; '' if absent."""
+    m = re.search(rf'^{re.escape(heading)}\n(.*?)(?=^## |\Z)', text, flags=re.M | re.S)
+    return m.group(1) if m else ''
+
+
+def pin_problems(rel, text, end):
+    """P25.32: the page says in one sentence that the recordings ran on a demo pinned to `end`, and how to get it."""
     p = []
-    m = re.search(r'^## The session\n.*?```text\n(.*?)```', text, flags=re.M | re.S)
+    sentence = next((s for s in re.split(r'(?<=[.!?])\s+', ' '.join(text.split())) if f'pinned to end on {end}' in s),
+                    None)
+    if sentence is None:
+        p.append(f'{rel}: no sentence says the demo data is pinned to end on {end}')
+    if f'`mia demo --end {end}`' not in text:
+        p.append(f'{rel}: does not give the command that pins the demo (`mia demo --end {end}`)')
+    return p
+
+
+def use_case_problems(text, answer, steps=None, rec1_answer=None, end=None):
+    """REC-1 and REC-2 in full: their recordings, every line of REC-2's session block a recorded step, both
+    answers quoted whole, the pinned demo end with its command, and why the two sessions differ (P25.32)."""
+    p = []
+    m = re.search(rf'^{re.escape(LONG)}\n.*?```text\n(.*?)```', text, flags=re.M | re.S)
     if steps is not None:
         recorded = {(s['kind'], s.get('text') or s.get('name', '') + ('  ' + s['args'] if s.get('args') else ''))
                     for s in steps}
         prefixes = {'you    ': 'prompt', 'agent  ': 'text', 'call   ': 'tool', '       ': 'result'}
         lines = m.group(1).splitlines() if m else []
         if len(lines) != len(steps) - 1:
-            p.append(f'docs/use-cases/why-revenue-dropped.md: the session block has {len(lines)} lines, REC-2 has '
+            p.append(f'{USE_CASE}: the session block has {len(lines)} lines, REC-2 has '
                      f'{len(steps) - 1} steps before the answer')
         for line in lines:
             kind = next((k for pre, k in prefixes.items() if line.startswith(pre)), None)
             if (kind, line[7:]) not in recorded:
-                p.append(f'docs/use-cases/why-revenue-dropped.md: not a recorded REC-2 step: {line[:60]!r}')
+                p.append(f'{USE_CASE}: not a recorded REC-2 step: {line[:60]!r}')
     if 'REC-2' not in text or 'recordings/REC-2' not in text:
-        p.append('docs/use-cases/why-revenue-dropped.md: must show REC-2 (its recording)')
-    if ' '.join(answer.split()) not in ' '.join(text.replace('\n> ', '\n').replace('\n>\n', '\n').split()):
-        p.append('docs/use-cases/why-revenue-dropped.md: REC-2\'s final answer is not quoted in full')
+        p.append(f'{USE_CASE}: must show REC-2 (its recording)')
+    if ' '.join(answer.split()) not in _unquote(text):
+        p.append(f'{USE_CASE}: REC-2\'s final answer is not quoted in full')
+    if rec1_answer is not None:
+        short = section(text, SHORT)
+        if not short:
+            p.append(f'{USE_CASE}: no section "{SHORT}"')
+        if 'recordings/REC-1' not in short:
+            p.append(f'{USE_CASE}: the REC-1 section must show REC-1 (its recording)')
+        if ' '.join(rec1_answer.split()) not in _unquote('\n' + short):
+            p.append(f'{USE_CASE}: REC-1\'s final answer is not quoted in full in its section')
+        if not m:
+            p.append(f'{USE_CASE}: no section "{LONG}" with REC-2\'s session block')
+    if end is not None:
+        p += pin_problems(USE_CASE, text, end)
+        differ = section(text, DIFFER)
+        if len(re.findall(r'^- ', differ, flags=re.M)) != 2:
+            p.append(f'{USE_CASE}: "{DIFFER}" must hold two bullets (revenue and Play releases)')
     return p
 
 
-def rec2_steps():
+def visible_numbers(hero):
+    """Every number a reader sees on the hero: digit runs (doc_claims.NUMBER) and month-day dates (`Aug 21`)."""
+    strings = [e[k] for e in hero.get('evidence', []) for k in ('label', 'value', 'value_phone') if e.get(k)]
+    strings += [hero[k] for k in ('finding', 'finding_note', 'close') if hero.get(k)]
+    out = []
+    for s in strings:
+        for n in MONTH_DAY.findall(s) + doc_claims.NUMBER.findall(MONTH_DAY.sub('', s)):
+            if n not in out:
+                out.append(n)
+    return out
+
+
+def hero_target():
+    """The page and the section the README hero links (its `<a href>` around the hero picture)."""
+    m = re.search(r'<a href="([^"]+)">\s*<picture>(?:(?!</picture>).)*?readme/hero-', read('README.md'), flags=re.S)
+    assert m, 'README.md: no <a href> around the hero picture'
+    page, _, anchor = m.group(1).partition('#')
+    return page, anchor
+
+
+def rec_json(rec):
     import json
-    return json.load(open(os.path.join(REPO, 'docs/assets/recordings/REC-2.json'), encoding='utf-8'))['steps']
+    return json.load(open(os.path.join(REPO, f'docs/assets/recordings/{rec}.json'), encoding='utf-8'))
+
+
+def rec2_steps():
+    return rec_json('REC-2')['steps']
 
 
 # --- the pages in the repo --------------------------------------------------------------------------------
@@ -236,8 +311,26 @@ def test_faq_quickstart_and_use_case():
     released = test_install_paths.released(REPO)
     problems = faq_problems(read('docs/faq.md')) + quickstart_problems(read('docs/quickstart.md'), version, released)
     steps = rec2_steps()
-    problems += use_case_problems(read('docs/use-cases/why-revenue-dropped.md'), steps[-1]['text'], steps)
+    rec1 = rec_json('REC-1')
+    problems += use_case_problems(read(USE_CASE), steps[-1]['text'], steps, rec1_answer=rec1['steps'][-1]['text'],
+                                  end=rec1['demo']['end'])
+    assert rec1['steps'][-1]['kind'] == 'text' and len(rec1['steps']) == 31, 'REC-1 steps[30] is its answer'
     assert not problems, problems
+
+
+def test_every_hero_number_is_on_the_page_it_links():
+    import json
+    hero = json.load(open(os.path.join(REPO, 'docs/assets/readme/hero.json'), encoding='utf-8'))
+    page, anchor = hero_target()
+    text = read(page)
+    heads = {doc_claims_slug(h): h for h in re.findall(r'^## (.+)$', text, flags=re.M)}
+    assert anchor in heads, f'{page} has no heading #{anchor}'
+    body = section(text, '## ' + heads[anchor])
+    numbers = visible_numbers(hero)
+    assert {'3,290', '1,127', 'Aug 21', '4.12.0', '212'} <= set(numbers), numbers
+    missing = [n for n in numbers if n not in body and not (re.fullmatch(r'[\d,.]+', n) and
+                                                             doc_claims._present(n, body))]
+    assert not missing, f'{page}#{anchor} lacks the hero numbers {missing}'
 
 
 def test_links_resolve():
@@ -248,7 +341,12 @@ def test_links_resolve():
 def test_questions_link_recordings():
     text = read('docs/questions.md')
     recs = set(re.findall(r'assets/recordings/(REC-\d)-', text))
+    # P25.32: REC-1 is linked through its section of the use-case page, which shows its recording
+    if 'use-cases/why-revenue-dropped.md#the-short-session-rec-1' in text:
+        recs.add('REC-1')
+    assert 'assets/recordings/REC-1-' not in text, 'docs/questions.md: link REC-1 to its use-case section'
     assert {f'REC-{n}' for n in range(7)} <= recs, f'docs/questions.md links recordings {sorted(recs)}'
+    assert not pin_problems('docs/questions.md', text, rec_json('REC-1')['demo']['end'])
 
 
 def test_no_forbidden_name():
@@ -322,12 +420,33 @@ def test_five_checker_catches_breaks():
 def test_use_case_checker_catches_breaks():
     steps = [{'kind': 'prompt', 't': 0, 'text': 'Why?'}, {'kind': 'tool', 'name': 'sql_query', 'args': 'sql: \"1\"'},
              {'kind': 'text', 'text': 'Because.'}]
-    good = ('REC-2 assets/recordings/REC-2-dark.svg\n## The session\n\n```text\nyou    Why?\n'
+    good = ('REC-2 assets/recordings/REC-2-dark.svg\n## The longer investigation (REC-2)\n\n```text\nyou    Why?\n'
             'call   sql_query  sql: \"1\"\n```\n\n> Because.\n')
     assert use_case_problems(good, 'Because.', steps) == []
     edited = good.replace('you    Why?', 'you    Why not?')
     assert any('not a recorded REC-2 step' in x for x in use_case_problems(edited, 'Because.', steps))
     assert any('not quoted in full' in x for x in use_case_problems(good, 'Because, and more.', steps))
+    # P25.32: REC-1's section with its answer, the pinned end with its command, two bullets on why they differ
+    full = ('Demo data pinned to end on 2026-09-30, so September is the newest month (`mia demo --end 2026-09-30`).\n'
+            '## The short session (REC-1)\n\n<img src="../assets/recordings/REC-1-light-static.svg">\n\n'
+            '> Short.\n>\n> **Two** lines.\n\n' + good + '\n## Why the two sessions differ\n\n- Revenue.\n- Play.\n')
+    rec1 = 'Short.\n**Two** lines.'
+    assert use_case_problems(full, 'Because.', steps, rec1_answer=rec1, end='2026-09-30') == []
+    found = use_case_problems(full.replace('**Two** lines', 'Two lines'), 'Because.', steps, rec1_answer=rec1)
+    assert any("REC-1's final answer is not quoted" in x for x in found), found
+    found = use_case_problems(full.replace('## The short session (REC-1)', '## Short'), 'Because.', steps,
+                              rec1_answer=rec1)
+    assert any('no section "## The short session (REC-1)"' in x for x in found), found
+    found = use_case_problems(full, 'Because.', steps, end='2026-08-31')
+    assert any('pinned to end on 2026-08-31' in x for x in found), found
+    assert any('mia demo --end 2026-08-31' in x for x in found), found
+    found = use_case_problems(full.replace('- Play.\n', ''), 'Because.', steps, end='2026-09-30')
+    assert any('two bullets' in x for x in found), found
+    # the hero's visible numbers: digit runs and month-day dates
+    hero = {'evidence': [{'label': 'Play revenue, EUR', 'value': '1,127 to 466'},
+                         {'label': 'Google Play release', 'value': '4.12.0, Aug 21'}],
+            'finding': 'The cause is PR #212', 'close': 'the data stops at the Oct 1 pull'}
+    assert visible_numbers(hero) == ['1,127', '466', 'Aug 21', '4.12.0', '212', 'Oct 1']
 
 
 def test_quickstart_checker_catches_breaks():

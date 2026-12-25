@@ -1,21 +1,50 @@
-# Why did revenue drop? A recorded investigation
+# Why did revenue drop? Two recorded investigations
 
-> Last updated: 2026-12-23 — P25.05 · Source: the recorded session REC-2 ([transcript](../assets/recordings/REC-2.json), [manifest](../assets/media.json))
+> Last updated: 2026-12-25 — P25.32 · Source: the recorded sessions REC-1 and REC-2 ([REC-1 transcript](../assets/recordings/REC-1.json), [REC-2 transcript](../assets/recordings/REC-2.json), [manifest](../assets/media.json))
 
-One question, asked once in Claude Code, answered from MIA's demo data: revenue, installs, trials, store releases, analytics and the app's code, joined by the agent. This is REC-2 in full. MIA served the rows with their provenance; every figure below was computed by the agent, not by MIA.
+One question, asked in Claude Code and answered from MIA's demo data: revenue, installs, trials, store releases, analytics and the app's code, joined by the agent. This page holds REC-1 and REC-2 in full. REC-1 is the short session the README picture comes from; REC-2 is the longer investigation of the same question. MIA served the rows with their provenance; every figure below was computed by the agent, not by MIA.
+
+## The short session (REC-1)
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../assets/recordings/REC-1-phone-dark-static.svg">
+  <source media="(max-width: 600px)" srcset="../assets/recordings/REC-1-phone-light-static.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/recordings/REC-1-dark-static.svg">
+  <img src="../assets/recordings/REC-1-light-static.svg" width="838" alt="Claude Code asks MIA why Saffron Ladder earns less than the other demo apps: tool calls over RevenueCat and store rows and the app's repository, each with its provenance line, then a six-line answer down to Google Play release 4.12.0 and PR #212.">
+</picture>
+
+<sub>The final frame of the recorded session. [Watch the session](../assets/recordings/REC-1-light.svg).</sub>
+
+The question, as asked:
+
+> Why is Saffron Ladder earning less than my other apps? Compare July with September 2026. Answer in at most six short lines, down to the release and the pull request behind it.
+
+The answer, as recorded:
+
+> Saffron Ladder's revenue fell 26%, from €3,290 in July to €2,446 in September. Cedar Ritual dropped 2% and Mossy Riddle 20%; nearly all of Saffron's loss is on Android.
+>
+> Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44). iOS slipped only 8% and kept about 60 trials a week.
+>
+> The Android drop began the week of Aug 17. That matches Play release **4.12.0**: 20% of users got it Aug 18 and everyone by Aug 21. iOS 4.12.0, live Aug 17, saw no drop.
+>
+> The cause is **PR #212**, "paywall: preselect the annual trial plan" (commit 3c5d1e4). It looks for the product ID `saffron_premium_annual` (`src/paywall/usePaywallPackages.ts:6`). On Play that ID is `saffron_premium_annual:annual-p1y`, so no plan gets selected.
+>
+> With no plan selected, tapping "Start free trial" does nothing (`src/paywall/PaywallScreen.tsx:22`). Android users have to pick a plan by hand first. 4.12.1 (Sep 10) didn't fix it, and the current code still has the bug.
+>
+> Caveats: the data stops at the Oct 1 pull. Amounts use ECB rates, with weekends taking Friday's rate. Events in currencies the ECB doesn't publish are left out. The link to #212 is inferred from timing and the code; I haven't reproduced it on a device.
+
+## The setup
+
+- **Client (both sessions):** Claude Code 2.1.354, model `claude-opus-5-5`, connected with the header helper (`docker exec mia agent-header`); no token was copied.
+- **Data:** MIA's demo data (three fictional apps), pinned to end on 2026-09-30, so September is the newest full month. A fresh demo ends the day before you load it, so its months and counts differ; to get this window, have your agent load the demo with `end` set to 2026-09-30 (`mia demo --end 2026-09-30`). Nothing in it is real.
+- **Human steps:** none in either session.
+
+## The longer investigation (REC-2)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/recordings/REC-2-dark.svg">
   <img src="../assets/recordings/REC-2-light.svg" width="838" alt="The full Saffron Ladder investigation: revenue, installs, trials, store releases, analytics and the code through MIA, ending on release 4.12.0 breaking the Android trial button.">
 </picture>
-
-## The setup
-
-- **Client:** Claude Code 2.1.354, model `claude-opus-5-5`, connected with the header helper (`docker exec mia agent-header`); no token was copied.
-- **Data:** MIA's demo data (three fictional apps), pinned so the newest full month is September. Nothing in it is real.
-- **Human steps:** none in this session.
-
-## The session
 
 Every line below is the recorded step, unedited: the question, the agent's notes, each MIA tool call with its arguments and each result as the recording keeps it (its provenance line). Waits are not shown.
 
@@ -76,7 +105,7 @@ call   sql_query  project: "prj-saffron-ladder", sql: "WITH fx AS (SELECT source
        provenance: core.fx_rates (pulled 2026-10-01T00:00Z), core.revenue_events (pulled 2026-10-01T00:00Z), 14 caveats
 ```
 
-## The answer, as recorded
+## The answer, as recorded (REC-2)
 
 > Saffron Ladder has two problems, and the second one is a bug you can fix.
 >
@@ -143,9 +172,16 @@ call   sql_query  project: "prj-saffron-ladder", sql: "WITH fx AS (SELECT source
 >
 > At July's pace, fixing this should recover about €800 a month in Android trial conversions, minus whatever slack the other ~€68 of drift accounts for. That estimate is mine, not a figure from MIA. It won't close the per-install gap with your other two apps; that needs separate work on pricing and how many trials convert.
 
+## Why the two sessions differ
+
+Both sessions ran on the same demo data, yet their figures differ. Each reason below was checked by running the recorded SQL of both transcripts on a demo loaded with `--end 2026-09-30`.
+
+- **Revenue.** REC-1's query divides each price by its currency's row in `core.fx_rates`. Those rates are quoted against the euro, so the table has no row for the euro itself, and every event paid in euros drops out of REC-1's sums. REC-2 adds the euro at rate `1.0`. That is why Saffron Ladder's July reads €3,290 in REC-1 and €4,210 in REC-2.
+- **Play releases.** REC-2 selects `hist.app_builds` rows by `coalesce(released_at, uploaded_at)`. The demo's Google Play rows have neither date, so REC-2 saw no Play release and said so. REC-1 selected by `valid_from` and found the Play rollout of 4.12.0: 20% of users on Aug 18, everyone by Aug 21.
+
 ## What MIA did and did not do
 
 - **Did:** served raw rows from each source through one SQL sandbox, the app's repository read-only, and a provenance line with every result.
-- **Did not:** compute any of the figures above, pick the cause or estimate the recovery. The agent wrote the SQL and the reasoning, so you can check both.
+- **Did not:** compute any of the figures above, pick the cause or estimate the recovery. The agent wrote the SQL and the reasoning in both sessions, so you can check them.
 
 More questions with recorded answers: [what can I ask?](../questions.md)

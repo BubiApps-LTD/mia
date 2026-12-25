@@ -143,6 +143,131 @@
    "note": "REC-2's client version and the figures of its final answer, computed by the agent"
   },
   {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "values": [
+    "26",
+    "3,290",
+    "2,446",
+    "2",
+    "20",
+    "59",
+    "1,127",
+    "466",
+    "69",
+    "141",
+    "44",
+    "8",
+    "60",
+    "17",
+    "4.12.0",
+    "18",
+    "21",
+    "212",
+    "4.12.1",
+    "10",
+    "1",
+    "2026"
+   ],
+   "source": "recording:REC-1",
+   "note": "P25.32: REC-1's question and answer, quoted in full in the page's REC-1 section, and the figures of 'Why the two sessions differ' that REC-1 states"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2026-09-30"
+   ],
+   "source": "file:docs/assets/recordings/REC-1.json:9",
+   "note": "P25.32: the demo end every recording is pinned to (REC-1's demo.end, the hero transcript)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(`mia demo --end 2026-09-30`)"
+   ],
+   "evidence": [
+    "\"--end\"",
+    "last day of the demo window, YYYY-MM-DD"
+   ],
+   "source": "file:backend/mia/cli.py:738-742",
+   "note": "P25.32: the command that pins the demo end (mia demo --end)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "have your agent load the demo with `end` set to"
+   ],
+   "evidence": [
+    "`setup_step(step, mode?, name?, aliases?, end?)`",
+    "unless `end` (`YYYY-MM-DD`, ASCII digits) pins it"
+   ],
+   "source": "file:docs/mcp/tools.md:483",
+   "note": "P25.32: the agent pins the demo end with setup_step's `end`"
+  },
+  {
+   "page": "docs/questions.md",
+   "values": [
+    "2026-09-30"
+   ],
+   "source": "file:docs/assets/recordings/REC-1.json:9",
+   "note": "P25.32: the demo end every recording is pinned to (REC-1's demo.end, the hero transcript)"
+  },
+  {
+   "page": "docs/questions.md",
+   "text": [
+    "(`mia demo --end 2026-09-30`)"
+   ],
+   "evidence": [
+    "\"--end\"",
+    "last day of the demo window, YYYY-MM-DD"
+   ],
+   "source": "file:backend/mia/cli.py:738-742",
+   "note": "P25.32: the command that pins the demo end (mia demo --end)"
+  },
+  {
+   "page": "docs/questions.md",
+   "text": [
+    "have your agent load the demo with `end` set to"
+   ],
+   "evidence": [
+    "`setup_step(step, mode?, name?, aliases?, end?)`",
+    "unless `end` (`YYYY-MM-DD`, ASCII digits) pins it"
+   ],
+   "source": "file:docs/mcp/tools.md:483",
+   "note": "P25.32: the agent pins the demo end with setup_step's `end`"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "values": [
+    "2026-09-30"
+   ],
+   "source": "file:docs/assets/recordings/REC-1.json:9",
+   "note": "P25.32: the demo end every recording is pinned to (REC-1's demo.end, the hero transcript)"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "text": [
+    "(`mia demo --end 2026-09-30`)"
+   ],
+   "evidence": [
+    "\"--end\"",
+    "last day of the demo window, YYYY-MM-DD"
+   ],
+   "source": "file:backend/mia/cli.py:738-742",
+   "note": "P25.32: the command that pins the demo end (mia demo --end)"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "text": [
+    "have your agent load the demo with `end` set to"
+   ],
+   "evidence": [
+    "`setup_step(step, mode?, name?, aliases?, end?)`",
+    "unless `end` (`YYYY-MM-DD`, ASCII digits) pins it"
+   ],
+   "source": "file:docs/mcp/tools.md:483",
+   "note": "P25.32: the agent pins the demo end with setup_step's `end`"
+  },
+  {
    "page": "docs/faq.md",
    "values": [
     "13"

@@ -9,7 +9,7 @@
 
 **Talk to your app data.** MIA is an open-source, self-hosted MCP server for mobile apps. It keeps your ads, subscriptions, store, analytics and code data in one place on your own machine, with a memory for each project, and serves it to the AI agent you already use.
 
-<a href="docs/use-cases/why-revenue-dropped.md">
+<a href="docs/use-cases/why-revenue-dropped.md#the-short-session-rec-1">
   <picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark-static.svg">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/hero-light-static.svg">
@@ -20,19 +20,19 @@
   </picture>
 </a>
 
-<sub>A recorded session on fictional demo apps with a planted cause, so you can check the answer. MIA serves the rows; your agent does the math. [The full session](docs/use-cases/why-revenue-dropped.md).</sub>
+<sub>A recorded Claude Code session on fictional demo apps with a planted cause, so you can check the answer: [the short session](docs/use-cases/why-revenue-dropped.md#the-short-session-rec-1) this picture comes from, and [the longer investigation](docs/use-cases/why-revenue-dropped.md#the-longer-investigation-rec-2) of the same question. Both ran on demo data pinned to end on 2026-09-30; a fresh demo ends the day before you load it, so its months and counts differ: to see these numbers, have your agent load the demo with `end` set to 2026-09-30 (`mia demo --end 2026-09-30`). MIA serves the rows; your agent does the math.</sub>
 
 **Status: pre-release.** No release image yet; you build MIA from source. 12 of 16 sources can be connected today: 7 checked on a real account, 5 only against the vendors' API documentation. Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are built but cannot be connected yet: this version has no scheduled sync for them. No change has been sent to a real ad account yet.
 
 ## Who is it for?
 
-Mobile developers and small studios, from one app to a few dozen, who already work with an AI agent over MCP (Claude Code and Codex CLI are tested; others in step 2) and still open several consoles to answer one question. In a studio, the growth lead can ask from claude.ai or ChatGPT in a browser once a developer puts MIA on HTTPS and gives them a read-only token ([ask without a terminal](docs/quickstart.md#ask-without-a-terminal)).
+Mobile developers and small studios who already work with an AI agent over MCP (Claude Code and Codex CLI are tested; others in step 2) and still open several consoles to answer one question. In a studio, the growth lead can ask from claude.ai or ChatGPT in a browser once a developer puts MIA on HTTPS and gives them a read-only token ([ask without a terminal](docs/quickstart.md#ask-without-a-terminal)).
 
 **Not for you if** you want dashboards or a daily KPI email without an agent (MIA computes no metric), you will not run any machine, you want an agent to run campaigns on its own, you already have a warehouse with a semantic layer, you need team roles or SSO, or your company cannot use AGPL software.
 
 ## What can I ask?
 
-Questions that cross sources. Your agent pulls the rows from MIA, joins them, does the math and cites each number's source. **MIA does not compute metrics**: values a source computed itself, such as an MMP's LTV, are kept and labelled as the vendor's.
+Your agent pulls the rows from MIA, joins them, does the math and cites each number's source. **MIA does not compute metrics**: values a source computed itself, such as an MMP's LTV, are kept and labelled as the vendor's.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/recordings/REC-6-light-static.svg">
@@ -56,7 +56,7 @@ Each source needs its own credential from its console: an API key, a service acc
 
 ### 1. Start MIA
 
-**Build from source (today).** No release image is published yet, so you build it. There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
+**Build from source (today).** There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
 
 ```bash
 git clone https://github.com/BubiApps-LTD/mia.git && cd mia
@@ -68,7 +68,7 @@ docker run -d --name mia --restart unless-stopped \
 docker logs mia
 ```
 
-`docker logs mia` prints the panel address and the lines for your agent; if they are not there yet, run it again. Port 8790 taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`. The printed lines then name your port.
+`docker logs mia` prints the panel address and the lines for your agent. Port 8790 taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`.
 
 Back up the key apart from the data (step 3's admin page also offers it as a download); without it, saved keys cannot be opened ([secrets](docs/security/secrets.md)):
 
@@ -156,7 +156,7 @@ How it is enforced: [approval engine](docs/writes/approval-engine.md) · [guardr
 
 ## Does it remember what we found?
 
-Yes. Each project has a Markdown memory your agent writes and reads: what the app is for, data quirks, conventions and dated decisions. The next conversation starts with a short brief. Notes hold findings, not figures; every edit is a revision you can compare and revert; memory exports as an Obsidian vault. [Project memory](docs/memory.md).
+Yes. Each project has a Markdown memory your agent writes and reads: what the app is for, data quirks, conventions and dated decisions. The next conversation starts with a short brief. Notes hold findings, not figures; every edit is a revision you can compare and revert. [Project memory](docs/memory.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/memory-dark.svg">
@@ -179,9 +179,9 @@ Yes. Each project has a Markdown memory your agent writes and reads: what the ap
 
 Checked on a real account: RevenueCat, App Store Connect, Google Play, GA4 (Firebase Analytics), Google Ads, Apple Ads, AppLovin MAX.
 
-Docs-verified (built against each vendor's API documentation, not yet run on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery). Of these, Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are not connectable yet.
+Docs-verified (not yet run on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery). Of these, Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are not connectable yet.
 
-Plus ECB exchange rates and your GitHub repositories, read-only: tree, search, files and commit log. Setup and limits per source: [source catalog](docs/connectors/README.md).
+Plus ECB exchange rates and your GitHub repositories, read-only. Setup and limits per source: [source catalog](docs/connectors/README.md).
 
 ## How does it work?
 
@@ -191,7 +191,7 @@ Plus ECB exchange rates and your GitHub repositories, read-only: tree, search, f
 </picture>
 
 - **MIA collects.** Each source is pulled on its schedule; every pull is kept as a write-once file, and a versioned DuckDB + Parquet store keeps the history, so "as it was last Tuesday" is one query. Apps, subscriptions and campaigns are linked only by IDs the sources report.
-- **Your agent analyzes.** One MCP server gives it read-only SQL in a sandbox, a table catalog, your repositories and the project memory. Every result names its tables and when each source was last pulled.
+- **Your agent analyzes.** One MCP server gives it read-only SQL in a sandbox, a table catalog, your repositories and the project memory. Every result names its tables and their last pull.
 - **You decide.** Nothing changes in an ad account until you approve it.
 
 Details: [architecture](docs/architecture/overview.md) · [storage](docs/data/storage.md) · [MCP tools](docs/mcp/tools.md).
