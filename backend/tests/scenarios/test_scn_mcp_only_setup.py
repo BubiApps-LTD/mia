@@ -12,7 +12,8 @@ for it. The human only completes MIA's single-use pages in ``HumanBrowser``:
 4. ``setup_step(mode=connect)``, ``setup_step(first_project)``, ``app_add`` with an App Store link.
 5. ``sources_catalog``, ``connection_create(source=revenuecat)``: the browser types the fake key on the
    credential page; the outcome is ``saved_and_tested``.
-6. ``connection_test``, ``connection_discover``, ``bindings_set(add)``.
+6. ``connection_test``, ``connection_discover``: the project-only key's passed test already bound the part it
+   reaches to the project (P24.30), so ``bindings_set(add)`` changes nothing and answers the binding.
 7. ``mcp_token_create``: the browser confirms the scopes on the reveal page and reads the token; the test
    configures a second ``McpAgent`` with it (as a person sets it in the client configuration, never in chat).
    ``setup_step(complete)``; the bootstrap token now gets 401.
@@ -167,11 +168,13 @@ def test_scn_mcp_only_setup(site: dict[str, Any], caplog: pytest.LogCaptureFixtu
     connection = created["connection_id"]
     assert any("/connect/" in u for u in browser.opened)
 
-    # 6. test, discover the RevenueCat project and bind it to the MIA project
+    # 6. test and discover: the passed test bound the RevenueCat project the key reaches to its owner, the
+    # MIA project (P24.30); an agent that still marks it, as before P24.30, gets the binding and no error
     tested = _ok(agent.call("connection_test", {"project": project, "connection": connection}))
     assert tested["ok"] is True, tested
     found = _ok(agent.call("connection_discover", {"project": project, "connection": connection}))
     [part] = [p for p in found["parts"] if p["selector_value"] == RC_PROJECT]
+    assert part["project_id"] == project, part
     bound = _ok(
         agent.call(
             "bindings_set",
@@ -184,7 +187,10 @@ def test_scn_mcp_only_setup(site: dict[str, Any], caplog: pytest.LogCaptureFixtu
             },
         )
     )
-    assert bound["changed"] is True, bound
+    assert bound["changed"] is False, bound
+    assert bound["bindings"] == [
+        {"selector_type": part["selector_type"], "selector_value": RC_PROJECT, "method": "auto"}
+    ], bound
 
     # 7. a new agent token, shown once on the reveal page; the human puts it in the client configuration
     made = _ok(
