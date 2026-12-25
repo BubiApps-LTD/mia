@@ -217,8 +217,9 @@ def tools_markdown(tools: Sequence[Tool]) -> str:
         "",
         "`tools/list` shows only the tools your token's scopes can call (ADR-0065); this guide lists every "
         "tool. A call outside your list is refused with the scope it needs. For wider access, ask the human "
-        "for a token with that scope: the Agents page of MIA's panel, or `mcp_token_create` from an agent "
-        "that holds `admin`.",
+        "for a token with that scope on the Agents page of MIA's panel. `mcp_token_create` mints only "
+        "scopes the calling token already holds, so it never widens access, and `propose` comes only from "
+        "the Agents page (U-02).",
         "",
         "## Tools",
         "",

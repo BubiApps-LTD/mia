@@ -267,3 +267,16 @@ async def test_setup_guide_marks_app_and_source_as_agent_steps(app_client: TestC
         ln.startswith("- [x] `project`: Create project. Done by tool `project_create`") for ln in finish
     )
     assert "only a copy to keep" in "\n".join(_section(setup, "Wizard steps"))
+
+
+async def test_tools_guide_says_token_create_never_widens_and_propose_comes_from_the_agents_page(
+    app_client: TestClient,
+) -> None:
+    """P25.38: ``mcp_token_create`` refuses any scope the calling token lacks (S-03), so the tools guide must
+    not send an agent there for wider access; wider access, ``propose`` included, comes from the human on
+    the Agents page of MIA's panel."""
+    guide = await _read(app_client, ALL, TOOLS_GUIDE_URI)
+    intro = " ".join(guide.split("## Tools")[0].split())
+    assert "from an agent that holds `admin`" not in intro
+    assert "`mcp_token_create` mints only scopes the calling token already holds" in intro
+    assert "`propose` comes only from the Agents page" in intro
