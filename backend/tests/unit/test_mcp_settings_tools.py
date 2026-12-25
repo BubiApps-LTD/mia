@@ -105,9 +105,10 @@ async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> No
     # P24.41: the same outbound list as the panel's System & security card
     assert [row["source"] for row in got["outbound"]] == ["ecb_fx", "update_check"]
     assert got["outbound"][1]["hosts"] == ["api.github.com"]
-    # P24.55: every Off row says why, the same reason as the panel
+    # P24.55: every Off row says why, the same reason as the panel. P24.85: with no real source the built-in
+    # ECB pull waits for the first one, whether or not its connection exists (this app adds none)
     assert [(r["on"], r["off_reason"]) for r in got["outbound"]] == [
-        (False, "not_added"),
+        (False, "no_source_yet"),
         (False, "switched_off"),
     ]
     assert got["security"]["master_key"]["rotate_command"].startswith("docker exec mia mia rotate-key")
