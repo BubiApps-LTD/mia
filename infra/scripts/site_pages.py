@@ -5,7 +5,8 @@
 1. site/src/content/docs/compare.md: docs/alternatives.md as a site page; a link that leaves the docs tree
    (research, the approval engine, memory, the FAQ of the repository) points to the file on GitHub.
 2. site/public/llms.txt (served as https://getmia.dev/llms.txt): the llmstxt.org index, from the front matter of
-   the site pages it lists and the category and verification line of every generated source guide.
+   the site pages it lists and the category and verification line of every generated source guide (and, P25.23,
+   "not connectable yet" for a guide that carries the not-syncing note: no scheduled sync in this version).
 3. site/public/media/: byte-equal copies of manifest files (the README hero, the 15 s loop and its poster),
    named by the `site` map ({copy: canonical file}) of their docs/assets/media.json entry. A canonical file that
    is a git-ignored render (the entry's `renders`) and is not built here is not compared; every other copy must
@@ -58,6 +59,9 @@ VERIFIED = {'real account': 'checked on a real account',
             'docs-verified': "checked against the vendor's API documentation, not yet on a real account"}
 
 
+NOT_SYNCING = ':::caution[Not syncing in this version]'  # the note of a guide the panel cannot connect (P25.23)
+
+
 def _read(root, rel):
     with open(os.path.join(root, rel), encoding='utf-8') as f:
         return f.read()
@@ -97,6 +101,8 @@ def _source_lines(root):
         cat = re.search(r'\*\*Category:\*\* ([^·\n]+?) ·', text)
         ver = re.search(r'\*\*Verified:\*\* ([^·\n]+?)\s*$', text, re.M)
         parts = [cat.group(1).strip() if cat else None, VERIFIED.get(ver.group(1).strip()) if ver else None]
+        if NOT_SYNCING in text:
+            parts.append('not connectable yet: no scheduled sync in this version')
         lines.append(f'- [{fm["title"]}]({page_url("sources/" + f)}): ' + '; '.join(p for p in parts if p))
     return lines
 

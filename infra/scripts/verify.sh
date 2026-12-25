@@ -211,8 +211,9 @@ case "$mode" in
     # P25.01 (ADR-0061): README and landing media, their generators, the brand tokens, the panel and the demo.
     changed_has '^(docs/assets/|README\.md|site/src/content/docs/index\.mdx|site/(public/)?recordings/|infra/scripts/(session_recording|readme_hero|readme_figures|video|media|brand_build|forbidden_names)\.py|infra/scripts/forbidden-names|panel/src/|backend/mia/demo/)' \
       && run "media:check" $G media:check
-    # P25.06 (ADR-0061 G-TRUTH): the README, its claims file and the sources its rules count or read.
-    changed_has '^(README\.md|CHANGELOG\.md|docs/assets/(readme-claims|media)\.json|docs/assets/brand/trademarks\.md|docs/assets/recordings/REC-[0-9]+\.json|docs/mcp/tool-schemas\.md|docs/research/public-readiness-2026-12/readme-draft\.md|backend/pyproject\.toml|backend/mia/memory/budget\.py|backend/mia/connectors/(registry\.py|[^/]+/connector\.yaml)|infra/scripts/(readme_truth|doc_claims|test_install_paths)\.py)' \
+    # P25.06 (ADR-0061 G-TRUTH): the README, its claims file and the sources its rules count or read; P25.23: the
+    # pages that say which sources connect today, the `schedulable` mark of a connector module, the soon flags.
+    changed_has '^(README\.md|CHANGELOG\.md|docs/assets/(readme-claims|media)\.json|docs/assets/brand/trademarks\.md|docs/assets/recordings/REC-[0-9]+\.json|docs/assets/readme/hero\.json|docs/mcp/tool-schemas\.md|docs/research/public-readiness-2026-12/readme-draft\.md|docs/connectors/|docs/(quickstart|questions|faq|alternatives)\.md|docs/product/launch-kit\.md|site/src/content/docs/|site/src/data/source-grid\.json|site/public/llms\.txt|backend/pyproject\.toml|backend/mia/memory/budget\.py|backend/mia/connectors/(registry\.py|[^/]+/[^/]+\.(py|yaml))|infra/scripts/(readme_truth|doc_claims|source_status|test_install_paths)\.py)' \
       && run "readme:truth" $G readme:truth
     # P22 root cause: a test or fixture that spells a demo app name passed K1 (the task's own tests only) and turned
     # K2 red; a change under the name guard's caller roots, or to the name constants, runs that guard in K1.

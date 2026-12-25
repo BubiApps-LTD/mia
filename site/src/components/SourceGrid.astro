@@ -7,6 +7,8 @@
 // and every source in text mode, is a text tile with the product name in MIA's type. App Store Connect and
 // Apple Ads have no file, so they are always text tiles. src/data/source-grid.json lists the sources and
 // mirrors the panel registry's files (test_brand.py). site:check checks the built tiles against the flag.
+// P25.23: a source flagged `soon` (built, but it cannot be connected in this version: no scheduled sync) carries
+// data-soon and a "soon" tag; readme:truth holds the flags equal to the registry.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import FLAG from "../data/source-marks.json";
@@ -23,10 +25,11 @@ function markSrc(file: string): string {
 
 const categories = GRID.categories.map((category) => ({
   title: category.title,
-  sources: category.sources.map((source: { id: string; name: string; file?: string }) => ({
+  sources: category.sources.map((source: { id: string; name: string; file?: string; soon?: boolean }) => ({
     id: source.id,
     name: source.name,
     src: logos && source.file ? markSrc(source.file) : undefined,
+    soon: source.soon === true,
   })),
 }));
 ---
@@ -39,13 +42,15 @@ const categories = GRID.categories.map((category) => ({
         <ul class="mia-source-list">
           {category.sources.map((source) =>
             source.src ? (
-              <li class="mia-source" data-source={source.id} data-tile="logo" title={source.name}>
+              <li class="mia-source" data-source={source.id} data-tile="logo" data-soon={source.soon ? "true" : undefined} title={source.name}>
                 <img class="mia-source-logo" src={source.src} alt="" width="32" height="32" />
                 <span class="mia-source-name">{source.name}</span>
+                {source.soon && <span class="mia-source-soon">soon</span>}
               </li>
             ) : (
-              <li class="mia-source" data-source={source.id} data-tile="text" title={source.name}>
+              <li class="mia-source" data-source={source.id} data-tile="text" data-soon={source.soon ? "true" : undefined} title={source.name}>
                 <span class="mia-source-name">{source.name}</span>
+                {source.soon && <span class="mia-source-soon">soon</span>}
               </li>
             ),
           )}
@@ -53,7 +58,7 @@ const categories = GRID.categories.map((category) => ({
       </section>
     ))
   }
-  <p class="mia-source-note">Logos are trademarks of their owners and show compatibility only.</p>
+  <p class="mia-source-note">Soon: built, but not connectable in this version (no scheduled sync yet). Logos are trademarks of their owners and show compatibility only.</p>
 </div>
 
 <style>
@@ -97,6 +102,12 @@ const categories = GRID.categories.map((category) => ({
   .mia-source-name {
     font-size: var(--sl-text-sm);
     font-weight: 600;
+  }
+  .mia-source-soon {
+    margin-left: auto;
+    font-size: var(--sl-text-xs);
+    font-style: italic;
+    color: var(--mia-brass-text);
   }
   .mia-source-note {
     margin-top: 0.75rem;

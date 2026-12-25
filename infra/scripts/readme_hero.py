@@ -354,7 +354,8 @@ def pulse(doc, eid, d, length, start, dur=PULSE, dash=34):
 
 def source_state(cfg, pid):
     """How the hero draws a source: 'read' (framed, lit, pulses), 'feed' (a line into MIA) or 'soon' (a small
-    'soon' tag, no feed line, no pulse). hero.json `soon_ids` is empty here; P25.23 fills it."""
+    'soon' tag, no feed line, no pulse). hero.json `soon_ids` are the sources that cannot be connected in this
+    version (P25.23; readme:truth holds them equal to infra/scripts/source_status.py)."""
     soon = cfg['copy'].get('soon_ids', [])
     if pid in cfg['read_ids']:
         if pid in soon:
@@ -489,9 +490,11 @@ def group_label(title):
 
 def describe(cfg):
     c = cfg['copy']
-    names = ', '.join(n for _, ss in sources(cfg) for _, n in ss)
+    names = ', '.join(n for _, ss in sources(cfg) for i, n in ss if source_state(cfg, i) != 'soon')
+    later = ', '.join(n for _, ss in sources(cfg) for i, n in ss if source_state(cfg, i) == 'soon')
+    soon = f' ({later}: soon, not connectable in this version)' if later else ''
     ev = '; '.join(f'{e["label"]}: {e["value"]}' for e in c['evidence'])
-    return (f'Data sources ({names}) feed MIA on your server, with {" and ".join(c["builtins"])}. One MCP channel '
+    return (f'Data sources ({names}) feed MIA on your server{soon}, with {" and ".join(c["builtins"])}. One MCP channel '
             f'leads to your agent ({c["agent"]}). Asked "{c["question"]}", it read {ev}. {c["finding"]} '
             f'{c["close"]}.')
 

@@ -10,23 +10,23 @@ Not to be confused with other projects named MIA: here MIA means Mobile Intellig
 - [Remote access](https://getmia.dev/remote-access/): put HTTPS in front of MIA for claude.ai, ChatGPT and other remote agents
 
 ## Sources
-- [Adapty](https://getmia.dev/sources/adapty/): Revenue; checked against the vendor's API documentation, not yet on a real account
+- [Adapty](https://getmia.dev/sources/adapty/): Revenue; checked against the vendor's API documentation, not yet on a real account; not connectable yet: no scheduled sync in this version
 - [Adjust](https://getmia.dev/sources/adjust/): Attribution (MMP); checked against the vendor's API documentation, not yet on a real account
 - [AdMob](https://getmia.dev/sources/admob/): Ad revenue; checked against the vendor's API documentation, not yet on a real account
 - [App Store Connect](https://getmia.dev/sources/app-store-connect/): Stores; checked on a real account
 - [Apple Ads](https://getmia.dev/sources/apple-ads/): Ads; checked on a real account
 - [AppLovin MAX](https://getmia.dev/sources/applovin-max/): Ad revenue; checked on a real account
 - [AppsFlyer](https://getmia.dev/sources/appsflyer/): Attribution (MMP); checked against the vendor's API documentation, not yet on a real account
-- [Firebase raw events (BigQuery)](https://getmia.dev/sources/bigquery-bridge/): Analytics; checked against the vendor's API documentation, not yet on a real account
+- [Firebase raw events (BigQuery)](https://getmia.dev/sources/bigquery-bridge/): Analytics; checked against the vendor's API documentation, not yet on a real account; not connectable yet: no scheduled sync in this version
 - [ECB exchange rates](https://getmia.dev/sources/ecb-fx/): Reference data; checked on a real account
 - [GA4 (Firebase Analytics)](https://getmia.dev/sources/ga4/): Analytics; checked on a real account
 - [Google Ads](https://getmia.dev/sources/google-ads/): Ads; checked on a real account
 - [Google Play](https://getmia.dev/sources/google-play/): Stores; checked on a real account
-- [Meta Ads](https://getmia.dev/sources/meta-ads/): Ads; checked against the vendor's API documentation, not yet on a real account
+- [Meta Ads](https://getmia.dev/sources/meta-ads/): Ads; checked against the vendor's API documentation, not yet on a real account; not connectable yet: no scheduled sync in this version
 - [RevenueCat](https://getmia.dev/sources/revenuecat/): Revenue; checked on a real account
 - [Superwall](https://getmia.dev/sources/superwall/): Revenue; checked against the vendor's API documentation, not yet on a real account
 - [Tenjin](https://getmia.dev/sources/tenjin/): Attribution (MMP); checked against the vendor's API documentation, not yet on a real account
-- [TikTok Ads](https://getmia.dev/sources/tiktok-ads/): Ads; checked against the vendor's API documentation, not yet on a real account
+- [TikTok Ads](https://getmia.dev/sources/tiktok-ads/): Ads; checked against the vendor's API documentation, not yet on a real account; not connectable yet: no scheduled sync in this version
 
 ## MCP reference
 - [MCP tool reference](https://getmia.dev/reference/mcp-tools/): every MIA MCP tool with its arguments and result schema

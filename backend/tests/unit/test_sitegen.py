@@ -88,6 +88,31 @@ def test_every_shipped_source_has_a_guide_with_its_fields_and_hosts(pages: dict[
     assert len([p for p in pages if p.startswith("sources/")]) == len(CONNECTORS) + 1
 
 
+def test_a_source_that_cannot_be_connected_yet_says_so(pages: dict[str, str]) -> None:
+    """P25.23: a connector marked ``schedulable = False`` (P14.08) says on its guide and in the index that it
+    cannot be connected in this version; the index names only the ad platforms you can connect as writable."""
+    from mia.connectors.base.card import syncs_on_schedule
+
+    index = pages["sources/index.md"]
+    blocked = []
+    for factory in CONNECTORS:
+        connector = factory()
+        spec = connector.spec  # type: ignore[attr-defined]
+        page = pages[f"sources/{spec.id.replace('_', '-')}.md"]
+        row = next(line for line in index.splitlines() if f"(/sources/{spec.id.replace('_', '-')}/)" in line)
+        if syncs_on_schedule(connector):
+            assert ":::caution[Not syncing in this version]" not in page, spec.id
+            assert sitegen.NOT_YET not in row, spec.id
+        else:
+            blocked.append(spec.display_name)
+            assert ":::caution[Not syncing in this version]" in page, spec.id
+            assert f"]({'/sources/' + spec.id.replace('_', '-') + '/'}) {sitegen.NOT_YET} |" in row, row
+            assert "Connect it on the" not in page, spec.id
+    assert sorted(blocked) == ["Adapty", "Firebase raw events (BigQuery)", "Meta Ads", "TikTok Ads"]
+    assert "the four ad platforms" not in index
+    assert "(Google Ads, Apple Ads)" in index
+
+
 def test_client_page_uses_the_panel_snippets_with_a_placeholder_only(pages: dict[str, str]) -> None:
     page = pages["connect-agents.md"]
     for snippet in client_snippets("http://127.0.0.1:8790/mcp", sitegen.PLACEHOLDER_TOKEN).values():

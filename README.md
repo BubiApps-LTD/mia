@@ -22,7 +22,7 @@
 
 <sub>A recorded session on fictional demo apps with a planted cause, so you can check the answer. MIA serves the rows; your agent does the math. [The full session](docs/use-cases/why-revenue-dropped.md).</sub>
 
-**Status: pre-release.** No release image is published yet, so today you build MIA from source. 7 of 16 sources are checked on a real account, the other 9 only against the vendors' API documentation. No change has been sent to a real ad account yet.
+**Status: pre-release.** No release image is published yet, so today you build MIA from source. 12 of 16 sources can be connected today: 7 checked on a real account, 5 only against the vendors' API documentation. Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are built but cannot be connected yet: this version has no scheduled sync for them. No change has been sent to a real ad account yet.
 
 ## Who is it for?
 
@@ -134,7 +134,7 @@ Use `mia-demo` in place of `mia` in the helper line, then tell your agent *"Set 
 
 ## Can my agent change my ads?
 
-Only after you approve that one change. Your agent can propose a pause, a budget, a bid, keywords or countries on Google Ads, Meta Ads, Apple Ads or TikTok Ads. MIA checks it against your guardrails and shows it on its own review page. After you approve with your password, MIA re-reads the campaign, sends the change only if nothing moved in between, and reads the result back. No MCP tool can approve, and writes stay off until you turn them on.
+Only after you approve that one change. Your agent can propose a pause, a budget, a bid, keywords or countries on Google Ads or Apple Ads, the ad platforms you can connect today. The demo also shows Meta Ads and TikTok Ads, on a sandbox where nothing is sent. MIA checks it against your guardrails and shows it on its own review page. After you approve with your password, MIA re-reads the campaign, sends the change only if nothing moved in between, and reads the result back. No MCP tool can approve, and writes stay off until you turn them on.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/recordings/REC-4-light-static.svg">
@@ -160,16 +160,16 @@ Yes. Each project has a memory in Markdown that your agent writes and reads: wha
   <img src="docs/assets/readme/sources.svg" width="400" alt="The sources MIA reads, grouped as ads, revenue, stores, analytics, ad revenue and attribution; ECB exchange rates are built in.">
 </picture>
 
-- **Ads:** Google Ads, Meta Ads, Apple Ads, TikTok Ads
-- **Revenue:** RevenueCat, Adapty, Superwall
+- **Ads:** Google Ads, Meta Ads (not yet: no scheduled sync in this version), Apple Ads, TikTok Ads (not yet: no scheduled sync in this version)
+- **Revenue:** RevenueCat, Adapty (not yet: no scheduled sync in this version), Superwall
 - **Stores:** App Store Connect, Google Play
-- **Analytics:** GA4 (Firebase Analytics), Firebase raw events (BigQuery)
+- **Analytics:** GA4 (Firebase Analytics), Firebase raw events (BigQuery) (not yet: no scheduled sync in this version)
 - **Ad revenue:** AdMob, AppLovin MAX
 - **Attribution (MMPs):** AppsFlyer, Adjust, Tenjin
 
 Checked on a real account: RevenueCat, App Store Connect, Google Play, GA4 (Firebase Analytics), Google Ads, Apple Ads, AppLovin MAX.
 
-Docs-verified (built against each vendor's API documentation, not yet run on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery).
+Docs-verified (built against each vendor's API documentation, not yet run on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery). Of these, Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are not connectable yet.
 
 Plus ECB exchange rates for currency conversion, and your GitHub repositories, read-only: file tree, search, file contents and commit log. Setup and limits per source: [source catalog](docs/connectors/README.md).
 

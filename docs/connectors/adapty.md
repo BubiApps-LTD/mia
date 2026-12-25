@@ -1,6 +1,8 @@
 # C-02 Adapty
 
-> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-25 — P25.23 (not connectable yet); 2026-11-27 — P11.56 · Source: blueprint §10.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+> **Not connectable yet (P14.08):** MIA ships this connector, but this version has no scheduled sync for it, so Adapty cannot be connected yet: the panel shows its card as "Not syncing in this version" and refuses its key. The rest of this page describes the connector as built.
 
 - **Main path:** Daily (04:00 UTC) CSV export to the user's S3 or GCS bucket. Events of the previous UTC day + a separate paywall visits table.
   - Columns: `profile_id`, `customer_user_id`, `event_type`, `event_datetime`, transaction IDs, revenue/proceeds/net/tax in USD and local currency, `attribution_*`, paywall and A/B fields, IDFA/IDFV.

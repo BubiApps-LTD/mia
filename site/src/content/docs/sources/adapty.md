@@ -9,11 +9,13 @@ sidebar:
 
 **Category:** Revenue · **Connected per:** project · **API version:** `v1` · **Credential type:** `api_key` · **Verified:** docs-verified
 
+:::caution[Not syncing in this version]
+MIA ships this connector, but this version has no scheduled sync for it, so it cannot be connected yet: the panel shows its card as not syncing and refuses to save its key. The fields and steps below are what the card will ask for once it syncs.
+:::
+
 :::note[Docs-verified]
 This connector was verified against the official API documentation, not yet on a real account. If your account answers differently, open a connector report issue with the `mia dev live-check` output and the redacted response shape (never a credential).
 :::
-
-Connect it on the Adapty card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
 
 ## Credential fields
 

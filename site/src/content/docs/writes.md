@@ -3,7 +3,7 @@ title: Write actions and guardrails
 description: How an agent proposes ad changes and how MIA applies only what you approve.
 ---
 
-Your agent can **propose** changes on Google Ads, Meta Ads, Apple Ads and TikTok Ads. MIA applies a change only after **you approve that action in the panel**. There is no approve or execute tool in MCP, so no agent can apply a change by itself.
+Your agent can **propose** changes on Google Ads and Apple Ads, the ad platforms you can connect today. Meta Ads and TikTok Ads are built but cannot be connected yet (no scheduled sync in this version); the demo shows them on a sandbox where nothing is sent. MIA applies a change only after **you approve that action in the panel**. There is no approve or execute tool in MCP, so no agent can apply a change by itself.
 
 ## The flow
 
@@ -14,7 +14,7 @@ Your agent can **propose** changes on Google Ads, Meta Ads, Apple Ads and TikTok
 
 ## What can be proposed
 
-| Action | Google Ads | Meta Ads | Apple Ads | TikTok Ads |
+| Action | Google Ads | Meta Ads (not connectable yet) | Apple Ads | TikTok Ads (not connectable yet) |
 |---|---|---|---|---|
 | `set_status` (pause/start) | Campaign, ad group, ad | Campaign, ad set, ad | Campaign, ad group, keyword | Campaign, ad group, ad |
 | `set_daily_budget` | Campaign budget | Campaign or ad set | Campaign | Campaign or ad group (by CBO) |

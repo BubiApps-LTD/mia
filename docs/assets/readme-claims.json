@@ -2,6 +2,23 @@
  "format": "mia-claims",
  "version": 1,
  "_doc": "P25.05, README.md since P25.06, docs/product/launch-kit.md since P25.09 (readme:truth, infra/scripts/readme_truth.py): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page.",
+ "source_lists": {
+  "_doc": "P25.23 (readme:truth): the pages that say which sources can be connected in this version. The lists come from the registry and the `schedulable = False` mark (infra/scripts/source_status.py, the mark backend/mia/connectors/base/card.py syncs_on_schedule reads); every line of these pages that names a source that cannot be connected yet must say so on that line, and the docs/connectors page of each such source says so before its first section. The counts are claims of the count kinds sources-connectable, sources-connectable-account, sources-connectable-docs and sources-not-connectable.",
+  "pages": [
+   "README.md",
+   "docs/connectors/README.md",
+   "docs/quickstart.md",
+   "docs/questions.md",
+   "docs/faq.md",
+   "docs/alternatives.md",
+   "docs/product/launch-kit.md",
+   "site/src/content/docs/index.mdx",
+   "site/src/content/docs/compare.md",
+   "site/src/content/docs/writes.md",
+   "site/src/content/docs/sources/index.md",
+   "site/public/llms.txt"
+  ]
+ },
  "claims": [
   {
    "page": "docs/quickstart.md",
@@ -146,16 +163,24 @@
    "values": [
     "7"
    ],
-   "source": "count:sources-account",
-   "note": "sources whose connector.yaml says verification: account"
+   "source": "count:sources-connectable-account",
+   "note": "sources the panel can connect today whose connector.yaml says verification: account (P25.23)"
   },
   {
    "page": "README.md",
    "values": [
-    "9"
+    "12"
    ],
-   "source": "count:sources-docs",
-   "note": "sources whose connector.yaml says verification: docs"
+   "source": "count:sources-connectable",
+   "note": "sources the panel can connect in this version: not marked schedulable = False (P14.08, P25.23)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "5"
+   ],
+   "source": "count:sources-connectable-docs",
+   "note": "sources the panel can connect today whose connector.yaml says verification: docs (P25.23)"
   },
   {
    "page": "README.md",
@@ -292,16 +317,24 @@
    "values": [
     "7"
    ],
-   "source": "count:sources-account",
-   "note": "sources whose connector.yaml says verification: account"
+   "source": "count:sources-connectable-account",
+   "note": "sources the panel can connect today whose connector.yaml says verification: account (P25.23)"
   },
   {
    "page": "docs/product/launch-kit.md",
    "values": [
-    "9"
+    "12"
    ],
-   "source": "count:sources-docs",
-   "note": "sources whose connector.yaml says verification: docs"
+   "source": "count:sources-connectable",
+   "note": "sources the panel can connect in this version: not marked schedulable = False (P14.08, P25.23)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "5"
+   ],
+   "source": "count:sources-connectable-docs",
+   "note": "sources the panel can connect today whose connector.yaml says verification: docs (P25.23)"
   },
   {
    "page": "docs/product/launch-kit.md",

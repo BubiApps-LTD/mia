@@ -192,26 +192,30 @@ def test_phone_trunks_carry_arrowheads():
 
 
 def test_a_soon_source_has_a_tag_and_no_feed_line():
-    """P25.23 fills hero.json soon_ids; here a stub shows the look: a 'soon' tag, no feed line, no pulse."""
+    """P25.23 fills hero.json soon_ids with the sources that cannot be connected in this version: each has a
+    'soon' tag and no feed line or pulse; with soon_ids emptied, the same row feeds MIA again."""
     cfg = rh.load(REPO)
-    assert cfg['copy'].get('soon_ids') == [], 'empty by default'
-    assert rh.source_state(cfg, 'revenuecat') == 'read' and rh.source_state(cfg, 'adapty') == 'feed'
-    cfg = copy.deepcopy(cfg)
-    cfg['copy']['soon_ids'] = ['tiktok_ads']
+    assert sorted(cfg['copy'].get('soon_ids')) == ['adapty', 'bigquery_bridge', 'meta_ads', 'tiktok_ads']
+    assert rh.source_state(cfg, 'revenuecat') == 'read' and rh.source_state(cfg, 'superwall') == 'feed'
     assert rh.source_state(cfg, 'tiktok_ads') == 'soon'
     svg = rh.desktop(cfg, 'dark')
-    x, y, w = rh.chip_of(svg, 'tiktok_ads')
-    chip = re.search(r'<g data-source="tiktok_ads">(.*?)</g>', svg, re.S).group(1)
-    assert re.search(r'class="sn">soon</text>', chip), 'a soon tag inside the chip'
-    assert 'class="sn"' not in rh.desktop(rh.load(REPO), 'dark'), 'no soon tag without the stub'
-    for d in re.findall(r'<path d="([^"]+)" class="(?:ln|lit|pul)"', svg) + \
-            re.findall(r'<path id="[^"]+" d="([^"]+)" class="pul"', svg):
-        sx, sy = rh.path_points(d)[0]
-        assert not (abs(sy - (y + 20)) < .5 and sx >= x), ('a line leaves the soon row', d[:60])
-    base = rh.desktop(rh.load(REPO), 'dark')
+    for pid in cfg['copy']['soon_ids']:
+        x, y, w = rh.chip_of(svg, pid)
+        chip = svg.split(f'<g data-source="{pid}">', 1)[1].split('<g data-source=', 1)[0]  # nested marks hold <g>
+        assert re.search(r'class="sn">soon</text>', chip), (pid, 'a soon tag inside the chip')
+        for d in re.findall(r'<path d="([^"]+)" class="(?:ln|lit|pul)"', svg) + \
+                re.findall(r'<path id="[^"]+" d="([^"]+)" class="pul"', svg):
+            sx, sy = rh.path_points(d)[0]
+            # a row's feed line leaves from its right edge; the group's joint (x 386) may cross the same height
+            assert not (abs(sy - (y + 20)) < .5 and x - 1 <= sx <= x + w + 1), (pid, 'a line leaves the chip', d[:60])
+    assert 'not connectable in this version' in rh.describe(cfg)
+    fed = copy.deepcopy(cfg)
+    fed['copy']['soon_ids'] = []
+    base = rh.desktop(fed, 'dark')
+    assert 'class="sn"' not in base, 'no soon tag without soon_ids'
     x, y, w = rh.chip_of(base, 'tiktok_ads')
     assert any(abs(rh.path_points(d)[0][1] - (y + 20)) < .5
-               for d in re.findall(r'<path d="([^"]+)" class="ln"', base)), 'without the stub its row feeds'
+               for d in re.findall(r'<path d="([^"]+)" class="ln"', base)), 'without soon_ids its row feeds'
     ph = rh.phone(cfg, 'dark')
     assert 'TikTok Ads (soon)' in ' '.join(media.visible_text(ph)), 'the phone names it with its tag'
     bad = copy.deepcopy(cfg)

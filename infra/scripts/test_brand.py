@@ -771,8 +771,13 @@ def test_site_source_grid_follows_the_flag():
         if file:
             assert os.path.isfile(os.path.join(REPO, 'panel/src/sources/marks', file))
     # the built page check of site:check
-    def page(tiles):
-        return ''.join(f'<li class="mia-source" data-source="{i}" data-tile="{t}"></li>' for i, t in tiles)
+    soon = {e['id'] for e in entries if e.get('soon')}
+    assert soon == {'meta_ads', 'tiktok_ads', 'adapty', 'bigquery_bridge'}, soon  # P25.23: not connectable yet
+
+    def page(tiles, tag=True):
+        return ''.join(f'<li class="mia-source" data-source="{i}" data-tile="{t}"'
+                       + (' data-soon="true"><span class="mia-source-soon">soon</span>' if i in soon and tag else '>')
+                       + '</li>' for i, t in tiles)
     vendor = [e['id'] for e in entries if e.get('file')]
     text_ids = [e['id'] for e in entries if not e.get('file')]
     logos = page([(i, 'logo') for i in vendor] + [(i, 'text') for i in text_ids])
@@ -785,6 +790,12 @@ def test_site_source_grid_follows_the_flag():
     assert site_check.source_grid_problems(apple, 'logos', grid), 'an Apple logo tile passed'
     assert site_check.source_grid_problems(page([(i, 'text') for i in ids[1:]]), 'text', grid), 'a missing tile passed'
     assert site_check.source_grid_problems('', 'logos', grid), 'a page without the grid passed'
+    untagged = page([(i, 'text') for i in ids], tag=False)
+    assert any('soon' in p for p in site_check.source_grid_problems(untagged, 'text', grid)), 'a soon source untagged'
+    stray = text.replace(f'data-source="{ids[0]}" data-tile="text">',
+                         f'data-source="{ids[0]}" data-tile="text" data-soon="true"><span>soon</span>', 1)
+    if ids[0] not in soon:
+        assert any('soon' in p for p in site_check.source_grid_problems(stray, 'text', grid)), 'a stray soon tag'
     assert 'source_grid_problems(' in read('infra/scripts/site_check.py').split('def main')[1], \
         'site:check does not check the built grid'
 

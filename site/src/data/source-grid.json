@@ -4,16 +4,16 @@
       "title": "Ads",
       "sources": [
         { "id": "google_ads", "name": "Google Ads", "file": "google_ads.svg" },
-        { "id": "meta_ads", "name": "Meta Ads", "file": "meta_ads.svg" },
+        { "id": "meta_ads", "name": "Meta Ads", "file": "meta_ads.svg", "soon": true },
         { "id": "apple_ads", "name": "Apple Ads" },
-        { "id": "tiktok_ads", "name": "TikTok Ads", "file": "tiktok_ads.png" }
+        { "id": "tiktok_ads", "name": "TikTok Ads", "file": "tiktok_ads.png", "soon": true }
       ]
     },
     {
       "title": "Revenue",
       "sources": [
         { "id": "revenuecat", "name": "RevenueCat", "file": "revenuecat.svg" },
-        { "id": "adapty", "name": "Adapty", "file": "adapty.svg" },
+        { "id": "adapty", "name": "Adapty", "file": "adapty.svg", "soon": true },
         { "id": "superwall", "name": "Superwall", "file": "superwall.svg" }
       ]
     },
@@ -28,7 +28,7 @@
       "title": "Analytics",
       "sources": [
         { "id": "ga4", "name": "Firebase / GA4", "file": "ga4.svg" },
-        { "id": "bigquery_bridge", "name": "Firebase / BigQuery export", "file": "bigquery_bridge.svg" }
+        { "id": "bigquery_bridge", "name": "Firebase / BigQuery export", "file": "bigquery_bridge.svg", "soon": true }
       ]
     },
     {

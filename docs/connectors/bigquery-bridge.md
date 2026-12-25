@@ -1,6 +1,8 @@
 # C-07 Firebase / BigQuery bridge (deep mode)
 
-> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-25 — P25.23 (not connectable yet); 2026-11-27 — P11.56 · Source: blueprint §10.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+> **Not connectable yet (P14.08):** MIA ships this connector, but this version has no scheduled sync for it, so the BigQuery bridge cannot be connected yet: the panel shows its card as "Not syncing in this version" and refuses its key. The rest of this page describes the connector as built.
 
 - **Prerequisite:** BigQuery export is enabled in the user's Firebase project. Daily export is recommended; streaming export is paid and lacks attribution fields.
 - **Read path:** With the BigQuery **Storage Read API** (Arrow), `events_YYYYMMDD` is written directly to Parquet. Reads of up to 300 TiB per month are free. Column selection and simple row filters are supported.

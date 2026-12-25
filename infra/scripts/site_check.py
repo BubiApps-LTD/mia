@@ -93,12 +93,14 @@ def dist_problems(dist):
 
 
 SOURCE_TILE = re.compile(r'<li\b[^>]*\bdata-source="(\w+)"[^>]*\bdata-tile="(logo|text)"')
+SOON_TILE = re.compile(r'<li\b[^>]*\bdata-source="(\w+)"[^>]*\bdata-soon="true"[^>]*>(.*?)</li>', re.S)
 
 
 def source_grid_problems(html, mode, grid):
     """P23.03 (ADR-0057): the landing's source grid follows the source-marks flag. One tile per source of
     src/data/source-grid.json; in text mode every tile is a text tile; in logos mode a source with a vendor
-    file shows it and a source without one (always App Store Connect and Apple Ads) is a text tile."""
+    file shows it and a source without one (always App Store Connect and Apple Ads) is a text tile. A `soon`
+    source (it cannot be connected in this version, P25.23) carries data-soon and a visible "soon" tag."""
     files = {e['id']: e.get('file') for c in grid['categories'] for e in c['sources']}
     tiles = SOURCE_TILE.findall(html)
     if not tiles:
@@ -111,6 +113,11 @@ def source_grid_problems(html, mode, grid):
         want = 'logo' if mode == 'logos' and files.get(pid) else 'text'
         if tile != want:
             problems.append(f'index.html: {pid} is a {tile} tile, the flag ({mode}) asks for a {want} tile')
+    soon = sorted(e['id'] for c in grid['categories'] for e in c['sources'] if e.get('soon'))
+    tagged = sorted(pid for pid, body in SOON_TILE.findall(html) if re.search(r'>\s*soon\s*<', body))
+    if tagged != soon:
+        problems.append(f'index.html: tiles tagged soon {tagged}, the grid\'s soon sources (not connectable in this '
+                        f'version, P25.23) {soon}')
     return problems
 
 

@@ -1,6 +1,6 @@
 # MIA and its alternatives
 
-> Last updated: 2026-12-23 — P25.05 · Source: [alternatives research](research/public-readiness-2026-12/alternatives.md) (every vendor claim links the page it came from there)
+> Last updated: 2026-12-25 — P25.23 (sources that cannot be connected yet); 2026-12-23 — P25.05 · Source: [alternatives research](research/public-readiness-2026-12/alternatives.md) (every vendor claim links the page it came from there)
 
 *As of December 2026. Vendor features change monthly; corrections are welcome as issues.*
 
@@ -30,7 +30,7 @@ Ad changes in MIA run only after you approve each one in the panel; there is no 
 
 ## Vendor MCP servers
 
-Google Ads, Meta Ads, TikTok, RevenueCat, Google Analytics, Firebase, AppsFlyer, Adjust, Tenjin and Stripe publish MCP servers. App Store Connect, Google Play and Apple Ads do not.
+Google Ads, Meta Ads, TikTok, RevenueCat, Google Analytics, Firebase, AppsFlyer, Adjust, Tenjin and Stripe publish MCP servers. App Store Connect, Google Play and Apple Ads do not. <!-- not a MIA source -->
 
 **Good at:** live data, no hosting, deep vendor-specific actions. **Hard for:** questions that need more than one source. Each server returns its own rows for its own time window and your agent joins them inside its context window; there is no shared key between a store app, a subscription app and a campaign; every client signs in to every server; nothing remembers last week's conclusions. **MIA's take:** keep the vendor servers for vendor work and add MIA for the joined, historical view; they run side by side in the same client.
 
@@ -59,6 +59,6 @@ Airbyte has App Store Connect and RevenueCat sources; dlt lets you write any sou
 - You will not run a server.
 - You want dashboards or metrics computed for you: MIA computes none; your agent does.
 - You want an agent that changes campaigns on its own: MIA always waits for a human.
-- You need a connector checked only against the vendor's documentation (AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, the BigQuery bridge) for decisions today ([sources](connectors/README.md)).
+- You need a connector checked only against the vendor's documentation (AdMob, Superwall, AppsFlyer, Adjust, Tenjin) for decisions today, or one that cannot be connected yet (Meta Ads, TikTok Ads, Adapty, the BigQuery bridge: no scheduled sync in this version) ([sources](connectors/README.md)).
 - You need team roles or SSO: MIA has one administrator.
 - You cannot use AGPL-3.0 software ([FAQ](faq.md#can-my-company-run-it-internally-without-publishing-anything)).

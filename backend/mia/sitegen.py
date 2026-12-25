@@ -26,6 +26,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
+from mia.connectors.base.card import syncs_on_schedule
 from mia.connectors.base.spec import AuthType, ConnectorSpec, Verification
 from mia.connectors.registry import CONNECTORS, ConnectorFactory
 from mia.mcp.server import build_server
@@ -349,7 +350,18 @@ DOCS_VERIFIED_NOTE: Final = (
 )
 
 
-def _source(spec: ConnectorSpec) -> list[str]:
+NOT_YET: Final = "(not yet: no scheduled sync in this version)"
+"""What the index writes after a source the panel cannot connect yet (P25.23;
+``infra/scripts/source_status.py`` holds the same words for the README and the other public pages)."""
+
+NOT_SYNCING_NOTE: Final = (
+    "MIA ships this connector, but this version has no scheduled sync for it, so it cannot be connected yet: "
+    "the panel shows its card as not syncing and refuses to save its key. The fields and steps below are "
+    "what the card will ask for once it syncs."
+)
+
+
+def _source(spec: ConnectorSpec, connectable: bool = True) -> list[str]:
     auth = spec.auth
     out = [
         f"**Category:** {CATEGORIES.get(spec.category.value, spec.category.value)} · "
@@ -357,6 +369,8 @@ def _source(spec: ConnectorSpec) -> list[str]:
         f"**Credential type:** {_code(auth.type.value)} · **Verified:** {VERIFIED[spec.verification]}",
         "",
     ]
+    if not connectable:
+        out += [":::caution[Not syncing in this version]", NOT_SYNCING_NOTE, ":::", ""]
     if spec.verification is Verification.DOCS:
         out += [":::note[Docs-verified]", DOCS_VERIFIED_NOTE, ":::", ""]
     if auth.notice:
@@ -366,7 +380,7 @@ def _source(spec: ConnectorSpec) -> list[str]:
             "MIA pulls this public source on its own; there is nothing to connect and no card in the panel.",
             "",
         ]
-    else:
+    elif connectable:
         out += [
             f"Connect it on the {_text(spec.display_name)} card of the project's **Sources** tab (or the "
             "setup wizard's sources step). The form asks for the fields below. A saved credential is "
@@ -419,35 +433,41 @@ def _source(spec: ConnectorSpec) -> list[str]:
 
 
 def source_guides(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[str, str]:
-    specs = [
-        s
-        for s in (getattr(factory(), "spec", None) for factory in connectors)
+    shipped = [
+        (s, syncs_on_schedule(c))
+        for c in (factory() for factory in connectors)
+        for s in (getattr(c, "spec", None),)
         if isinstance(s, ConnectorSpec)
     ]
+    writable = [s.display_name for s, ok in shipped if ok and s.category.value == "ads"]
     banner = _banner("the connector declarations (`backend/mia/connectors/*/connector.yaml`)")
     pages: dict[str, str] = {}
     index = [
-        f"MIA ships {len(specs)} sources. Each page lists the fields the panel asks for, the console steps "
+        f"MIA ships {len(shipped)} sources. Each page lists the fields the panel asks for, the console steps "
         "and the official guides, the streams MIA pulls and the hosts it calls. MIA only reads from them; "
-        "the four ad platforms also accept changes you approve one by one (see Write actions).",
+        f"the ad platforms you can connect today ({', '.join(writable)}) also accept changes you approve one "
+        "by one (see Write actions).",
         "",
         "Docs-verified sources were checked against the official API documentation, not yet on a real "
         "account; a connector report issue from your account closes the gap.",
         "",
+        f"A source marked {NOT_YET} is built but cannot be connected yet: the panel refuses its key.",
+        "",
         "| Source | Category | Credential | Verified |",
         "|---|---|---|---|",
     ]
-    for n, spec in enumerate(specs, start=1):
+    for n, (spec, connectable) in enumerate(shipped, start=1):
         slug = _slug(spec.id)
+        mark = "" if connectable else f" {NOT_YET}"
         index.append(
-            f"| [{_cell(spec.display_name)}](/sources/{slug}/) | "
+            f"| [{_cell(spec.display_name)}](/sources/{slug}/){mark} | "
             f"{CATEGORIES.get(spec.category.value, spec.category.value)} | {_code(spec.auth.type.value)} | "
             f"{VERIFIED[spec.verification]} |"
         )
         pages[f"sources/{slug}.md"] = _page(
             _frontmatter(spec.display_name, f"How to connect {spec.display_name} to MIA.", n),
             banner,
-            _source(spec),
+            _source(spec, connectable),
         )
     pages["sources/index.md"] = _page(
         _frontmatter("Sources", "Credential guides for every source MIA connects to.", 0), banner, index

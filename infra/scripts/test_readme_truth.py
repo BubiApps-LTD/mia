@@ -6,6 +6,7 @@ README.md passes infra/scripts/readme_truth.py; DRAFT_WORDS is the word count of
 fails, red first, on a README broken in that one way (the repository README with one change, or a short
 synthetic text). Run: python3 this file"""
 import os
+import re
 import subprocess
 import sys
 
@@ -15,6 +16,7 @@ sys.path.insert(0, HERE)
 
 import doc_claims  # noqa: E402
 import readme_truth as rt  # noqa: E402
+import source_status  # noqa: E402
 
 COUNTS = {'sources': 16, 'account': 7, 'docs': 9}
 
@@ -194,6 +196,132 @@ def test_context_cost_quotes_the_analyst_row_of_the_per_token_table():
     assert has(rt.context_problems(text, schemas.replace('| `analyst` |', '| `analysts` |')), 'no `analyst` row')
 
 
+
+# --- P25.23: which sources can be connected in this version ------------------------------------------------
+
+def _src(sid, name, category='ads', verification='docs', connectable=True):
+    return {'id': sid, 'module': sid, 'name': name, 'category': category, 'verification': verification,
+            'connectable': connectable}
+
+
+STUB = [_src('google_ads', 'Google Ads', verification='account'), _src('meta_ads', 'Meta Ads', connectable=False),
+        _src('adapty', 'Adapty', category='revenue', connectable=False), _src('admob', 'AdMob', 'ad_revenue')]
+
+
+def test_the_lists_follow_the_schedulable_mark():
+    """Meta Ads, TikTok Ads, Adapty and the BigQuery bridge are marked `schedulable = False` (P14.08); the rest
+    of the 16 connect today: 7 checked on a real account, 5 against the documentation."""
+    srcs = source_status.data_sources(REPO)
+    assert {s['id'] for s in srcs if not s['connectable']} == {'meta_ads', 'tiktok_ads', 'adapty', 'bigquery_bridge'}
+    counts = rt.connector_counts(REPO)
+    assert (counts['connectable'], counts['connectable-account'], counts['connectable-docs'],
+            counts['not-connectable']) == (12, 7, 5, 4), counts
+    for kind, key in (('sources-connectable', 'connectable'), ('sources-connectable-account', 'connectable-account'),
+                      ('sources-connectable-docs', 'connectable-docs'), ('sources-not-connectable', 'not-connectable')):
+        claim = {'page': 'README.md', 'values': [str(counts[key])], 'source': f'count:{kind}'}
+        assert doc_claims.source_problems(REPO, claim) == [], kind
+        assert doc_claims.source_problems(REPO, dict(claim, values=[str(counts[key] + 1)])), kind
+
+
+def test_flipping_a_connectors_schedulable_mark_changes_the_lists():
+    import shutil
+    import tempfile
+    root = tempfile.mkdtemp(prefix='p2523-', dir=os.environ.get('TMPDIR'))
+    try:
+        base = os.path.join(REPO, source_status.CONNECTORS_DIR)
+        os.makedirs(os.path.join(root, source_status.CONNECTORS_DIR))
+        shutil.copy(os.path.join(REPO, source_status.REGISTRY), os.path.join(root, source_status.REGISTRY))
+        for mod in os.listdir(base):
+            if os.path.isfile(os.path.join(base, mod, 'connector.yaml')):
+                os.makedirs(os.path.join(root, source_status.CONNECTORS_DIR, mod))
+                for f in os.listdir(os.path.join(base, mod)):
+                    if f.endswith(('.py', '.yaml')):
+                        shutil.copy(os.path.join(base, mod, f), os.path.join(root, source_status.CONNECTORS_DIR, mod))
+        assert 'tiktok_ads' in source_status.not_connectable_ids(root)
+        path = os.path.join(root, source_status.CONNECTORS_DIR, 'tiktok_ads', 'connector.py')
+        text = open(path, encoding='utf-8').read()
+        assert '    schedulable: bool = False\n' in text
+        open(path, 'w', encoding='utf-8').write(text.replace('    schedulable: bool = False\n', '', 1))
+        assert 'tiktok_ads' not in source_status.not_connectable_ids(root)
+        assert rt.connector_counts(root)['connectable'] == rt.connector_counts(REPO)['connectable'] + 1
+        flipped = source_status.data_sources(root)
+        assert has(rt.status_source_problems(readme(), flipped), '"13 of 16 sources can be connected today"')
+        assert has(rt.connect_list_problems(readme(), flipped), '"TikTok Ads" can be connected today')
+        assert has(rt.writes_source_problems(readme(), flipped), 'must name TikTok Ads')
+        path = os.path.join(root, source_status.CONNECTORS_DIR, 'revenuecat', 'connector.py')
+        text = open(path, encoding='utf-8').read()
+        cls = re.search(r'^class (RevenueCatConnector)\b[^\n]*:\n', text, flags=re.M)
+        assert cls, 'RevenueCatConnector not found'
+        open(path, 'w', encoding='utf-8').write(text.replace(cls.group(0), cls.group(0) + '    schedulable = False\n', 1))
+        assert 'revenuecat' in source_status.not_connectable_ids(root)
+    finally:
+        shutil.rmtree(root)
+
+
+def test_the_status_line_counts_the_sources_that_connect_today():
+    assert rt.status_source_problems(readme(), source_status.data_sources(REPO)) == []
+    old = '**Status: pre-release.** 3 of 4 sources can be connected today; Adapty cannot be connected yet.'
+    found = rt.status_source_problems(old, STUB)
+    assert has(found, '"2 of 4 sources can be connected today"') and has(found, 'must name Meta Ads'), found
+    good = '**Status: pre-release.** 2 of 4 sources can be connected today; Meta Ads and Adapty cannot yet.'
+    assert rt.status_source_problems(good, STUB) == []
+
+
+def test_a_listed_source_that_cannot_connect_needs_the_mark():
+    assert rt.connect_list_problems(readme(), source_status.data_sources(REPO)) == []
+    mark = source_status.NOT_YET
+    sec = ('## What does it connect to?\n\n- **Ads:** Google Ads, Meta Ads\n- **Revenue:** Adapty ' + mark +
+           '\n- **Ad revenue:** AdMob ' + mark + '\n\n## Next\n')
+    found = rt.connect_list_problems(sec, STUB)
+    assert has(found, '"Meta Ads" in the source list lacks') and has(found, '"AdMob" can be connected today')
+    assert not has(found, '"Adapty"'), found
+    assert has(rt.connect_list_problems(sec.replace(', Meta Ads', ''), STUB), 'does not name Meta Ads')
+
+
+def test_the_ad_change_section_names_only_what_connects_outside_the_demo():
+    assert rt.writes_source_problems(readme(), source_status.data_sources(REPO)) == []
+    sec = ('## Can my agent change my ads?\n\nYour agent can propose a pause on Google Ads or Meta Ads. '
+           'The demo shows Meta Ads on a sandbox where nothing is sent.\n\n## Next\n')
+    assert has(rt.writes_source_problems(sec, STUB), 'names Meta Ads outside the demo sentence')
+    ok = sec.replace('Google Ads or Meta Ads', 'Google Ads')
+    assert rt.writes_source_problems(ok, STUB) == []
+    assert has(rt.writes_source_problems(ok.replace('on Google Ads', 'on a platform'), STUB), 'must name Google Ads')
+
+
+def test_every_listed_page_says_which_sources_cannot_connect():
+    claims = doc_claims.load(REPO)
+    pages = claims['source_lists']['pages']
+    for page in ('README.md', 'docs/connectors/README.md', 'docs/quickstart.md', 'docs/questions.md', 'docs/faq.md',
+                 'docs/alternatives.md', 'site/src/content/docs/index.mdx', 'site/src/content/docs/compare.md',
+                 'site/public/llms.txt', 'docs/product/launch-kit.md', 'site/src/content/docs/writes.md'):
+        assert page in pages, page
+    assert rt.source_list_problems(REPO, claims) == []
+    found = rt.line_source_problems('x.md', 'Connect Meta Ads, Google Ads.\nAdapty (not connectable yet).\n', STUB)
+    assert found == ['x.md:1: names Meta Ads without saying it cannot be connected in this version '
+                     f'(e.g. "{source_status.NOT_YET}", P25.23)'], found
+    assert rt.line_source_problems('x.md', 'Meta Ads publishes its own MCP server. ' + rt.EXEMPT, STUB) == []
+    found = rt.line_source_problems('README.md', changed_text('Licence, the demo data', 'Meta Ads, the demo data'), STUB)
+    assert has(found, 'names Meta Ads without saying'), found
+    # the Trademarks section names vendors, not sources
+    assert rt.line_source_problems('README.md', readme() + '\nAdapty is a trademark.\n', STUB) == []
+
+
+def test_the_soon_flags_of_the_grid_and_the_hero_follow_the_registry():
+    import json
+    srcs = source_status.data_sources(REPO)
+    assert rt.media_source_problems(REPO, srcs) == []
+    flipped = [dict(s, connectable=True) if s['id'] == 'adapty' else s for s in srcs]
+    found = rt.media_source_problems(REPO, flipped)
+    assert has(found, 'source-grid.json') and has(found, 'hero.json: soon_ids'), found
+    hero = json.load(open(os.path.join(REPO, rt.HERO), encoding='utf-8'))
+    assert sorted(hero['soon_ids']) == sorted(source_status.not_connectable_ids(REPO))
+
+
+def changed_text(old, new):
+    text = readme()
+    assert old in text, old
+    return text.replace(old, new, 1)
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
@@ -201,7 +329,7 @@ if __name__ == '__main__':
         try:
             t()
             print(f'PASS {t.__name__}')
-        except (AssertionError, OSError, KeyError) as e:
+        except (AssertionError, OSError, KeyError, StopIteration) as e:
             failed += 1
             print(f'FAIL {t.__name__}: {e!r}')
     sys.exit(1 if failed else 0)

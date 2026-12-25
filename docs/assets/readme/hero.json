@@ -1,5 +1,5 @@
 {
- "_doc": "P25.03, P25.30: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there; a close clause in short form names its transcript line in close_from (P25.19: the ECB name stays off the hero, J-08). read_sources are the sources the agent read: `tables` for its sql_query calls (a pulse leaves from the source whose table a query names), `tools` for its repo_* calls (P25.30: the app's repository is the CODE source; a tool the transcript never calls is refused). soon_ids are sources drawn with a 'soon' tag and no feed line (empty here; P25.23 fills it). Source groups and names come from site/src/data/source-grid.json (the README's groups plus its Code group), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
+ "_doc": "P25.03, P25.30: the inputs of the README hero, read by infra/scripts/readme_hero.py. Every line and number below must appear verbatim in the transcript (REC-1; its Markdown ** and ` marks aside); the generator refuses a string it cannot find there; a close clause in short form names its transcript line in close_from (P25.19: the ECB name stays off the hero, J-08). read_sources are the sources the agent read: `tables` for its sql_query calls (a pulse leaves from the source whose table a query names), `tools` for its repo_* calls (P25.30: the app's repository is the CODE source; a tool the transcript never calls is refused). soon_ids are sources drawn with a 'soon' tag and no feed line: the sources that cannot be connected in this version (P25.23; readme:truth holds them equal to infra/scripts/source_status.py and to the `soon` flags of site/src/data/source-grid.json). Source groups and names come from site/src/data/source-grid.json (the README's groups plus its Code group), tiles from the ADR-0057 flag docs/assets/brand/source-marks.json.",
  "transcript": "docs/assets/recordings/REC-1.json",
  "agent_label": "YOUR AGENT",
  "agent": "Claude Code, recorded on MIA's demo data",
@@ -92,5 +92,10 @@
    ]
   }
  ],
- "soon_ids": []
+ "soon_ids": [
+  "meta_ads",
+  "bigquery_bridge",
+  "adapty",
+  "tiktok_ads"
+ ]
 }

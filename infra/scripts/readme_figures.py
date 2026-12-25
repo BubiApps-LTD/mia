@@ -12,7 +12,8 @@ Sources of every line:
   memory        REC-3 (the decision note saved in conversation one, read back in conversation two)
   setup         REC-0 (docker run, the demo prompt, the human step on MIA's page, the tool calls, the answer)
   sources       the connector registry (backend/mia/connectors/registry.py, ECB shown as text, not a tile),
-                the README's source groups (site/src/data/source-grid.json) and the ADR-0057 flag
+                the README's source groups (site/src/data/source-grid.json; a `soon` source, which cannot be
+                connected in this version, carries a "soon" tag, P25.23) and the ADR-0057 flag
                 (docs/assets/brand/source-marks.json): vendor files nested byte for byte in `logos` mode
   how-it-works  the product sentence (AGENTS.md); it quotes no number
 A line taken from a recording must be in its transcript (the build refuses it otherwise), and problems()
@@ -343,9 +344,20 @@ def setup(root, theme, pal):
     return f.finish(title, desc)
 
 
+SOON = 'soon'  # the tag after a source that cannot be connected in this version (P25.23)
+
+
+def soon_ids(root=REPO):
+    """The sources the grid flags `soon`: built, no scheduled sync in this version (readme:truth holds them equal
+    to infra/scripts/source_status.py)."""
+    grid = json.loads(_read(root, rh.GRID))
+    return {s['id'] for c in rh.readme_categories(grid) for s in c['sources'] if s.get('soon')}
+
+
 def sources(root, theme, pal, mode=None):
     cfg = rh.load(root, mode)
     groups = tile_sources(root)
+    soon = soon_ids(root)
     f = Fig('sources', theme, pal)
     ph = PLATE_W * 188.2 / 321.52
     f.body.append(rh.nested(cfg['plates'][theme], (W - PLATE_W) / 2, f.y, PLATE_W, ph, 'data-nameplate="mia"'))
@@ -358,15 +370,31 @@ def sources(root, theme, pal, mode=None):
         for pid, name in items:
             ty = f.y
             tile = rh.tile(_TileDoc(), cfg, pid, PAD, ty, TILE)
-            f.body.append(f'<g data-source="{pid}">{tile}')
+            f.body.append(f'<g data-source="{pid}"' + (' data-soon="true"' if pid in soon else '') + f'>{tile}')
             f.text(PAD + TILE + 12, ty + TILE / 2 + 6.5, name, 'nm')
+            extra = 0
+            if pid in soon:
+                tx = PAD + TILE + 12 + measure(name, 'nm') * (1 + rh.HEADROOM) + 8
+                if fits(SOON, 'lb', tx):
+                    f.text(tx, ty + TILE / 2 + 6.5, SOON, 'lb')
+                else:  # a long name: the tag goes under it
+                    extra = CLASSES['lb'][0] + 6
+                    f.text(PAD + TILE + 12, ty + TILE / 2 + 6.5 + extra, SOON, 'lb')
             f.body.append('</g>')
+            f.y += extra
             f.y += TILE + 8
     f.y += 12
     f.lines('Exchange rates: ECB reference rates, built in.', 'tx', x=PAD)
+    if soon:
+        f.y += 6
+        f.lines(f'{SOON.capitalize()}: built, but not connectable in this version (no scheduled sync yet).', 'tx',
+                x=PAD)
     f.y += 14
-    names = ', '.join(n for _, ss in groups for _, n in ss)
+    names = ', '.join(n for _, ss in groups for i, n in ss if i not in soon)
+    later = ', '.join(n for _, ss in groups for i, n in ss if i in soon)
     desc = f'MIA reads {names} into your own server; ECB exchange rates are built in.'
+    if later:
+        desc += f' Soon, built but not connectable in this version: {later}.'
     return f.finish('The sources MIA reads', desc, f' data-marks="{cfg["mode"]}"')
 
 
@@ -471,6 +499,12 @@ def source_problems(svg, root=REPO):
     import media
     if 'ECB' not in ' '.join(media.visible_text(svg)):
         out.append('the built-in ECB rates are not named in text')
+    tagged = sorted(re.findall(r'data-source="([\w-]+)" data-soon="true"', svg))
+    if tagged != sorted(soon_ids(root)):
+        out.append(f'sources tagged soon {tagged} are not the grid\'s soon sources {sorted(soon_ids(root))}')
+    shown = len(re.findall(rf'class="lb">{SOON}</text>', svg))
+    if shown != len(tagged):
+        out.append(f'{len(tagged)} sources tagged soon, {shown} visible "{SOON}" tags')
     return out
 
 

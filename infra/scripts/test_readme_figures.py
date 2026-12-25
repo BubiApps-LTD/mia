@@ -64,6 +64,19 @@ def test_the_source_map_lists_exactly_the_registry_minus_ecb():
         assert 'not the registry' in (_raises(lambda: rf.tile_sources(d)) or '')
 
 
+def test_a_source_that_cannot_be_connected_yet_is_tagged_soon():
+    """P25.23: the grid's `soon` sources (the ones marked schedulable = False) carry a visible "soon" tag."""
+    assert rf.soon_ids(REPO) == {'meta_ads', 'tiktok_ads', 'adapty', 'bigquery_bridge'}
+    tagged = sorted(re.findall(r'data-source="([\w-]+)" data-soon="true"', SOURCES))
+    assert tagged == sorted(rf.soon_ids(REPO))
+    assert len(re.findall(r'class="lb">soon</text>', SOURCES)) == 4
+    assert 'not connectable in this version' in ' '.join(media.visible_text(SOURCES))
+    untagged = SOURCES.replace(' data-soon="true"', '', 1)
+    assert any('tagged soon' in p for p in rf.source_problems(untagged, REPO))
+    hidden = SOURCES.replace('class="lb">soon</text>', 'class="lb"></text>', 1)
+    assert any('visible "soon" tags' in p for p in rf.source_problems(hidden, REPO))
+
+
 def test_a_line_longer_than_the_phone_allowance_fails():
     for rel, svg in BUILT.items():
         assert rf.line_problems(svg) == [], (rel, rf.line_problems(svg))

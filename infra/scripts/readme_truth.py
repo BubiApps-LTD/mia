@@ -6,7 +6,15 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
 (infra/scripts/doc_claims.py). On top of that the README:
   - holds no `TARGET` or `ASSET` marker;
   - writes one connector count, the registry's sources (backend/mia/connectors/registry.py, ECB exchange rates are
-    reference data, not a source), and "<n> of <N>" only as the account or the docs split of connector.yaml (J-25);
+    reference data, not a source), and "<n> of <N>" only as the account or the docs split of connector.yaml or
+    as the sources that can be connected today (J-25, P25.23);
+  - says which sources can be connected in this version (P25.23, infra/scripts/source_status.py over the
+    registry and the `schedulable = False` mark): the status line holds "<k> of <N> sources can be connected
+    today" and names the others; the source list of "What does it connect to?" marks each of them with
+    source_status.NOT_YET; "Can my agent change my ads?" names the ad platforms that can be connected and the
+    others only in its sentence about the demo's sandbox; every page of the claims file's `source_lists`
+    (README.md included) says so on each line that names one of them, each one's docs/connectors page says so
+    before its first section, and the landing grid's `soon` flags and the hero's `soon_ids` name exactly them;
   - has "What can I ask?" followed directly by "## Install", "Who is it for" once and "Not for you if" before
     Install, and at most WORD_SHARE of the round-2 draft's words (DRAFT_WORDS, J-30);
   - carries the trust-boundary sentence and its link (J-27), the `tools/list` size of docs/mcp/tool-schemas.md
@@ -41,6 +49,7 @@ REPO = os.path.abspath(os.path.join(HERE, '../..'))
 sys.path.insert(0, HERE)
 
 import doc_claims  # noqa: E402
+import source_status  # noqa: E402
 import test_install_paths as install  # noqa: E402
 
 README = 'README.md'
@@ -121,9 +130,10 @@ def count_problems(text, counts):
         if whole is not None:
             if int(whole) != counts['sources']:
                 p.append(f'{README}: "{m.group(0)}": MIA has {counts["sources"]} sources, not {whole}')
-            if part not in (counts['account'], counts['docs']):
+            if part not in (counts['account'], counts['docs'], counts.get('connectable')):
                 p.append(f'{README}: "{m.group(0)}": {part} is neither the account ({counts["account"]}) nor the '
-                         f'docs ({counts["docs"]}) split of connector.yaml')
+                         f'docs ({counts["docs"]}) split of connector.yaml, nor the sources that can be connected '
+                         f'today ({counts.get("connectable")})')
     return p
 
 
@@ -357,23 +367,169 @@ def link_problems(text, root):
     return p
 
 
+# --- which sources can be connected today (P25.23) -------------------------------------------------------
+
+CONNECT_SECTION = 'What does it connect to?'
+WRITES_SECTION = 'Can my agent change my ads?'
+EXEMPT = '<!-- not a MIA source -->'  # a line that names a vendor for another reason (its own MCP server, a mark)
+
+
+def _names(src):
+    return (src['name'],) + source_status.ALIASES.get(src['id'], ())
+
+
+def _mentions(line, src):
+    return any(re.search(r'(?<![\w])' + re.escape(n) + r'(?![\w])', line) for n in _names(src))
+
+
+def _marked(line):
+    low = line.lower()
+    return any(m in low for m in source_status.MARKERS) or ('demo' in low and 'sandbox' in low)
+
+
+def _sentences(text):
+    return [x for x in re.split(r'(?<=[.!?])\s+', _flat(text)) if x]
+
+
+def status_source_problems(text, srcs):
+    """The status line says how many of the sources can be connected today and names the ones that cannot."""
+    status = re.search(r'^(?:> )?\**Status:?\**:?.*$', text, flags=re.M)
+    line = status.group(0) if status else ''
+    k, n = sum(s['connectable'] for s in srcs), len(srcs)
+    p = []
+    if f'{k} of {n} sources can be connected today' not in line:
+        p.append(f'{README}: the status line must say "{k} of {n} sources can be connected today" (P25.23)')
+    for s in srcs:
+        if not s['connectable'] and not _mentions(line, s):
+            p.append(f'{README}: the status line must name {s["name"]}, which cannot be connected yet (P25.23)')
+    return p
+
+
+def connect_list_problems(text, srcs):
+    """In "What does it connect to?", each bullet name of a source that cannot be connected yet carries NOT_YET
+    right after it, and a source that can be connected never does."""
+    sec = _section(text, CONNECT_SECTION)
+    if sec is None:
+        return [f'{README}: no "## {CONNECT_SECTION}" section']
+    bullets = '\n'.join(x for x in sec.splitlines() if x.startswith('- '))
+    p = []
+    for s in srcs:
+        if not _mentions(bullets, s):
+            p.append(f'{README}: the source list of "{CONNECT_SECTION}" does not name {s["name"]}')
+            continue
+        marked = re.search(re.escape(s['name']) + r' ' + re.escape(source_status.NOT_YET), bullets) is not None
+        if not s['connectable'] and not marked:
+            p.append(f'{README}: "{s["name"]}" in the source list lacks "{source_status.NOT_YET}" (P25.23)')
+        if s['connectable'] and marked:
+            p.append(f'{README}: "{s["name"]}" can be connected today; drop "{source_status.NOT_YET}"')
+    return p
+
+
+def writes_source_problems(text, srcs):
+    """"Can my agent change my ads?" names the ad platforms an owner can connect today, and an ad platform that
+    cannot be connected yet only in a sentence about the demo's sandbox, where nothing is sent."""
+    sec = _section(text, WRITES_SECTION)
+    if sec is None:
+        return [f'{README}: no "## {WRITES_SECTION}" section']
+    prose = re.sub(r'<picture>.*?</picture>', '', re.sub(r'<!--.*?-->', '', sec, flags=re.S), flags=re.S)
+    plain = [x for x in _sentences(prose) if not ('demo' in x.lower() and 'sandbox' in x.lower())]
+    p = []
+    for s in srcs:
+        if s['category'] != 'ads':
+            continue
+        named = any(_mentions(x, s) for x in plain)
+        if s['connectable'] and not named:
+            p.append(f'{README}: "{WRITES_SECTION}" must name {s["name"]}, an ad platform you can connect today')
+        if not s['connectable'] and named:
+            p.append(f'{README}: "{WRITES_SECTION}" names {s["name"]} outside the demo sentence; it cannot be '
+                     'connected in this version (P25.23)')
+    return p
+
+
+def line_source_problems(page, text, srcs):
+    """Every line of a page that names a source that cannot be connected yet says so on that line (a MARKERS
+    phrase, or a sentence about the demo's sandbox); a line ending in EXEMPT names the vendor for another reason.
+    README.md: its Trademarks section is not a source list."""
+    if page == README:
+        text = text.split('\n## Trademarks\n', 1)[0]
+    p = []
+    for n, line in enumerate(text.splitlines(), start=1):
+        if EXEMPT in line or _marked(line):
+            continue
+        for s in srcs:
+            if not s['connectable'] and _mentions(line, s):
+                p.append(f'{page}:{n}: names {s["name"]} without saying it cannot be connected in this version '
+                         f'(e.g. "{source_status.NOT_YET}", P25.23)')
+    return p
+
+
+def connector_page_problems(root, srcs):
+    """The source page of a connector that cannot be connected yet says so before its first section."""
+    p = []
+    for s in srcs:
+        if s['connectable']:
+            continue
+        rel = f'docs/connectors/{s["id"].replace("_", "-")}.md'
+        head = read(root, rel).split('\n## ', 1)[0]
+        if not head:
+            p.append(f'{rel}: missing')
+        elif not _marked(head):
+            p.append(f'{rel}: must say before its first section that {s["name"]} cannot be connected in this '
+                     'version (P25.23)')
+    return p
+
+
+GRID = 'site/src/data/source-grid.json'
+HERO = 'docs/assets/readme/hero.json'
+
+
+def media_source_problems(root, srcs):
+    """The landing grid's `soon` flags and the hero's `soon_ids` are the sources that cannot be connected yet."""
+    want = sorted(s['id'] for s in srcs if not s['connectable'])
+    p = []
+    grid = json.loads(read(root, GRID) or '{}')
+    flagged = sorted(e['id'] for c in grid.get('categories', []) for e in c.get('sources', []) if e.get('soon'))
+    if flagged != want:
+        p.append(f'{GRID}: the sources flagged "soon" are {flagged}, the ones that cannot be connected yet {want}')
+    hero = json.loads(read(root, HERO) or '{}')
+    if sorted(hero.get('soon_ids', [])) != want:
+        p.append(f'{HERO}: soon_ids are {sorted(hero.get("soon_ids", []))}, the sources that cannot be connected '
+                 f'yet {want}')
+    return p
+
+
+def source_list_problems(root, claims, readme_text=None):
+    """Every page of the claims file's `source_lists` agrees with the registry (README.md included)."""
+    srcs = source_status.data_sources(root)
+    pages = (claims.get('source_lists') or {}).get('pages', [])
+    p = []
+    for page in pages:
+        text = readme_text if page == README and readme_text is not None else read(root, page)
+        if not text:
+            p.append(f'{page}: missing (a page of source_lists in {doc_claims.CLAIMS})')
+            continue
+        p += line_source_problems(page, text, srcs)
+    if README not in pages:
+        p.append(f'{doc_claims.CLAIMS}: source_lists must hold {README}')
+    return p + connector_page_problems(root, srcs) + media_source_problems(root, srcs)
+
+
 # --- the repository ----------------------------------------------------------------------------------------
 
 def connector_counts(root):
-    """{'sources', 'account', 'docs'}: the registry's connectors without reference data, split by verification."""
-    import yaml
-    reg = read(root, 'backend/mia/connectors/registry.py')
-    modules = dict((cls, mod) for mod, cls in re.findall(r'^from mia\.connectors\.(\w+) import (\w+Connector)$',
-                                                          reg, flags=re.M))
-    block = re.search(r'^CONNECTORS[^=]*= \((.*?)^\)', reg, flags=re.M | re.S)
-    names = re.findall(r'(\w+Connector)\b', block.group(1)) if block else []
-    out = {'sources': 0, 'account': 0, 'docs': 0}
-    for cls in names:
-        spec = yaml.safe_load(read(root, f'backend/mia/connectors/{modules[cls]}/connector.yaml'))
-        if spec.get('category') == 'reference':
-            continue
+    """{'sources', 'account', 'docs', 'connectable', 'connectable-account', 'connectable-docs', 'not-connectable'}:
+    the registry's connectors without reference data, split by verification and by whether the panel can connect
+    them in this version (source_status.py, P25.23)."""
+    out = {'sources': 0, 'account': 0, 'docs': 0, 'connectable': 0, 'connectable-account': 0,
+           'connectable-docs': 0, 'not-connectable': 0}
+    for s in source_status.data_sources(root):
         out['sources'] += 1
-        out[spec.get('verification')] = out.get(spec.get('verification'), 0) + 1
+        out[s['verification']] = out.get(s['verification'], 0) + 1
+        if s['connectable']:
+            out['connectable'] += 1
+            out[f'connectable-{s["verification"]}'] = out.get(f'connectable-{s["verification"]}', 0) + 1
+        else:
+            out['not-connectable'] += 1
     return out
 
 
@@ -406,6 +562,9 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)
     p += growth_problems(text) + proof_problems(text, media_with_steps(root))
     p += footer_problems(text, footnote(root)) + link_problems(text, root)
+    srcs = source_status.data_sources(root)
+    p += status_source_problems(text, srcs) + connect_list_problems(text, srcs) + writes_source_problems(text, srcs)
+    p += source_list_problems(root, claims, text)
     return p
 
 

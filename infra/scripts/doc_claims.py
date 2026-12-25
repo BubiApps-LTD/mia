@@ -14,7 +14,10 @@ Sources (each value must be found in its source, or the claim is stale):
   test:<path>[:<a>[-<b>]]      the same, for a test that pins the value
   count:<name>                 a count of the code (P25.06): `sources` (the connectors of the registry without
                                reference data), `sources-account` and `sources-docs` (their verification split in
-                               connector.yaml), counted by readme_truth.connector_counts
+                               connector.yaml), counted by readme_truth.connector_counts; since P25.23 also
+                               `sources-connectable` (the panel can connect them in this version),
+                               `sources-connectable-account`, `sources-connectable-docs` (their split) and
+                               `sources-not-connectable` (marked `schedulable = False`, source_status.py)
 
 A "number" is a run of digits (with `,` or `.` groups) or an ISO date, in prose: fenced code, code spans, HTML
 comments and tags, link targets, ordered-list markers, the step number of a heading (`### 2. Connect`) and the `> Last updated` / `> Source` header lines are not prose; a run glued to
@@ -143,9 +146,12 @@ def source_problems(root, claim):
     if kind == 'count':
         import readme_truth
         counts = readme_truth.connector_counts(root)
-        key = {'sources': 'sources', 'sources-account': 'account', 'sources-docs': 'docs'}.get(ref)
+        kinds = {'sources': 'sources', 'sources-account': 'account', 'sources-docs': 'docs',
+                 'sources-connectable': 'connectable', 'sources-connectable-account': 'connectable-account',
+                 'sources-connectable-docs': 'connectable-docs', 'sources-not-connectable': 'not-connectable'}
+        key = kinds.get(ref)
         if key is None:
-            return [f'{where}: unknown count {ref!r} (sources, sources-account, sources-docs)']
+            return [f'{where}: unknown count {ref!r} ({", ".join(kinds)})']
         return [f'{where}: {v} is not the count {ref} = {counts[key]}' for v in values
                 if not v.isdigit() or int(v) != counts[key]]
     return [f'{where}: unknown source kind {kind!r} (constant, recording, file, test, count)']
