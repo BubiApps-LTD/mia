@@ -337,7 +337,7 @@ describe("app shell (P13.04)", () => {
     renderAt(new FakePanel(), "/");
     await sidebarNav();
     const logo = screen.getByRole("img", { name: "MIA" });
-    expect(logo).toHaveAttribute("src", "/brand/mia-logo-dark.svg");
+    expect(logo).toHaveAttribute("src", "/brand/mia-logo-paper.svg");
     expect(logo.closest("a")).toHaveAttribute("href", "/");
   });
 
@@ -756,6 +756,9 @@ describe("redirects and the frame outside the shell (P13.04)", () => {
     const card = screen.getByRole("region", { name: "Sign in to MIA" });
     expect(card).toHaveAttribute("data-sign-in-card");
     expect(card.querySelector("img")).toHaveAttribute("src", "/brand/mia-logo.svg");
+    // P25.36 (BRAND-02): the plate at the guide's 100 px minimum, where its caption reads
+    expect(card.querySelector("img")).toHaveClass("h-[100px]");
+    expect(card.querySelector("img")).not.toHaveClass("h-10");
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getByRole("button", { name: /^Switch to (dark|light) theme$/ })).toBeVisible();
     // the password can be shown and hidden again

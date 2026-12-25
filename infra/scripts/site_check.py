@@ -50,6 +50,10 @@ BRAND_COPIES = {
     'panel/public/brand/mia-mark.svg': 'docs/assets/brand/mia-mark.svg',
     'panel/public/brand/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
     'panel/public/brand/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
+    # P25.36: the transparent paper plate for the panel's dark grounds, the raster favicon and the touch icon
+    'panel/public/brand/mia-logo-paper.svg': 'docs/assets/brand/mia-logo-paper.svg',
+    'panel/public/favicon.ico': 'docs/assets/brand/mia-favicon.ico',
+    'panel/public/apple-touch-icon.png': 'docs/assets/brand/apple-touch-icon.png',
     # P23.03: the one source-marks flag (logos | text), read by the panel and site builds
     'panel/src/sources/source-marks.json': 'docs/assets/brand/source-marks.json',
     'site/src/data/source-marks.json': 'docs/assets/brand/source-marks.json',

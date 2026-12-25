@@ -25,7 +25,7 @@ function Masthead() {
   const theme = useResolvedTheme();
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <BrandLogo variant="plate" ground={theme} name="M.I.A" className="h-10 w-auto" />
+      <BrandLogo variant="plate" ground={theme} name="M.I.A" className="h-[100px] w-auto" />
       <Link
         to="/"
         className="inline-flex items-center gap-1 text-sm font-medium underline underline-offset-4"

@@ -38,8 +38,9 @@ describe("BrandLogo", () => {
     const [light, dark] = screen.getAllByRole("img", { name: "MIA" });
     expect(light?.getAttribute("src")).toBe("/brand/mia-logo.svg");
     expect(served("/brand/mia-logo.svg")).toBe(brand("mia-logo.svg"));
-    expect(dark?.getAttribute("src")).toBe("/brand/mia-logo-dark.svg");
-    expect(served("/brand/mia-logo-dark.svg")).toBe(brand("mia-logo-dark.svg"));
+    // P25.36 (BRAND-05): on dark grounds the transparent paper plate, so no off-tone ink rectangle shows
+    expect(dark?.getAttribute("src")).toBe("/brand/mia-logo-paper.svg");
+    expect(served("/brand/mia-logo-paper.svg")).toBe(brand("mia-logo-paper.svg"));
     // 321.52 x 188.2 units: the width/height attributes keep the plate's ratio
     const ratio = Number(light?.getAttribute("width")) / Number(light?.getAttribute("height"));
     expect(Math.abs(ratio - 321.52 / 188.2)).toBeLessThan(0.01);
@@ -55,5 +56,18 @@ describe("BrandLogo", () => {
       '<link rel="icon" type="image/svg+xml" href="/favicon.svg" />',
     );
     expect(served("/favicon.svg")).toBe(brand("mia-favicon.svg"));
+  });
+
+  it("links the raster favicon and the touch icon for browsers that skip SVG icons (P25.36)", () => {
+    const index = readFileSync(resolve(PANEL, "index.html"), "utf8");
+    expect(index).toContain('<link rel="icon" href="/favicon.ico" sizes="16x16 24x24 32x32" />');
+    expect(index).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png" />');
+    const bytes = (path: string) => readFileSync(path);
+    expect(bytes(resolve(PANEL, "public/favicon.ico"))).toEqual(
+      bytes(resolve(PANEL, "../docs/assets/brand/mia-favicon.ico")),
+    );
+    expect(bytes(resolve(PANEL, "public/apple-touch-icon.png"))).toEqual(
+      bytes(resolve(PANEL, "../docs/assets/brand/apple-touch-icon.png")),
+    );
   });
 });

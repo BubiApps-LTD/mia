@@ -73,7 +73,16 @@ describe("source-marks flag in the built panel", () => {
     const inlined = (js.match(/data:image\//g) ?? []).length;
     const assets = emitted.filter((n) => markStems.some((stem) => n.startsWith(`${stem}-`)));
     expect(assets.length + inlined).toBe(markFiles.length);
-    expect(emitted.filter((n) => /apple|app_store/i.test(n))).toEqual([]);
+    // P25.36: apple-touch-icon.png is the standard file name of MIA's own 180 px mark, not an Apple file;
+    // it is exempt only while it is byte-equal to docs/assets/brand/apple-touch-icon.png
+    const touchIcon = out.find((p) => p.endsWith("/apple-touch-icon.png"));
+    if (touchIcon !== undefined)
+      expect(readFileSync(touchIcon)).toEqual(
+        readFileSync(resolve(PANEL, "../docs/assets/brand/apple-touch-icon.png")),
+      );
+    expect(
+      emitted.filter((n) => n !== "apple-touch-icon.png" && /apple|app_store/i.test(n)),
+    ).toEqual([]);
     expect(markFiles.filter((n) => /apple|app_store/i.test(n))).toEqual([]);
   }, 120_000);
 });

@@ -14,6 +14,9 @@ function expectFramed(heading: HTMLElement) {
   const plates = screen.getAllByRole("img", { name: "M.I.A" });
   expect(plates).toHaveLength(1);
   expect(frame).toContainElement(plates[0] ?? null);
+  // P25.36 (BRAND-02): the plate at the guide's 100 px minimum, where its caption reads
+  expect(plates[0]).toHaveClass("h-[100px]");
+  expect(plates[0]).not.toHaveClass("h-10");
   expect(screen.getByRole("link", { name: "Back to the panel" })).toHaveAttribute("href", "/");
   expect(screen.queryByRole("img", { name: "MIA" })).toBeNull();
 }

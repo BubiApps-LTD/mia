@@ -778,6 +778,19 @@ def test_panel_uses_the_shared_assets():
     assert '<link rel="icon" type="image/svg+xml" href="/favicon.svg" />' in index, 'panel favicon not linked'
 
 
+def test_panel_links_the_raster_favicon_and_touch_icon():
+    # P25.36 (BRAND-09): browsers that skip SVG icons get the ICO frames and the 180 px touch icon
+    index = read('panel/index.html')
+    assert '<link rel="icon" href="/favicon.ico" sizes="16x16 24x24 32x32" />' in index, 'panel ICO not linked'
+    assert '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />' in index, 'panel touch icon not linked'
+    for copy, source in (('panel/public/favicon.ico', 'mia-favicon.ico'),
+                         ('panel/public/apple-touch-icon.png', 'apple-touch-icon.png'),
+                         ('panel/public/brand/mia-logo-paper.svg', 'mia-logo-paper.svg')):
+        assert site_check.BRAND_COPIES.get(copy) == f'{BRAND}/{source}', f'{copy} is not a checked brand copy'
+        with open(os.path.join(REPO, copy), 'rb') as a, open(os.path.join(REPO, BRAND, source), 'rb') as b:
+            assert a.read() == b.read(), f'{copy} drifted'
+
+
 def test_site_uses_the_shared_assets():
     assert site_check.brand_problems(REPO) == [], site_check.brand_problems(REPO)
     config = read('site/astro.config.mjs')

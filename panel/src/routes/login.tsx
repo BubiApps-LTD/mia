@@ -33,7 +33,7 @@ export function LoginPage() {
       data-sign-in-card=""
     >
       <div className="flex flex-col items-center gap-4">
-        <BrandLogo variant="plate" ground={theme} decorative className="h-10" />
+        <BrandLogo variant="plate" ground={theme} decorative className="h-[100px]" />
         <h1 id="sign-in-heading" className="text-xl font-semibold">
           Sign in to MIA
         </h1>
