@@ -241,3 +241,10 @@ async def test_the_grant_carries_the_newest_helper_call(site: TestClient) -> Non
     assert by_id[grant.grant_id]["last_call_at"] == "2026-12-21T14:05:00Z"
     panel = {t["token_id"]: t for t in site.get("/api/mcp").json()["tokens"]}
     assert panel[grant.grant_id]["last_call_at"] == "2026-12-21T14:05:00Z"
+    # P24.96: like the panel's Local agent section, the session tokens fold under the grant: one row for the
+    # local agent and a count, never one row per agent-header run
+    assert [t["kind"] for t in listed["tokens"]] == ["grant"]
+    assert first not in by_id
+    assert second not in by_id
+    assert listed["local_agent_sessions"] == {"live": 2, "total": 2}
+    assert {first, second} <= set(panel)  # the panel still has them behind "Show the session tokens"

@@ -146,6 +146,18 @@ def test_rejections_carry_a_stable_reason() -> None:
     }
 
 
+@pytest.mark.parametrize("sql", ["SELECT FROM WHERE x (", "SELECT a FROM core.events WHERE", "SELECT (1"])
+def test_a_parse_error_carries_no_terminal_escape_code(sql: str) -> None:
+    """P24.96: the parser underlines the failing token with ANSI escape codes; an agent gets plain text."""
+    with pytest.raises(SandboxRejected) as caught:
+        precheck(sql)
+    assert caught.value.reason == "parse_error"
+    text = str(caught.value)
+    for code in ("\x1b", "[4m", "[0m"):
+        assert code not in text, repr(text)
+    assert all(ch.isprintable() for ch in text), repr(text)
+
+
 # --- timeout ---------------------------------------------------------------------------------------------
 
 

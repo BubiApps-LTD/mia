@@ -182,6 +182,9 @@ class FakeData {
     };
   }
 
+  /** P24.96: the Outbound calls rows of `/api/settings`; ECB `off_reason: "demo"` = only demo data here. */
+  outbound: { source: string; off_reason: string | null }[] = [];
+
   /** When set, a SQL query answers only once it resolves (a query still running while the scope changes). */
   sqlGate: Promise<void> | null = null;
   /** P24.34: GET paths that answer 500. */
@@ -236,6 +239,7 @@ class FakeData {
     if (url.pathname === "/api/projects") return json([]);
     if (url.pathname === "/api/connections") return json(this.connections);
     if (url.pathname === "/api/setup") return json({ completed: true, demo: this.demo });
+    if (url.pathname === "/api/settings") return json({ outbound: this.outbound });
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
 
@@ -891,6 +895,81 @@ describe("data page: demo freshness (P24.32)", () => {
     expect(realCells[1]?.querySelector("time")).not.toBeNull();
     expect(realCells[1]).toHaveTextContent("2026-10-30 05:05 UTC");
     expect(realCells[3]).toHaveTextContent("2026-10-31 05:00 UTC");
+  });
+});
+
+describe("data page: a demo-only install (P24.96)", () => {
+  function demoOnly(): FakeData {
+    const server = new FakeData();
+    server.connections = [
+      {
+        ...connection("conn-meta", "meta_ads", "Meta Ads demo", "p-snap"),
+        demo: true,
+        demo_data: true,
+      },
+    ];
+    // the demo seeds its own ECB rates; no connection owns them (or the built-in one, demo false)
+    server.streams = [
+      stream("conn-meta", "meta_ads", "campaigns"),
+      stream(null, "ecb_fx", "daily_rates"),
+    ];
+    server.tables = [
+      catalogTable("core.ad_campaigns", {
+        sources: ["meta_ads/campaigns"],
+        last_pull: "2026-10-30T05:05:00Z",
+      }),
+      catalogTable("core.fx_rates", {
+        sources: ["ecb_fx/daily_rates"],
+        last_pull: "2026-10-30T05:05:00Z",
+      }),
+    ];
+    server.outbound = [{ source: "ecb_fx", off_reason: "demo" }];
+    return server;
+  }
+
+  it("Freshness labels the demo's ECB rates Sample data, never a last complete sync", async () => {
+    renderPanel(demoOnly(), "/data?tab=freshness");
+    const ecb = await screen.findByRole("region", { name: /^ecb_fx/ });
+    await waitFor(() => {
+      expect(ecb).toHaveTextContent("Sample data, never syncs");
+    });
+    const [row] = within(ecb).getAllByRole("row").slice(1);
+    if (row === undefined) throw new Error("no ECB row");
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[1]?.querySelector("time")).toBeNull();
+    expect(cells[1]).toHaveTextContent(/^Sample data$/);
+    expect(cells[3]).toHaveTextContent(/^Never$/);
+  });
+
+  it("the Data explorer says Sample data on demo tables, never Last sync", async () => {
+    renderPanel(demoOnly(), "/data?table=core.fx_rates");
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    await waitFor(() => {
+      expect(entry(tree, "core.ad_campaigns")).toHaveTextContent("Sample data");
+    });
+    for (const name of ["core.ad_campaigns", "core.fx_rates"]) {
+      expect(entry(tree, name)).not.toHaveTextContent("Last sync");
+      expect(entry(tree, name).querySelector("time")).toBeNull();
+    }
+    const provenance = await screen.findByTestId("preview-provenance");
+    expect(provenance).toHaveTextContent("Sample data, never syncs");
+    expect(provenance).not.toHaveTextContent("Last sync");
+    const notes = screen.getByRole("region", { name: "Column notes, scrollable" });
+    await waitFor(() => {
+      expect(notes).toHaveTextContent("Sample data, never syncs");
+    });
+    expect(notes).not.toHaveTextContent("Last sync");
+  });
+
+  it("a real install keeps Last sync", async () => {
+    const server = demoOnly();
+    server.connections = [connection("conn-meta", "meta_ads", "Meta Ads", "p-snap")];
+    server.outbound = [{ source: "ecb_fx", off_reason: null }];
+    renderPanel(server);
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    await waitFor(() => {
+      expect(entry(tree, "core.ad_campaigns")).toHaveTextContent("Last sync");
+    });
   });
 });
 

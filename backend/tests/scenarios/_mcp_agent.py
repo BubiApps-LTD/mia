@@ -377,9 +377,15 @@ class McpAgent:
             },
         )
         body: dict[str, Any] = reply.json()
-        if reply.status_code == 403 and body.get("error") == "insufficient_scope":
-            # the step-up refusal (P16.07) reaches the model as the client shows it: a refused call's text
-            refused = {"isError": True, "content": [{"type": "text", "text": body["error_description"]}]}
+        error = body.get("error")
+        if (
+            reply.status_code == 403
+            and isinstance(error, dict)
+            and error["data"]["error"] == "insufficient_scope"
+        ):
+            # the step-up refusal (P16.07) reaches the model as the client shows it: the JSON-RPC error's
+            # message (P24.96), the text of a refused call
+            refused = {"isError": True, "content": [{"type": "text", "text": error["message"]}]}
             self.rounds.append(refused)
             return refused
         assert "error" not in body, body

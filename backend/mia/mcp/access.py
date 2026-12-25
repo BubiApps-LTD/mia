@@ -25,6 +25,9 @@ class MiaAccessToken(AccessToken):
     setup_hash: str | None = None
     """The setup token only: the SHA-256 of the very token that authenticated the request, so a link it makes
     is bound to that token and dies with it, even when a newer token replaced it meanwhile (P16.15)."""
+    audit_id: str | None = None
+    """A setup-principal helper token only (P24.96): its own ``hlp_`` ID, which the audit records instead
+    of ``token_id`` (``setup``), so its calls are the local agent's (P24.80) and never a second agent."""
     demo_portfolio: bool = False
     """Set only by ``MiaMCPServer.call_tool`` beside ``demo_reads``: a ``portfolio`` read would be admitted on
     this call path now (every project is a demo project, P21.11), so ``projects_list`` reports

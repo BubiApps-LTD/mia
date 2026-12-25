@@ -34,7 +34,8 @@ export type HealthKind =
   | "attention"
   | "expiring"
   | "untested"
-  | "no_credential";
+  | "no_credential"
+  | "off";
 
 /** Every status word of the one model, in the order a source moves through them (docs/panel/panel.md). */
 /** The id prefix of a built-in connection (`mia.state.builtin`, P14.06). */
@@ -51,6 +52,7 @@ export const STATUS_WORDS = {
   failed: "Sync failed",
   retrying: "Retrying",
   demo: "Demo data",
+  off: "Off",
 } as const;
 
 /** The classified reason of a failed publish (P11.32) in words. */
@@ -131,7 +133,10 @@ export function connectionHealth(c: HealthInput, now: Date = new Date()): Health
  */
 export function builtinHealth(sync: SyncInfo): Health {
   if (sync.feeds_attention > 0) return { kind: "attention", text: "Needs attention" };
-  return dataState(sync);
+  const state = dataState(sync);
+  // P24.96: it holds no key, so "Key verified" (nothing synced, queued or scheduled) is an idle built-in
+  // source: off while only demo data is here or before the first real source (P24.85), never Fresh
+  return state.kind === "verified" ? { kind: "off", text: STATUS_WORDS.off } : state;
 }
 
 /**
@@ -317,7 +322,8 @@ const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
   syncing: 10,
   queued: 11,
   verified: 12,
-  no_credential: 13,
+  off: 13,
+  no_credential: 14,
 };
 
 /**

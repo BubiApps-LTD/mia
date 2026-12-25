@@ -44,6 +44,10 @@ describe("tool words (P24.08)", () => {
       "Sync of fact_installs from google_ads finished",
     );
     expect(plainSummary("Москва 東京")).toBe("Москва 東京");
+    // P24.96: a tool whose every call failed keeps the server's mark, never reads as done
+    expect(plainSummary("3 calls: actions_propose (failed), sql_query")).toBe(
+      "3 requests: suggested an ad change (failed), ran a query",
+    );
   });
 
   it("does not echo an unknown tool name", () => {

@@ -711,6 +711,11 @@ describe("connections", () => {
     const demoGroup = within(table).getByRole("rowgroup", { name: /^Demo data/ });
     expect(within(demoGroup).queryByRole("row", { name: /ECB exchange rates/ })).toBeNull();
     expect(within(demoGroup).getByRole("row", { name: /Demo one/ })).toBeInTheDocument();
+    // P24.96: an idle built-in source holds no key and fetches nothing: Off, never "Key verified" or Fresh
+    expect(within(ecb).queryByText("Key verified")).toBeNull();
+    expect(within(ecb).getByText("Off")).toBeInTheDocument();
+    expect(within(table).queryByRole("rowgroup", { name: /^Fresh/ })).toBeNull();
+    expect(within(table).getByRole("rowgroup", { name: /^Off/ })).toBeInTheDocument();
   });
 
   it("the built-in ECB row without a real source says it starts with the first one (P24.85)", () => {

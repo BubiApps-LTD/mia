@@ -487,7 +487,7 @@ def test_a_call_without_its_scope_gets_insufficient_scope(client: TestClient) ->
     assert 'error="insufficient_scope"' in challenge
     assert 'scope="sync"' in challenge
     assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in challenge
-    assert refused.json()["error"] == "insufficient_scope"
+    assert refused.json()["error"]["data"] == {"error": "insufficient_scope", "scope": "sync"}  # P24.96
     assert "sync_request needs sync" in refused.json()["error_description"]
 
     legacy = _tool_call(client, read, "sync_request", headers=False)

@@ -386,7 +386,11 @@ async def test_a_budget_increase_needs_the_ceiling_and_the_account_limit_and_sta
     up30 = act("campaign/c1", "set_daily_budget", amount="130")
     assert "no daily budget ceiling is set" in await refused(site, up30)
     site.rules.set_budget_ceiling(CONN, "campaign/c1", "500", "USD", actor="panel:s1")
-    assert "no daily budget increase limit is set for this account" in await refused(site, up30)
+    missing = await refused(site, up30)
+    assert "no daily budget increase limit is set for this account" in missing
+    # P24.96: the refusal names the limit as the panel labels it, the account and the Guardrails page
+    assert f'"Daily budget increase limit" for {CONN}' in missing, missing
+    assert "Guardrails page /actions/guardrails (human_step_link step=guardrails)" in missing, missing
     site.rules.set_account_limit(CONN, "100", "USD", actor="panel:s1")
     result = await ok(site, up30)
     (action,) = result["actions"]
@@ -475,7 +479,11 @@ async def test_starting_a_paused_campaign_counts_as_a_budget_increase_and_needs_
 ) -> None:
     site.writes_on()
     start = act("campaign/c5", "set_status", status="active")
-    assert "no daily budget increase limit is set" in await refused(site, start)
+    restart = await refused(site, start)
+    assert "no daily budget increase limit is set" in restart
+    assert "Guardrails page /actions/guardrails (human_step_link step=guardrails)" in restart, (
+        restart
+    )  # P24.96
     site.budgets(account="40")
     (action,) = (await ok(site, start))["actions"]
     assert action["reauthentication_required"] is True

@@ -17,6 +17,7 @@ import {
   useDataCatalog,
   useDataFreshness,
   useDataTable,
+  useSettings,
   useSetupState,
   useTablePreview,
 } from "@/api/queries";
@@ -236,6 +237,36 @@ function providersOf(table: CatalogTable): string[] {
     .filter((s) => s !== "");
 }
 
+/** The built-in ECB source, whose rates the demo seeds itself (P24.85). */
+const ECB_SOURCE = "ecb_fx";
+
+/**
+ * The sources whose rows are the demo's sample data (P24.96): every connection of the source is the demo's
+ * (`demo` or `demo_data`), and the ECB rates while only demo data is here (its Outbound calls row is off
+ * for "demo", P24.85), with or without the built-in connection. `undefined` until the connections load.
+ */
+function sampleSources(
+  connections: readonly ConnectionSummary[] | undefined,
+  outbound: readonly { source: string; off_reason?: string | null }[] | undefined,
+): ReadonlySet<string> | undefined {
+  if (connections === undefined) return undefined;
+  const real = new Set(connections.filter((c) => !(c.demo || c.demo_data)).map((c) => c.source));
+  const out = new Set(
+    connections.filter((c) => (c.demo || c.demo_data) && !real.has(c.source)).map((c) => c.source),
+  );
+  if (outbound?.some((row) => row.source === ECB_SOURCE && row.off_reason === "demo") === true) {
+    out.add(ECB_SOURCE);
+  }
+  return out;
+}
+
+/** A table every provider of which serves only the demo's sample data (P24.96). */
+function isSampleTable(table: CatalogTable | undefined, sample: ReadonlySet<string> | undefined) {
+  if (table === undefined || sample === undefined) return false;
+  const providers = providersOf(table);
+  return providers.length > 0 && providers.every((p) => sample.has(p));
+}
+
 /** The restated window as a short field; the prose is in the notes pane (X-16). */
 function restatedShort(window: string | null): string {
   if (window === null) return "none";
@@ -250,10 +281,29 @@ function restatedShort(window: string | null): string {
 function SyncFields({
   table,
   connected,
+  sample,
 }: {
   table: CatalogTable;
   connected: ReadonlySet<string> | undefined;
+  sample: ReadonlySet<string> | undefined;
 }) {
+  if (isSampleTable(table, sample)) {
+    // P24.96: the demo's rows were loaded once and never sync; the load time is the title
+    return (
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-2 text-xs text-muted-foreground">
+        <dt>Data</dt>
+        <dd
+          data-field="last-sync"
+          className="whitespace-nowrap"
+          {...(table.last_pull === null ? {} : { title: `Loaded ${ageTitle(table.last_pull)}` })}
+        >
+          Sample data
+        </dd>
+        <dt>Refresh window</dt>
+        <dd data-field="restated">{restatedShort(table.restatement_window)}</dd>
+      </dl>
+    );
+  }
   if (table.last_pull === null) {
     // P24.34: before the connection list loads, MIA cannot say no source is connected
     const linked = providersOf(table).some((p) => connected?.has(p) === true);
@@ -285,6 +335,7 @@ function SchemaTree({
   search,
   scope,
   connected,
+  sample,
   onSearch,
 }: {
   tables: CatalogTable[];
@@ -292,6 +343,7 @@ function SchemaTree({
   search: DataSearch;
   scope: string;
   connected: ReadonlySet<string> | undefined;
+  sample: ReadonlySet<string> | undefined;
   onSearch: (patch: SearchPatch) => void;
 }) {
   const id = useId();
@@ -409,7 +461,7 @@ function SchemaTree({
                           >
                             {breakAtUnderscores(t.table)}
                           </button>
-                          <SyncFields table={t} connected={connected} />
+                          <SyncFields table={t} connected={connected} sample={sample} />
                         </li>
                       ))}
                       {rows.length > limit ? (
@@ -449,11 +501,14 @@ function PreviewPane({
   project,
   scope,
   publishedAt,
+  sample,
 }: {
   table: string;
   project: string;
   scope: string;
   publishedAt: string | null;
+  /** P24.96: the table holds only the demo's sample data. */
+  sample: boolean;
 }) {
   const detail = useDataTable(table);
   const preview = useTablePreview(table, project, PREVIEW_LIMIT);
@@ -486,7 +541,9 @@ function PreviewPane({
         </div>
         <p data-testid="preview-provenance" className="text-xs text-muted-foreground">
           {publishedText(publishedAt)}
-          {lastPull === undefined ? null : lastPull === null ? (
+          {sample ? (
+            ` · ${DEMO_FEED_TEXT}`
+          ) : lastPull === undefined ? null : lastPull === null ? (
             " · Not synced yet"
           ) : (
             <>
@@ -507,7 +564,7 @@ function PreviewPane({
   );
 }
 
-function NotesPane({ table, scope }: { table: string; scope: string }) {
+function NotesPane({ table, scope, sample }: { table: string; scope: string; sample: boolean }) {
   const detail = useDataTable(table);
   const d = detail.data;
   return (
@@ -530,8 +587,22 @@ function NotesPane({ table, scope }: { table: string; scope: string }) {
               <dd className={d.sources.length === 0 ? undefined : "font-mono break-all"}>
                 {d.sources.length === 0 ? "not documented" : d.sources.join(", ")}
               </dd>
-              <dt className="font-medium">Last sync</dt>
-              <dd>{d.last_pull === null ? "Not synced yet" : <When value={d.last_pull} />}</dd>
+              {sample ? (
+                // P24.96: the demo's rows, loaded once; the load time is the title
+                <>
+                  <dt className="font-medium">Data</dt>
+                  <dd
+                    {...(d.last_pull === null ? {} : { title: `Loaded ${ageTitle(d.last_pull)}` })}
+                  >
+                    {DEMO_FEED_TEXT}
+                  </dd>
+                </>
+              ) : (
+                <>
+                  <dt className="font-medium">Last sync</dt>
+                  <dd>{d.last_pull === null ? "Not synced yet" : <When value={d.last_pull} />}</dd>
+                </>
+              )}
               <dt className="font-medium">Recent data refresh window</dt>
               <dd>{d.restatement_window ?? "none documented"}</dd>
             </dl>
@@ -631,6 +702,7 @@ function feedGroups(
   streams: readonly Stream[],
   connections: readonly ConnectionSummary[] | undefined,
   projects: DataCatalog["projects"],
+  sample: ReadonlySet<string> | undefined,
 ): FeedGroup[] {
   const groups = new Map<string, FeedGroup>();
   for (const s of streams) {
@@ -657,7 +729,8 @@ function feedGroups(
         project,
         label: `${name} · ${project}`,
         source: c?.source ?? s.source,
-        demo: c?.demo === true,
+        // P24.96: also a demo connection kept after Disconnect and the demo's own ECB rates
+        demo: c?.demo === true || c?.demo_data === true || sample?.has(s.source) === true,
         streams: [],
       };
       groups.set(key, group);
@@ -678,8 +751,10 @@ function FreshnessPanel({
 }) {
   const freshness = useDataFreshness(project);
   const connections = useConnections();
+  const settings = useSettings();
+  const sample = sampleSources(connections.data, settings.data?.outbound);
   const f = freshness.data;
-  const groups = f === undefined ? [] : feedGroups(f.streams, connections.data, projects);
+  const groups = f === undefined ? [] : feedGroups(f.streams, connections.data, projects, sample);
   return (
     <section aria-label="Freshness" data-testid="data-pane" className={PANE}>
       <PaneHeader title="Freshness" scope={scope} />
@@ -1007,6 +1082,12 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
     connections.data === undefined
       ? undefined
       : new Set(connections.data.filter((c) => c.credential_set).map((c) => c.source));
+  // P24.96: the demo's tables read Sample data, never a last sync
+  const sample = sampleSources(connections.data, useSettings().data?.outbound);
+  const chosenSample = isSampleTable(
+    data?.tables.find((t) => t.table === search.table),
+    sample,
+  );
 
   function update(patch: SearchPatch) {
     // from the router's current search, not this render's: two quick changes both land
@@ -1060,6 +1141,7 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
                 search={search}
                 scope={scope}
                 connected={connected}
+                sample={sample}
                 onSearch={update}
               />
               {search.table === undefined ? (
@@ -1071,8 +1153,9 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
                     project={project}
                     scope={scope}
                     publishedAt={data.published_at}
+                    sample={chosenSample}
                   />
-                  <NotesPane table={search.table} scope={scope} />
+                  <NotesPane table={search.table} scope={scope} sample={chosenSample} />
                 </>
               )}
             </div>

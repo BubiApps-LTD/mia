@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 506,347 bytes, about 168,783 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 507,242 bytes, about 169,081 tokens (measured 2026-12-25); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 `tools/list` holds only the tools the token's scopes can call ([ADR-0065](../architecture/adr/0065-tools-list-follows-the-token-scopes.md)). Per token, from the same check:
 
@@ -13,7 +13,7 @@ Context cost: `tools/list`: 506,347 bytes, about 168,783 tokens (measured 2026-1
 | `read` | read | 39 | 206,351 bytes, about 68,784 tokens | 38,701 bytes, about 12,901 tokens |
 | `analyst` | read, sync, memory | 50 | 252,771 bytes, about 84,257 tokens | 54,451 bytes, about 18,151 tokens |
 | `setup` | read, sync, memory, configure, secrets | 71 | 388,372 bytes, about 129,458 tokens | 81,467 bytes, about 27,156 tokens |
-| `every scope` | read, sync, propose, memory, configure, secrets, admin | 98 | 506,347 bytes, about 168,783 tokens | 106,903 bytes, about 35,635 tokens |
+| `every scope` | read, sync, propose, memory, configure, secrets, admin | 98 | 507,242 bytes, about 169,081 tokens | 106,903 bytes, about 35,635 tokens |
 
 ## action_verify_manual
 
@@ -29826,6 +29826,28 @@ Context cost: `tools/list`: 506,347 bytes, about 168,783 tokens (measured 2026-1
   },
   "outputSchema": {
     "$defs": {
+      "LocalAgentSessions": {
+        "additionalProperties": false,
+        "description": "The local agent's session tokens, one per ``mia agent-header`` run (P24.96).",
+        "properties": {
+          "live": {
+            "description": "Session tokens still valid (each expires after 12 hours).",
+            "title": "Live",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Session tokens on record, expired and revoked included.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "live",
+          "total"
+        ],
+        "title": "LocalAgentSessions",
+        "type": "object"
+      },
       "McpPreset": {
         "additionalProperties": false,
         "description": "A token preset the create form offers (P20.04): a name and its scopes in canonical order.",
@@ -30059,12 +30081,16 @@ Context cost: `tools/list`: 506,347 bytes, about 168,783 tokens (measured 2026-1
         "title": "Public Url"
       },
       "tokens": {
-        "description": "Every token, active and revoked: metadata only (U-08).",
+        "description": "Every token a person made, active and revoked, then the local agent grant (kind grant): metadata only (U-08). The agent-header session tokens are not listed one by one: they fold under the grant row (its last_call_at is their newest call), counted in local_agent_sessions.",
         "items": {
           "$ref": "#/$defs/McpTokenInfo"
         },
         "title": "Tokens",
         "type": "array"
+      },
+      "local_agent_sessions": {
+        "$ref": "#/$defs/LocalAgentSessions",
+        "description": "The agent-header session tokens (kind helper) of the local agent, as the panel's Local agent section counts them."
       },
       "projects": {
         "description": "The projects a token can be limited to.",
@@ -30093,6 +30119,7 @@ Context cost: `tools/list`: 506,347 bytes, about 168,783 tokens (measured 2026-1
       "endpoint",
       "public_url",
       "tokens",
+      "local_agent_sessions",
       "projects",
       "presets",
       "default_preset"

@@ -215,8 +215,11 @@ EngineSource = Callable[[], Engine | None]
 
 
 def _token_id() -> str | None:
+    """The ID the audit records: a setup-principal helper token's own ID (P24.96), else the token ID."""
     token = get_access_token()
-    return getattr(token, "token_id", None) if token is not None else None
+    if token is None:
+        return None
+    return getattr(token, "audit_id", None) or getattr(token, "token_id", None)
 
 
 def _row_count(result: CallToolResult | InputRequiredResult) -> int | None:
@@ -614,6 +617,27 @@ def insufficient_scope_challenge(needed: str) -> str:
     return f'Bearer error="insufficient_scope", scope="{needed}"'
 
 
+STEP_UP_ERROR_CODE: Final = -32001
+"""The JSON-RPC error code of a step-up 403's body (implementation-defined server error range)."""
+
+
+def step_up_body(needed: str, message: str) -> dict[str, Any]:
+    """The body of a step-up 403 (P24.96): a JSON-RPC error with ``id: null`` (the body is not read before
+    the refusal), so a client that surfaces a non-2xx JSON-RPC error (the MCP Python SDK does) shows the
+    refusal's text, the ``propose_access`` page included, instead of a bare status. ``error_description``
+    repeats the text for an OAuth-style reader; the challenge stays in ``WWW-Authenticate``."""
+    return {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {
+            "code": STEP_UP_ERROR_CODE,
+            "message": message,
+            "data": {"error": "insufficient_scope", "scope": needed},
+        },
+        "error_description": message,
+    }
+
+
 def scope_refusal(server: MCPServer, caller: Caller, tool: str) -> str:
     """The refusal text of a call ``caller`` may not make (P25.22): the propose tools' human-page refusal
     for a token without propose (P24.79), else ``Caller.require``'s text naming the missing scope."""
@@ -646,7 +670,7 @@ class ScopeStepUp:
             return
         tool, needed, message, user = refusal
         started = time.perf_counter()
-        body = json.dumps({"error": "insufficient_scope", "error_description": message}).encode("utf-8")
+        body = json.dumps(step_up_body(needed, message)).encode("utf-8")
         await send(
             {
                 "type": "http.response.start",
@@ -660,7 +684,8 @@ class ScopeStepUp:
         )
         await send({"type": "http.response.body", "body": body, "more_body": False})
         if isinstance(self._server, MiaMCPServer):  # the refused call is audited like any other (P3.12)
-            token_id = getattr(user.access_token, "token_id", None)
+            access = user.access_token
+            token_id = getattr(access, "audit_id", None) or getattr(access, "token_id", None)
             await self._server._audit(tool, {}, token_id, started, None, message)
 
     async def _refusal(self, scope: Scope) -> tuple[str, str, str, AuthenticatedUser] | None:

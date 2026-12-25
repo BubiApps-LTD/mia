@@ -66,6 +66,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, TextResourceContents, ToolAnnotations
 from sqlalchemy import insert
 
@@ -517,6 +518,7 @@ def _assert_step_up(response: httpx.Response, scope: str) -> None:
     assert 'error="insufficient_scope"' in challenge, challenge
     assert f'scope="{scope}"' in challenge, challenge
     assert f"no {scope} scope" in response.json()["error_description"]
+    assert response.json()["error"]["data"]["error"] == "insufficient_scope"  # P24.96: a JSON-RPC error
 
 
 def _text(result: CallToolResult) -> str:
@@ -1014,6 +1016,28 @@ async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> 
     _assert_step_up(_step_up(site, "all", *sync), "sync")
     proposer = await _calls(site, "proposer", [sync])
     assert "scope" not in _text(proposer[0])  # propose implies sync
+
+
+async def test_a_step_up_refusal_reaches_an_sdk_client_as_its_text(site: dict[str, str]) -> None:
+    """P24.96: the step-up 403 carries a JSON-RPC error body, so a 2026-07-28 client on the MCP Python SDK
+    shows the refusal's text (the ``propose_access`` page) instead of "Server returned an error response"."""
+    action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
+    http, client = _client(site, "syncer")
+    async with http, client:
+        with pytest.raises(MCPError) as refused:
+            await client.call_tool(
+                "actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "t"}
+            )
+    message = refused.value.error.message
+    assert "Server returned an error response" not in message
+    assert "this token has no propose scope; actions_propose needs propose" in message
+    assert "human_step_link step=propose_access" in message
+    assert "/agents?section=connect&permissions=propose" in message
+    raw = _step_up(site, "syncer", "actions_propose", {"project": PUZZLE})
+    body = raw.json()
+    assert body["jsonrpc"] == "2.0"
+    assert body["error"]["message"] == message
+    assert body["error"]["data"] == {"error": "insufficient_scope", "scope": "propose"}
 
 
 # --- injection set (S-08) ----------------------------------------------------------------------------------

@@ -28,6 +28,7 @@ const EXPECTED: Record<HealthKind, string> = {
   attention: "failing",
   needs_sign_in: "failing",
   no_credential: "off",
+  off: "off",
   demo: "demo",
 };
 

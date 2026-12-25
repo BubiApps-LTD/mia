@@ -27,10 +27,11 @@ Free text (``detail``) is masked for secrets before any reader sees it: the valu
 knows and the credential shapes MIA refuses in tool arguments (P24 review r1).
 
 Summaries are built only from tool names, kinds, statuses and validated identifiers (project, table, slug,
-action ID; ``IDENTIFIER``); SQL text is never parsed. Text an agent, a person or a source wrote (call
-arguments, errors, notes, token names, reasons) is in ``detail`` or ``calls[]``: untrusted (S-08), shown in
-the untrusted frame. No event holds a token, a token hash, a panel session ID or a link ID or hash (U-08):
-a panel actor is "Admin", a link is its purpose.
+action ID; ``IDENTIFIER``); SQL text is never parsed. A session's summary marks a tool whose every call in
+it failed ``(failed)`` (P24.96), so a refused ``actions_propose`` never reads as a suggested change. Text
+an agent, a person or a source wrote (call arguments, errors, notes, token names, reasons) is in ``detail``
+or ``calls[]``: untrusted (S-08), shown in the untrusted frame. No event holds a token, a token hash, a
+panel session ID or a link ID or hash (U-08): a panel actor is "Admin", a link is its purpose.
 
 ``Viewer`` says what a caller sees (U-09; the defaults of the P24 spec): the panel and an all-projects
 ``admin`` token see everything. A token restricted to projects sees only events of its projects (never a
@@ -398,7 +399,11 @@ def _sessions(calls: list[_Call], look: _Lookup) -> list[ActivityEvent]:
         for group in groups:
             first, last = group[0], group[-1]
             errors = sum(1 for c in group if c.error is not None)
-            tools = sorted({_ident(c.tool) or "unknown tool" for c in group})
+            names = [(_ident(c.tool) or "unknown tool", c.error is not None) for c in group]
+            # P24.96: a tool whose every call here failed (a refusal included) is marked, so a refused
+            # actions_propose never reads as a suggested change
+            done = {name for name, failed in names if not failed}
+            tools = sorted(n if n in done else f"{n} (failed)" for n in {name for name, _ in names})
             shown = ", ".join(tools[:5]) + (f" and {len(tools) - 5} more" if len(tools) > 5 else "")
             noun = "call" if len(group) == 1 else "calls"
             events.append(

@@ -252,3 +252,34 @@ async def test_a_helper_token_minted_while_its_grant_is_revoked_never_comes_back
             assert found is None, "a token minted under the revoked grant is valid under the new one"
     finally:
         engine.dispose()
+
+
+async def test_setup_phase_helper_calls_are_the_same_local_agent_as_after_the_grant(
+    fresh: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """P24.96: a setup-principal helper token is admitted as the bootstrap principal, but its calls are the
+    local agent's: the audit keeps the helper's own ID, so Home and Activity count one agent, "Local agent
+    (agent-header)", before and after the grant, never a second agent named "Agent"."""
+    from mia.manage.activity import ActivityFilters, activity_page
+
+    with TestClient(create_app(), base_url=LOOPBACK) as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        setup = _helper(capsys)  # setup open, no grant: a setup-principal token
+        agent = McpAgent(client, setup)
+        _ok(agent.call("setup_step", {"step": "mode", "mode": "connect"}))
+        project = _ok(agent.call("setup_step", {"step": "first_project", "name": PROJECT_NAME}))["state"][
+            "project_id"
+        ]
+        browser = HumanBrowser(
+            client,
+            {"agent_grant": PageScript({"scopes": ["read", "configure"], "projects": None})},
+            password=PASSWORD,
+        )
+        agent.browser = browser
+        assert _ok(agent.call("setup_admin_link", {}))["outcome"] == "done"
+        _ok(McpAgent(client, _helper(capsys)).call("projects_list", {}))
+
+        agents = activity_page(engine, filters=ActivityFilters(kind="agent")).events
+        assert agents, "no agent session recorded"
+        assert {(e.actor, e.token_id) for e in agents} == {("Local agent (agent-header)", "local_agent")}
+        assert project

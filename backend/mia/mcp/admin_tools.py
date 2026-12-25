@@ -1093,10 +1093,26 @@ BUNDLE_INSTALL: Final = (
 )
 
 
+class LocalAgentSessions(BaseModel):
+    """The local agent's session tokens, one per ``mia agent-header`` run (P24.96)."""
+
+    model_config = ConfigDict(extra="forbid")
+    live: int = Field(description="Session tokens still valid (each expires after 12 hours).")
+    total: int = Field(description="Session tokens on record, expired and revoked included.")
+
+
 class TokensListResult(_Out):
     endpoint: str = Field(description="The MCP endpoint clients connect to.")
     public_url: str | None = Field(description="The public HTTPS URL (null: local use only).")
-    tokens: list[McpTokenInfo] = Field(description="Every token, active and revoked: metadata only (U-08).")
+    tokens: list[McpTokenInfo] = Field(
+        description="Every token a person made, active and revoked, then the local agent grant (kind grant): "
+        "metadata only (U-08). The agent-header session tokens are not listed one by one: they fold under "
+        "the grant row (its last_call_at is their newest call), counted in local_agent_sessions."
+    )
+    local_agent_sessions: LocalAgentSessions = Field(
+        description="The agent-header session tokens (kind helper) of the local agent, as the panel's "
+        "Local agent section counts them."
+    )
     projects: list[McpProjectChoice] = Field(description="The projects a token can be limited to.")
     presets: list[McpPreset] = Field(
         description="The token presets of the panel form and mia mcp-token create --preset (scopes only)."
@@ -1395,7 +1411,12 @@ class TokenToolService(_TokenCreate):
             untrusted=UntrustedFields(fields=list(TOKEN_UNTRUSTED)),
             endpoint=tab.endpoint,
             public_url=tab.public_url,
-            tokens=[_safe_info(t) for t in tab.tokens],
+            # P24.96: one row for the local agent, as in the panel: the session tokens fold under the grant
+            tokens=[_safe_info(t) for t in tab.tokens if t.kind != "helper"],
+            local_agent_sessions=LocalAgentSessions(
+                live=sum(1 for t in tab.tokens if t.kind == "helper" and t.active),
+                total=sum(1 for t in tab.tokens if t.kind == "helper"),
+            ),
             projects=[p.model_copy(update={"name": escape(p.name)}) for p in tab.projects],
             presets=tab.presets,
             default_preset=tab.default_preset,

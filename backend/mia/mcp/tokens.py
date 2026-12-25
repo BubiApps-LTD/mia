@@ -564,6 +564,7 @@ class TokenStore:
                 projects=None,
                 bootstrap=True,
                 setup_hash=match.token_hash,
+                audit_id=match.token_id,  # P24.96: the local agent's call, audited under its helper ID
             )
         return MiaAccessToken(
             token=match.token_id,

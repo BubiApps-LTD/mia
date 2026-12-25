@@ -720,9 +720,11 @@ def evaluate(
             if verdict.budget_increase is not None and verdict.currency is not None:
                 limit = s.account_limits.get(p.connection_id)
                 if limit is None:
-                    raise GuardrailViolation(
+                    raise GuardrailViolation(  # P24.96: the limit as the panel labels it, and its page
                         "no daily budget increase limit is set for this account; no budget increase or start "
-                        "of a paused entity can be proposed until the user enters it in the panel"
+                        "of a paused entity (a restart) can be proposed until the human enters "
+                        f'"Daily budget increase limit" for {p.connection_id} on MIA\'s Guardrails page '
+                        "/actions/guardrails (human_step_link step=guardrails)"
                     )
                 if limit.currency != verdict.currency:
                     raise GuardrailViolation(

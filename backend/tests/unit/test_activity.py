@@ -751,3 +751,18 @@ def test_a_swept_helper_tokens_calls_still_show_the_local_agent(engine: Engine) 
     seen = activity_page(engine, viewer, ActivityFilters(kind="agent")).events
     assert seen[0].actor == "Local agent (agent-header)"
     assert "SELECT old" in (seen[0].calls[0].arguments or "")
+
+
+def test_a_refused_call_is_not_summarised_as_done(engine: Engine) -> None:
+    """P24.96: a session whose actions_propose was refused does not read "suggested an ad change": a tool
+    whose every call in the session failed is marked ``(failed)``; one that also succeeded is not."""
+    refused = "this token has no propose scope; actions_propose needs propose"
+    AuditLog(engine).record(tool="actions_propose", arguments={"project": "p1"}, token_id="tok-1",  # noqa: S106
+                            duration_ms=2, called_at=T0, project="p1", error=refused)  # fmt: skip
+    _call(engine, "tok-1", T0 + timedelta(minutes=1), project="p1")
+    AuditLog(engine).record(tool="sql_query", arguments={"project": "p1"}, token_id="tok-1",  # noqa: S106
+                            duration_ms=2, called_at=T0 + timedelta(minutes=2), project="p1",
+                            error="Parser Error")  # fmt: skip
+    [event] = activity_page(engine, filters=ActivityFilters(kind="agent")).events
+    assert event.summary == "3 calls: actions_propose (failed), sql_query"
+    assert event.error_count == 2

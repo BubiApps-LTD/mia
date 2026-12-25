@@ -61,6 +61,7 @@ const STATUS_STYLE: Readonly<
   attention: { icon: TriangleAlertIcon, variant: "destructive" },
   untested: { icon: CircleHelpIcon, variant: "muted" },
   no_credential: { icon: CircleDashedIcon, variant: "muted" },
+  off: { icon: CircleDashedIcon, variant: "muted" },
 };
 
 const TEXT_TONE: Readonly<Record<StatusVariant, string>> = {
