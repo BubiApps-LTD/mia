@@ -164,21 +164,27 @@ const REVIEW_GONE_OUTCOMES: Record<GoneKind, string> = {
 
 /**
  * A dead review link (P24.75): its kind, and the state word of the change when it was decided elsewhere (a
- * second tab, or Approvals), so a used link never reads "Nothing was sent".
+ * second tab, or Approvals), so a used link never reads "Nothing was sent". `outcome` overrides the line for
+ * a change that ended without a decision (P24.93: the agent cancelled it), which never reads "decided".
  */
-type ReviewGoneState = { kind: GoneKind; decided?: string };
+type ReviewGoneState = { kind: GoneKind; decided?: string; outcome?: string };
+
+/** The outcome line of a change the agent cancelled before anyone decided (P24.93). */
+const CANCELLED_OUTCOME = "Your agent cancelled this change. Nothing was sent to your ad account.";
 
 /** The outcome line of a link used elsewhere: the change's state now, and where what was sent is. */
 function decidedElsewhere(word: string): string {
   return `It was already decided in another tab or in Approvals and now reads ${word}. What was sent to your ad account is in Approvals.`;
 }
 
-function ReviewGone({ kind, decided }: ReviewGoneState) {
+function ReviewGone({ kind, decided, outcome }: ReviewGoneState) {
   return (
     <LinkGone
       kind={kind}
       headingId="review-gone"
-      outcome={decided === undefined ? REVIEW_GONE_OUTCOMES[kind] : decidedElsewhere(decided)}
+      outcome={
+        outcome ?? (decided === undefined ? REVIEW_GONE_OUTCOMES[kind] : decidedElsewhere(decided))
+      }
       next={
         <Link to="/actions" className="font-medium underline underline-offset-4">
           Open Approvals
@@ -286,7 +292,9 @@ function ReviewDecision({
    * Which dead link a 404 of the decision is (P24.75). The server's one 404 never says whether the link was
    * used or expired, and the clock alone cannot tell: another tab may have used the link before it expired.
    * So the page reads the change itself: decided means used elsewhere (never "Nothing was sent"); still
-   * waiting and past the expiry means expired; unreadable means the undistinguished "gone".
+   * waiting and past the expiry, or expired on the server, means expired; cancelled by the agent says so
+   * and that nothing was sent (P24.93: neither of the two was decided in another tab); unreadable means
+   * the undistinguished "gone".
    */
   async function goneState(): Promise<ReviewGoneState> {
     const { data } = await client.GET("/api/actions/proposals/{proposal_id}", {
@@ -294,6 +302,8 @@ function ReviewDecision({
     });
     const now = data?.actions.find((a) => a.action_id === action.action_id);
     if (now === undefined) return { kind: "gone" };
+    if (now.status === "expired") return { kind: "expired" };
+    if (now.status === "cancelled") return { kind: "gone", outcome: CANCELLED_OUTCOME };
     if (now.status !== "pending_approval") {
       return { kind: "used", decided: adState(now.status, now.outcome_kind).word };
     }

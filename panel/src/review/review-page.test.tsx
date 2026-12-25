@@ -826,6 +826,39 @@ describe("a review link used in another tab (P24.75)", () => {
     expect(screen.getByText("Nothing was sent to your ad account.")).toBeInTheDocument();
   });
 
+  it("says the agent cancelled it and nothing was sent, never 'decided in another tab' (P24.93)", async () => {
+    await approveIn(secondTab("cancelled"));
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "This link has expired or was already used",
+      }),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/decided in another tab/i);
+    expect(
+      screen.getByText("Your agent cancelled this change. Nothing was sent to your ad account."),
+    ).toBeInTheDocument();
+  });
+
+  it("says an expired change expired and nothing was sent, never 'decided in another tab' (P24.93)", async () => {
+    await approveIn(secondTab("expired"));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This link has expired" }),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/decided in another tab/i);
+    expect(screen.getByText("Nothing was sent to your ad account.")).toBeInTheDocument();
+  });
+
+  it("still says 'decided in another tab' for a change rejected elsewhere (P24.93)", async () => {
+    await approveIn(secondTab("rejected"));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This link was already used" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/already decided in another tab or in Approvals and now reads Rejected/),
+    ).toBeInTheDocument();
+  });
+
   it("does not claim an expiry when the change cannot be read", async () => {
     await approveIn(secondTab(null));
     expect(
