@@ -38,7 +38,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | review follow-up open: P23.09 (one-letter uppercase extensions .C, .H, .R, .S in the name scan); done so far (P23.01–P23.08 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page, the hashed forbidden-name scan and filling marks under the MIA mark, ECB and GitHub tiles in the site grid, the name scan matching file-name stems) |
 | P24 | IN_PROGRESS | Panel console | The review follow-ups and the clean-install walkthrough fixes are done; P24.92 and P24.93 (phase review r0 minors) open; P24.08 waits for ⏸M43 (the owner decides the judge gate); P24.22–P24.70 done ([notes](docs/todo/status-notes.md#p24)) |
-| P25 | IN_PROGRESS | README, media, docs and discoverability | P25.24–P25.37 (README, hero, recordings and logo fixes from the walkthrough and the judges; P25.20 and P25.21 merged into P25.34); P25.10 waits for ⏸M43 ([notes](docs/todo/status-notes.md#p25)) |
+| P25 | IN_PROGRESS | README, media, docs and discoverability | P25.25–P25.37 (README, hero, recordings and logo fixes from the walkthrough and the judges; P25.20 and P25.21 merged into P25.34); P25.10 waits for ⏸M43 ([notes](docs/todo/status-notes.md#p25)) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
