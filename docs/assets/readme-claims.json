@@ -25,7 +25,7 @@
    "values": [
     "12"
    ],
-   "source": "file:backend/mia/mcp/tokens.py:154",
+   "source": "file:backend/mia/mcp/tokens.py:166",
    "note": "HELPER_TOKEN_TTL: an agent-header token lives 12 hours"
   },
   {
@@ -33,7 +33,7 @@
    "values": [
     "60"
    ],
-   "source": "file:backend/mia/mcp/tokens.py:97",
+   "source": "file:backend/mia/mcp/tokens.py:109",
    "note": "SETUP_TOKEN_TTL: a setup token is valid 60 minutes"
   },
   {
