@@ -5,7 +5,7 @@ import { CircleCheck, Download, Hourglass, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import type { McpIssuedToken, McpTab } from "@/api/client";
-import { useMcpCalls } from "@/api/queries";
+import { useMcpCalls, useSetupState } from "@/api/queries";
 import { CopySnippet } from "@/components/copy-snippet";
 import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -320,6 +320,13 @@ export function ConnectTab({
   const signsIn = !blocked && !usesToken(client);
   const asked = requested !== undefined && requested.length > 0 ? requested : null;
   const asksPropose = asked?.includes("propose") === true;
+  const setup = useSetupState(tryAsking).data;
+  // P24.83: a finished demo install offers the demo's own starter questions (one source:
+  // mia.demo.questions via GET /api/setup), so the first try is answerable from the demo data.
+  const prompts: readonly string[] =
+    setup?.mode === "demo" && setup.demo.status === "done" && setup.starter_questions.length > 0
+      ? setup.starter_questions.map((q) => q.text)
+      : TRY_ASKING;
   useEffect(() => {
     onSignsIn?.(signsIn);
   }, [onSignsIn, signsIn]);
@@ -406,7 +413,7 @@ export function ConnectTab({
             MIA stores the data; your agent does the math.
           </p>
           <ul className="list-disc space-y-1 pl-6 text-sm" aria-label="Try asking">
-            {TRY_ASKING.map((prompt) => (
+            {prompts.map((prompt) => (
               <li key={prompt}>{prompt}</li>
             ))}
           </ul>

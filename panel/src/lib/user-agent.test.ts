@@ -30,6 +30,11 @@ describe("describeUserAgent", () => {
       "Chrome on Android",
     ],
     ["Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0", "Firefox on Linux"],
+    // P24.83: headless Chrome (a clean-install run's browser) is Chrome, not Safari
+    [
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+      "Chrome on Linux",
+    ],
     ["curl/8.5.0", "Unknown browser"],
     [null, "Unknown browser"],
   ])("%s -> %s", (agent, words) => {

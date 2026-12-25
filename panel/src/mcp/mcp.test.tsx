@@ -24,6 +24,7 @@ import {
   placesFor,
   shellQuote,
   TOKEN_PLACEHOLDER,
+  TRY_ASKING,
 } from "@/mcp/clients";
 import { TERMINAL_CLASS } from "@/mcp/connect-tab";
 import { createAppRouter } from "@/router";
@@ -105,6 +106,8 @@ class FakeMcp {
 
   dcr = false;
   publicUrl: string | null = null;
+  /** What GET /api/setup answers; P24.83 swaps in a finished demo install. */
+  setup: unknown = { completed: true };
   clients: OAuthClientInfo[] = [
     {
       client_id: "mia_client_dyn",
@@ -247,7 +250,7 @@ class FakeMcp {
       return json(this.tab());
     }
     if (url.pathname === "/api/projects") return json([]);
-    if (url.pathname === "/api/setup") return json({ completed: true });
+    if (url.pathname === "/api/setup") return json(this.setup);
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
 }
@@ -634,6 +637,58 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
     const section = heading.closest("section") as HTMLElement;
     expect(section).toHaveTextContent("MIA stores the data; your agent does the math.");
     expect(within(section).getAllByRole("listitem").length).toBeGreaterThanOrEqual(3);
+  });
+
+  // P24.83: a demo user's first try must be answerable from the demo data, so a finished demo install lists
+  // the demo's starter questions (GET /api/setup, one source in mia.demo.questions) instead of TRY_ASKING.
+  it("lists only the demo's starter questions on a finished demo install (P24.83)", async () => {
+    const server = new FakeMcp();
+    const questions = [
+      "Why is Quill Harbor earning less than my other apps?",
+      "Why is Quill Harbor earning less than my other apps, with this app's token?",
+      "What's my ROAS by country and platform for Pebble Tiles over the last ninety days?",
+      "Which Pebble Tiles campaign should I pause?",
+      "Why did Habit Loop's refunds jump in March?",
+      "How did Habit Loop do last week?",
+    ];
+    server.setup = {
+      completed: true,
+      mode: "demo",
+      demo: { status: "done", error: null },
+      starter_questions: questions.map((text, i) => ({
+        text,
+        needs: i === 0 ? "all_projects" : "project",
+      })),
+    };
+    renderPanel(server);
+    const list = await screen.findByRole("list", { name: "Try asking" });
+    await waitFor(() => {
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(questions);
+    });
+    expect(list).not.toHaveTextContent("list the newest one- and two-star App Store reviews");
+  });
+
+  it("keeps the general questions on a connect install (P24.83)", async () => {
+    const server = new FakeMcp();
+    server.setup = {
+      completed: true,
+      mode: "connect",
+      demo: { status: "idle", error: null },
+      starter_questions: [],
+    };
+    renderPanel(server);
+    const list = await screen.findByRole("list", { name: "Try asking" });
+    await waitFor(() => {
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual([...TRY_ASKING]);
+    });
   });
 
   it("renders terminal blocks in the foreground-on-muted pair and wraps long lines", async () => {
