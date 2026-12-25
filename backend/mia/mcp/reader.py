@@ -119,7 +119,8 @@ from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.repos import RepoSyncStore
 from mia.state.schema import connections as connections_table
 from mia.state.schema import gaps, jobs
-from mia.state.settings import mcp_hash_key
+from mia.state.settings import get_setting, mcp_hash_key
+from mia.state.setup import MODE_KEY
 from mia.supervisor import QueryError
 from mia.warehouse.catalog import ALWAYS, JSON_COLUMN, JsonField, catalog_dir, load_catalog, pitfall_tag
 from mia.warehouse.publish_state import read_publish_state
@@ -2517,12 +2518,17 @@ class ReadService:
             (p.covered_through for p in pulls if p.last_complete and p.covered_through), default=None
         )
         today = now.astimezone(UTC).date()
-        if covered is None and not builtin_pulls_on(self._engine()):
-            # P24.85: the built-in pull waits for the install's first real source
-            out.append(
-                f"{name}: off until the first real source is connected; on a demo install core.fx_rates "
-                "holds the demo's sample rates"
-            )
+        if not builtin_pulls_on(self._engine()):
+            # P24.85: the built-in pull waits for the install's first real source, so rates an earlier version
+            # pulled are old on purpose: said first, never as "stale"
+            demo = get_setting(self._engine(), MODE_KEY) == "demo"
+            text = f"{name}: off until the first real source is connected"
+            if demo:
+                text += "; core.fx_rates holds the demo's sample rates"
+            if covered is not None:
+                text += f"; the earlier pulls stay in the lake (newest rate {covered[:10]})"
+                text += " and replace the sample rates on overlapping days" if demo else ""
+            out.append(text)
         elif covered is None:
             out.append(
                 f"{name}: never pulled yet, so core.fx_rates is empty until the first pull completes "

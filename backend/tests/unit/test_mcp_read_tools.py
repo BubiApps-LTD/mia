@@ -878,11 +878,14 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     from mia.connectors.ecb_fx import EcbFxConnector
     from mia.connectors.ecb_fx.fake import FakeEcbApi
     from mia.lake.writer import LakeWriter
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
 
     for who in ("solo", "all"):
         # P24.85: no real source yet, so the built-in pull waits and the warning says so
         (warning,) = _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
         assert "off until the first real source is connected" in warning
+        assert "demo" not in warning  # a connect-mode install
     assert _ecb_warnings(ok(await call(ecb_site, "solo", "project_overview", project=SOLO)))
     for who, project in (("solo", SOLO), ("all", "portfolio")):
         status = ok(await call(ecb_site, who, "sync_status", project=project))
@@ -892,17 +895,50 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
 
     today = datetime.now(UTC).date()
     connector = EcbFxConnector()
-    await connector.pull_to_lake(
-        make_client(connector.egress_domains, FakeEcbApi()),
-        LakeWriter(ecb_site["folder"] / "lake"),
-        today - timedelta(days=6),
-        today,
-    )
+
+    async def pull_and_publish(n: int, start: int, end: int, *, real_source: bool = False) -> None:
+        await connector.pull_to_lake(
+            make_client(connector.egress_domains, FakeEcbApi()),
+            LakeWriter(ecb_site["folder"] / "lake"),
+            today - timedelta(days=start),
+            today - timedelta(days=end),
+        )
+        engine = open_state(state_path(ecb_site["folder"]))
+        try:
+            if real_source:
+                ProjectStore(engine).add_connection(
+                    "conn-real",
+                    source="revenuecat",
+                    level="project",
+                    display_name="Real",
+                    owner_project_id=SOLO,
+                )
+            _publish(engine, ecb_site["folder"], n)
+        finally:
+            engine.dispose()
+
+    # P24.85 pre-merge review: pulls of an earlier version, old by now, and still no real source: the pull is
+    # off on purpose, so the warning says that and not that the rates are stale
+    await pull_and_publish(2, 46, 40)
+    for who in ("solo", "all"):
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+        assert "off until the first real source is connected" in warning
+        assert "the earlier pulls stay in the lake" in warning
+        assert "older than the last fixing day" not in warning
+        assert "demo" not in warning
+    (warning,) = _ecb_warnings(ok(await call(ecb_site, "solo", "sync_status", project=SOLO)))
+    assert "the earlier pulls stay in the lake" in warning
     engine = open_state(state_path(ecb_site["folder"]))
-    try:
-        _publish(engine, ecb_site["folder"], 2)
+    try:  # the same install in demo mode: the sample rates are named
+        set_setting(engine, MODE_KEY, "demo")
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, "all", "mia_overview")))
+        assert "core.fx_rates holds the demo's sample rates" in warning
+        assert "replace the sample rates on overlapping days" in warning
+        set_setting(engine, MODE_KEY, "connect")
     finally:
         engine.dispose()
+
+    await pull_and_publish(3, 6, 0, real_source=True)
     for who in ("solo", "all"):
         assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview"))) == []
     status = ok(await call(ecb_site, "solo", "sync_status", project=SOLO))

@@ -257,3 +257,39 @@ def test_a_demo_install_with_earlier_ecb_pulls_warns_and_names_them(tmp_path: Pa
         assert "core.fx_rates" in check.detail
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("mode", [None, "connect"])
+def test_an_install_without_a_source_and_without_the_demo_is_not_told_about_the_demo(
+    tmp_path: Path, mode: str | None
+) -> None:
+    """P24.85 pre-merge review: an earlier version pulled ECB rates before any source was connected. Off a
+    demo install the line says the pull is off and the earlier pulls stay; it names no demo."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.doctor import check_reference_rates
+    from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+        if mode is not None:
+            set_setting(engine, MODE_KEY, mode)
+        check = check_reference_rates(engine)
+        assert check.status is Status.INFO
+        assert check.detail == (
+            "off until the first real source is connected: this install holds no real source yet, so MIA "
+            "calls no ECB host"
+        )
+        _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0)
+        _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0 + timedelta(minutes=5))
+        check = check_reference_rates(engine)
+        assert check.status is Status.INFO
+        assert check.detail.startswith(
+            "off until the first real source is connected: this install holds no real source yet, so MIA "
+            "calls no ECB host; 2 earlier pulls from data-api.ecb.europa.eu stay in the lake (last "
+        )
+        assert "demo" not in check.detail
+    finally:
+        engine.dispose()

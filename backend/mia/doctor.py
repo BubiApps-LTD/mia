@@ -42,6 +42,8 @@ from mia.state import (
 from mia.state import head_revision as state_head_revision
 from mia.state.builtin import BUILTIN_ECB_FX, builtin_pulls_on
 from mia.state.schema import connection_streams, connections, jobs
+from mia.state.settings import get_setting
+from mia.state.setup import MODE_KEY
 from mia.vault import (
     MASTER_KEY_ENV,
     REDACTOR,
@@ -356,6 +358,7 @@ def check_reference_rates(engine: Engine | None) -> Check:
         return Check(name, Status.INFO, "not checked (state database unavailable)")
     try:
         real_source = builtin_pulls_on(engine)
+        demo = get_setting(engine, MODE_KEY) == "demo"
         with engine.connect() as conn:
             present = conn.execute(
                 select(connections.c.status).where(connections.c.connection_id == BUILTIN_ECB_FX)
@@ -380,7 +383,17 @@ def check_reference_rates(engine: Engine | None) -> Check:
     except SQLAlchemyError as exc:
         return Check(name, Status.FAIL, f"cannot read the built-in connection: {type(exc).__name__}")
     if not real_source:
-        # P24.85: decided from facts, not from the mode: the built-in pull waits for the first real source
+        # P24.85: whether the pull is off comes from facts, not from the mode: it waits for the first real
+        # source. The mode only picks the words: the demo is named on a demo install alone.
+        host = ", ".join(sorted(EcbFxConnector().egress_domains))
+        if not demo:
+            text = (
+                "off until the first real source is connected: this install holds no real source yet, so MIA "
+                "calls no ECB host"
+            )
+            if done:
+                text += f"; {done} earlier pulls from {host} stay in the lake (last {last})"
+            return Check(name, Status.INFO, text)
         if not done:
             return Check(
                 name,
@@ -388,7 +401,6 @@ def check_reference_rates(engine: Engine | None) -> Check:
                 "off: this install holds no real source yet, so MIA calls no ECB host; "
                 "demo answers use the demo's sample rates",
             )
-        host = ", ".join(sorted(EcbFxConnector().egress_domains))
         return Check(
             name,
             Status.WARN,
