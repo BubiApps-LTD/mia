@@ -24,13 +24,15 @@ file that is missing (coverage); a generated file that differs from a fresh rend
 rebuild command); a claim missing from its source or its asset; a file over its byte budget, an SVG without a
 viewBox or below its minimum type size, a PNG whose header cannot be read; an SVG that is not self-contained
 (script, foreignObject, image, @import, @font-face, url(), an event handler or a non-internal href) or not
-well-formed XML; an animated SVG without a reduced-motion block or a static sibling; README markup without the reduced-motion
-source for an animated asset, the dark source with a light <img> for a themed one, alt text equal to the
-manifest, or with a <video> or an external image host (the landing may hold a <video> of a site copy: muted,
+well-formed XML; an animated SVG without a reduced-motion block or a static sibling; README markup where one of
+the 8 environments (phone/desktop x dark/light x reduced motion or not) does not get its own variant from the first
+matching <source> (only max-width: 600px, prefers-reduced-motion: reduce and prefers-color-scheme: dark may be
+tested), a recording shown as a still without a 'Watch the session' link to its animated file (P25.34), alt text
+not equal to the manifest, or with a <video> or an external image host (the landing may hold a <video> of a site copy: muted,
 with a site-copy poster and the entry's alt as its aria-label; never an <iframe>, P25.08); an MCP token, a home-directory path or a project that
 is not a demo project; a name on the forbidden-name list or a banned brand word in visible text
 (forbidden_names.py, P23.04); a transcript tool that is not in the MCP tool reference; the first README screen
-(the `fold` assets, the largest variant of each, since a browser loads one source of a picture) over FOLD_BYTES
+(the `fold` assets, the largest file an environment selects for each) over FOLD_BYTES
 or every README asset together (referenced by the README or marked `readme`) over README_BYTES (P25.04).
 
 Usage: media.py [--check] [--strict]      the gate (default)
@@ -391,6 +393,125 @@ def _landing_video(doc, text, by_file):
     return found
 
 
+FEATURES = {'max-width': '600px', 'prefers-reduced-motion': 'reduce', 'prefers-color-scheme': 'dark'}
+"""The only media features a README <source> may test (P25.34): a phone, reduced motion, a dark theme."""
+ENVIRONMENTS = tuple((phone, dark, reduce) for phone in (True, False) for dark in (True, False)
+                     for reduce in (True, False))
+"""(phone, dark, reduce): the 8 environments a README picture is checked in."""
+WATCH = re.compile(r'\[Watch the session\]\(([^)\s]+)\)')
+
+
+def env_name(env):
+    phone, dark, reduce = env
+    return (f'{"phone" if phone else "desktop"}, {"dark" if dark else "light"}, '
+            f'{"prefers-reduced-motion: reduce" if reduce else "motion allowed"}')
+
+
+def media_features(query):
+    """The features of a <source media> query of `(feature: value)` terms joined by ` and `; ValueError names
+    the first term that is not an allowed feature."""
+    out = []
+    for term in query.split(' and '):
+        m = re.fullmatch(r'\(\s*([a-z-]+)\s*:\s*([^()]*?)\s*\)', term.strip())
+        if not m or FEATURES.get(m.group(1)) != m.group(2):
+            raise ValueError(term.strip())
+        out.append(m.group(1))
+    return out
+
+
+def _matches(query, env):
+    phone, dark, reduce = env
+    have = {'max-width': phone, 'prefers-color-scheme': dark, 'prefers-reduced-motion': reduce}
+    return all(have[f] for f in media_features(query))
+
+
+def _readme_pictures(text):
+    """[(img src, [(media, srcset)] in order, the text after the picture)] of every image of a README."""
+    out, spans = [], []
+    for p in re.finditer(r'<picture\b.*?</picture>', text, re.S | re.I):
+        sources = [(html.unescape(m.group(1)).strip(), m.group(2)) for m in re.finditer(
+            r'<source\b[^>]*\bmedia="([^"]*)"[^>]*\bsrcset="([^"]*)"', p.group(), re.I)]
+        for img in re.finditer(r'<img\b[^>]*>', p.group(), re.I):
+            out.append((_img(img.group(), None)[0], sources, text[p.end():]))
+        spans.append(p.span())
+    rest = text
+    for a, b in reversed(spans):
+        rest = rest[:a] + rest[b:]
+    out += [(_img(m.group(), None)[0], [], '') for m in re.finditer(r'<img\b[^>]*>', rest, re.I)]
+    out += [(m.group(2), [], '') for m in re.finditer(r'!\[[^\]]*\]\(([^)\s]+)\)', rest)]
+    return out
+
+
+def expected_variant(entry, env, shown, moving=False):
+    """The variant of `entry` that environment `env` must get, when the README <img> shows variant `shown`:
+    `phone-` on a phone when the entry has phone files, the theme when it has both, and `static-` when the
+    environment reduces motion or the <img> is the entry's still (`moving`: the <img> file is animated, so a
+    reduced-motion reader needs a still even when the entry lists none)."""
+    phone, dark, reduce = env
+    names = set(entry['files'])
+    base = shown[len('static-'):] if shown.startswith('static-') else shown
+    base = base[len('phone-'):] if base.startswith('phone-') else base
+    themed = any(v.endswith('dark') for v in names) and any(v.endswith('light') for v in names)
+    theme = ('dark' if dark else 'light') if themed else base
+    on_phone = phone and any('phone-' in v for v in names)
+    still = (reduce or shown.startswith('static-')) and (moving or any(v.startswith('static-') for v in names))
+    return ('static-' if still else '') + ('phone-' if on_phone else '') + theme
+
+
+def _pictures(doc, text, by_file):
+    """[(entry, shown variant, {env: picked path}, after, problems)] of the README images in the manifest."""
+    out = []
+    for src, sources, after in _readme_pictures(text):
+        if re.match(r'(?:https?:)?//', src) or _resolve(doc, src) not in by_file:
+            continue  # the coverage check reports it
+        entry, shown = by_file[_resolve(doc, src)]
+        bad = []
+        for query, _ in sources:
+            try:
+                media_features(query)
+            except ValueError as e:
+                bad.append(f'{doc}: unknown media feature {e} in a <source> of "{entry["id"]}" (allowed: '
+                           + ', '.join(f'({k}: {v})' for k, v in FEATURES.items()) + ')')
+        picks = {}
+        if not bad:
+            for env in ENVIRONMENTS:
+                hit = next((s for q, s in sources if _matches(q, env)), src)
+                picks[env] = _resolve(doc, hit)
+        out.append((entry, shown, picks, after, bad))
+    return out
+
+
+def selections(doc, text, by_file):
+    """{entry id: {env: the file the browser picks}} of the README pictures."""
+    return {entry['id']: picks for entry, _, picks, _, bad in _pictures(doc, text, by_file) if not bad}
+
+
+def environment_problems(doc, text, by_file, animated=frozenset()):
+    """P25.34 (media-plan rule 14): in each environment the README picture gives the entry's own variant, and
+    a recording shown as a still is followed by a 'Watch the session' link to its animated light file."""
+    found = []
+    for entry, shown, picks, after, bad in _pictures(doc, text, by_file):
+        found += bad
+        files = entry['files']
+        for env, picked in picks.items():
+            want = expected_variant(entry, env, shown, files.get(shown) in animated)
+            if want not in files:
+                found.append(f'{doc}: "{entry["id"]}" in {env_name(env)}: the browser picks {picked}, and the '
+                             f'entry has no {want} variant')
+            elif picked != files[want]:
+                found.append(f'{doc}: "{entry["id"]}" in {env_name(env)}: the browser picks {picked}, not '
+                             f'{files[want]} (a <source> for it must come before the ones that also match)')
+        moving = shown[len('static-'):] if shown.startswith('static-') else None
+        if moving and moving in files:
+            animated = files.get('light') if 'light' in files else files[moving]
+            para = re.split(r'\n\s*\n', after.lstrip(), maxsplit=1)[0] if after else ''
+            link = WATCH.search(para)
+            if not link or _resolve(doc, link.group(1)) != animated:
+                found.append(f'{doc}: "{entry["id"]}" is shown as a still; its <picture> must be followed by a '
+                             f'[Watch the session]({_rel_to(doc, animated)}) link to its animated file')
+    return found
+
+
 def _markup(root, by_file, animated):
     found = []
     for doc in (README, LANDING):
@@ -403,6 +524,8 @@ def _markup(root, by_file, animated):
             found += _landing_video(doc, text, by_file)
         elif re.search(r'<video\b', text, re.I):
             found.append(f'{doc}: has a <video> tag (video never autoplays; link the release asset)')
+        if doc == README:
+            found += environment_problems(doc, text, by_file, animated)
         for src, alt, sources in _images(text):
             if re.match(r'(?:https?:)?//', src):
                 found.append(f'{doc}: image from an external host: {src}')
@@ -415,19 +538,6 @@ def _markup(root, by_file, animated):
             entry, variant = hit
             if alt != entry['alt']:
                 found.append(f'{doc}: the alt text of {rel} differs from the manifest entry "{entry["id"]}"')
-            if doc != README:
-                continue
-            files = entry['files']
-            if 'dark' in files and 'light' in files and variant in ('dark', 'light'):
-                dark = (sources or {}).get('(prefers-color-scheme: dark)')
-                if variant != 'light' or dark != _rel_to(doc, files['dark']):
-                    found.append(f'{doc}: "{entry["id"]}" needs a <picture> with a dark source and the light <img>')
-            if rel in animated:
-                still = files.get(f'static-{variant}')
-                reduced = (sources or {}).get('(prefers-reduced-motion: reduce)')
-                if not still or reduced != _rel_to(doc, still):
-                    found.append(f'{doc}: animated "{entry["id"]}" needs a <picture> with a '
-                                 f'(prefers-reduced-motion: reduce) source of its static sibling')
     return found
 
 
@@ -614,15 +724,18 @@ def _largest(root, entry):
     return max(sizes) if sizes else 0
 
 
+def _shown(root, entry, picks):
+    """The bytes a README reader loads for `entry`: the largest file an environment selects (P25.34), or the
+    largest variant when no README picture shows it."""
+    files = set((picks.get(entry['id']) or {}).values())
+    sizes = [os.path.getsize(os.path.join(root, rel)) for rel in files if os.path.isfile(os.path.join(root, rel))]
+    return max(sizes) if sizes else _largest(root, entry)
+
+
 def budget_problems(root, entries):
     """P25.04: the first README screen and all README media within their budgets. A <picture> loads one of its
-    sources, so an asset counts with its largest variant."""
-    found = []
-    fold = sum(_largest(root, a) for a in entries if a.get('fold'))
-    if fold > FOLD_BYTES:
-        names = ', '.join(a['id'] for a in entries if a.get('fold'))
-        found.append(f'{MANIFEST}: the README first screen ({names}) is {fold} bytes, over {FOLD_BYTES}')
-    referenced = set()
+    sources, so an asset counts with the largest file an environment selects (P25.34)."""
+    found, picks, referenced = [], {}, set()
     path = os.path.join(root, README)
     if os.path.isfile(path):
         with open(path, encoding='utf-8') as f:
@@ -630,7 +743,13 @@ def budget_problems(root, entries):
         refs = {_resolve(README, src) for src, _, _ in _images(text)}
         refs |= {_resolve(README, s) for s in re.findall(r'\bsrcset="([^"]*)"', text)}
         referenced = {a['id'] for a in entries if refs & set(a['files'].values())}
-    total = sum(_largest(root, a) for a in entries if a.get('readme') or a.get('fold') or a['id'] in referenced)
+        picks = selections(README, text, files_by_path(entries))
+    fold = sum(_shown(root, a, picks) for a in entries if a.get('fold'))
+    if fold > FOLD_BYTES:
+        names = ', '.join(a['id'] for a in entries if a.get('fold'))
+        found.append(f'{MANIFEST}: the README first screen ({names}) is {fold} bytes, over {FOLD_BYTES}')
+    total = sum(_shown(root, a, picks) for a in entries
+                if a.get('readme') or a.get('fold') or a['id'] in referenced)
     if total > README_BYTES:
         found.append(f'{MANIFEST}: the README media are {total} bytes together, over {README_BYTES}')
     return found

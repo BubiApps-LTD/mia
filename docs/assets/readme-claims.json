@@ -835,6 +835,51 @@
    ],
    "source": "file:docs/alternatives.md:19",
    "note": "the PostHog row's product (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "The final frame of a recorded session on the same pinned demo data."
+   ],
+   "evidence": [
+    "like mia demo --end 2026-09-30"
+   ],
+   "source": "recording:REC-6",
+   "note": "P25.34: REC-6 shown as its final still; its transcript is pinned to the demo end"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "The final frame of a recorded session on MIA's demo sandbox: MIA applied the approved pause on its in-process demo platform, and nothing was sent to TikTok."
+   ],
+   "evidence": [
+    "status: ENABLE → DISABLE",
+    "Approved · applied"
+   ],
+   "source": "recording:REC-4",
+   "note": "P25.34: REC-4 ends on the approved and applied pause"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "The final frame of a recorded session on MIA's demo sandbox: MIA applied the approved pause on its in-process demo platform, and nothing was sent to TikTok."
+   ],
+   "evidence": [
+    "in process, with no network"
+   ],
+   "source": "file:docs/architecture/adr/0059-demo-story-rolling-window-local-repo-and-sandbox-platforms.md:17",
+   "note": "P25.34: the demo's ad platforms are in-process fakes, nothing is sent (ADR-0059, U-05)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "TikTok Ads cannot be connected in this version."
+   ],
+   "evidence": [
+    "schedulable: bool = False"
+   ],
+   "source": "file:backend/mia/connectors/tiktok_ads/connector.py:211",
+   "note": "P25.34: the schedulable mark guardrails.connectable() and source_status.py read (P14.08, P25.23)"
   }
  ]
 }

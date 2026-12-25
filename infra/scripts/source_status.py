@@ -23,7 +23,7 @@ CONNECTORS_DIR = 'backend/mia/connectors'
 NOT_YET = '(not yet: no scheduled sync in this version)'
 """The mark a page puts after the name of a source that cannot be connected yet."""
 MARKERS = ('not yet: no scheduled sync', 'not connectable yet', 'cannot be connected yet',
-           'not syncing in this version')
+           'cannot be connected in this version', 'not syncing in this version')
 """Phrases that say, on a line, that a source cannot be connected in this version (case ignored)."""
 ALIASES = {'bigquery_bridge': ('BigQuery bridge',)}
 """Other names the pages use for a source, besides its `display_name`."""

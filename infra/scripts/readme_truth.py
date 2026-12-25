@@ -44,7 +44,9 @@ Every number in the README's prose has an entry in docs/assets/readme-claims.jso
   - names in "## Where does my data go?" the two volumes, the opt-in update check to api.github.com (off by
     default), "only reads" and "never pushes" for repositories and the memory pruning values of the claims file (J-29);
   - links the no-terminal path for a growth lead (docs/quickstart.md#ask-without-a-terminal, J-32);
-  - shows REC-6 as its first recording and, as its second, one whose transcript ends on the approval card (J-37);
+  - shows REC-6 as its first recording and, as its second, one whose transcript ends on the approval card (J-37,
+    found through any file of the entry, its static still included); every sentence of the caption under a
+    recording shown as a still, but its 'Watch the session' link, is the text of a README claim (P25.34, ADR-0061);
   - links its hero (the `<a href>` and the caption's first link) to the REC-1 section of the use-case page and the
     caption's second link to its REC-2 section, both headings of that page; the caption states the demo end the
     hero transcript is pinned to (its `demo.end`) and the command `mia demo --end <that day>` (P25.32);
@@ -534,6 +536,25 @@ def proof_problems(text, media):
     return p
 
 
+def still_caption_problems(text, claims):
+    """P25.34 (ADR-0061): the <sub> caption under a recording shown as a still (the one holding its
+    '[Watch the session](...)' link): each sentence but the link is the text of a README claim."""
+    claimed = [doc_claims.page_flat(t) for c in (claims or {}).get('claims', []) if c.get('page') == README
+               for t in c.get('text') or []]
+    p = []
+    for m in re.finditer(r'</picture>\s*(?:</p>\s*)?<sub>(.*?)</sub>', text, re.S):
+        caption = m.group(1)
+        if '[Watch the session](' not in caption:
+            continue
+        for sentence in _sentences(doc_claims.page_flat(caption)):
+            if sentence.startswith('[Watch the session]'):
+                continue
+            if not any(sentence in t for t in claimed):
+                p.append(f'{README}: the recording caption sentence {sentence!r} is the text of no README claim '
+                         f'in {doc_claims.CLAIMS} (ADR-0061)')
+    return p
+
+
 def _hero_block(text):
     """The `<a href>` that wraps the hero picture and the `<sub>` caption under it: (href, caption) or (None, '')."""
     m = re.search(r'<a href="([^"]+)">\s*<picture>(?:(?!</picture>).)*?readme/hero-.*?</a>\s*<sub>(.*?)</sub>',
@@ -674,12 +695,13 @@ def connect_list_problems(text, srcs):
 
 def writes_source_problems(text, srcs):
     """"Can my agent change my ads?" names the ad platforms an owner can connect today, and an ad platform that
-    cannot be connected yet only in a sentence about the demo's sandbox, where nothing is sent."""
+    cannot be connected yet only in a sentence about the demo's sandbox, where nothing is sent, or in one that says
+    it cannot be connected (a MARKERS phrase, P25.34)."""
     sec = _section(text, WRITES_SECTION)
     if sec is None:
         return [f'{README}: no "## {WRITES_SECTION}" section']
     prose = re.sub(r'<picture>.*?</picture>', '', re.sub(r'<!--.*?-->', '', sec, flags=re.S), flags=re.S)
-    plain = [x for x in _sentences(prose) if not ('demo' in x.lower() and 'sandbox' in x.lower())]
+    plain = [x for x in _sentences(prose) if not _marked(x)]  # the demo-sandbox sentence, or one saying it cannot
     p = []
     for s in srcs:
         if s['category'] != 'ads':
@@ -809,7 +831,7 @@ def problems(root=REPO, text=None, draft_words=DRAFT_WORDS):
     p += install_problems(text, install.project_version(root), install.released(root))
     p += demo_problems(text) + five_problems(text) + data_problems(text, claims, constants)
     p += alternatives_problems(text, read(root, ALTERNATIVES))
-    p += growth_problems(text) + proof_problems(text, media_with_steps(root))
+    p += growth_problems(text) + proof_problems(text, media_with_steps(root)) + still_caption_problems(text, claims)
     p += hero_link_problems(text, read(root, USE_CASE)) + pin_problems(text, hero_pin(root))
     p += footer_problems(text, footnote(root)) + link_problems(text, root)
     srcs = source_status.data_sources(root)

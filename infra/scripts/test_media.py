@@ -211,6 +211,98 @@ def test_animated_assets_need_a_static_sibling_and_a_reduced_motion_source():
         assert errors(d) == '', errors(d)
         write(d, 'docs/assets/fig-static.svg', anim)
         assert 'differs from a fresh render' in errors(d)
+    with tempfile.TemporaryDirectory() as d:  # P25.34: a recording shown as a still needs no reduced-motion source
+        _still_fixture(d, '<sub>[Watch the session](docs/assets/fig.svg)</sub>')
+        assert errors(d) == '', errors(d)
+
+
+def _anim():
+    return SVG.replace('{body}', BODY).replace(
+        '</style>', '@keyframes k{0%{opacity:0}100%{opacity:1}}.l{animation:k 2s infinite}'
+        '@media (prefers-reduced-motion:reduce){.l{animation:none;opacity:1}}</style>')
+
+
+def _still_fixture(d, after):
+    """The fixture with an animated figure and its static sibling, shown as a still; `after`: the text after
+    its <picture>."""
+    anim = _anim()
+    build(d, svg=anim, budget=4096)
+    m = json.load(open(os.path.join(d, media.MANIFEST), encoding='utf-8'))
+    m['assets'][0]['files']['static-default'] = 'docs/assets/fig-static.svg'
+    write(d, media.MANIFEST, json.dumps(m))
+    write(d, 'docs/assets/fig-static.svg', media.static_of(anim))
+    write(d, 'README.md', f'# X\n\n<picture>\n  <img src="docs/assets/fig-static.svg" alt="{ALT}">\n</picture>\n'
+          f'{after}\n')
+
+
+# README.md:13-19, 37-41 and 149-153 before P25.34: the sources a browser picks from, in order
+OLD_HERO = [('(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)', 'hero-dark-static.svg'),
+            ('(prefers-reduced-motion: reduce)', 'hero-light-static.svg'),
+            ('(max-width: 600px) and (prefers-color-scheme: dark)', 'hero-phone-dark.svg'),
+            ('(max-width: 600px)', 'hero-phone-light.svg'),
+            ('(prefers-color-scheme: dark)', 'hero-dark.svg')]
+OLD_REC = [('(prefers-reduced-motion: reduce)', '{r}-light-static.svg'), ('(prefers-color-scheme: dark)', '{r}-dark.svg')]
+
+
+def _old_readme():
+    entries, _ = media.load(REPO)
+    alt = {a['id']: a['alt'] for a in entries}
+
+    def picture(folder, sources, img, aid):
+        lines = [f'  <source media="{q}" srcset="docs/assets/{folder}/{f}">' for q, f in sources]
+        return '<picture>\n' + '\n'.join(lines) + f'\n  <img src="docs/assets/{folder}/{img}" alt="{alt[aid]}">\n</picture>\n'
+    rec = [(q, f.replace('{r}', 'REC-6')) for q, f in OLD_REC]
+    return '# X\n\n' + picture('readme', OLD_HERO, 'hero-light.svg', 'hero') + '\n' + \
+        picture('recordings', rec, 'REC-6-light.svg', 'REC-6')
+
+
+def test_each_environment_selects_its_own_variant():
+    """P25.34 (media-plan rule 14): for each of the 8 environments (phone/desktop x dark/light x reduce or not),
+    the first matching <source>, else the <img>, is the entry's own variant."""
+    assert len(media.ENVIRONMENTS) == 8 and len(set(media.ENVIRONMENTS)) == 8
+    entries, _ = media.load(REPO)
+    by_file = media.files_by_path(entries)
+    old = '\n'.join(media.environment_problems(media.README, _old_readme(), by_file))
+    phone_reduce = media.env_name((True, False, True))
+    dark_reduce = media.env_name((False, True, True))
+    phone = media.env_name((True, False, False))
+    assert f'"hero" in {phone_reduce}' in old and 'picks docs/assets/readme/hero-light-static.svg' in old, old
+    assert 'not docs/assets/readme/hero-phone-light-static.svg' in old, old
+    assert f'"REC-6" in {dark_reduce}' in old and 'picks docs/assets/recordings/REC-6-light-static.svg' in old, old
+    assert f'"REC-6" in {phone}' in old and 'picks docs/assets/recordings/REC-6-light.svg' in old, old
+    # the repository README: every environment picks its variant for the hero, REC-6 and REC-4
+    text = open(os.path.join(REPO, media.README), encoding='utf-8').read()
+    assert media.environment_problems(media.README, text, by_file) == []
+    picks = media.selections(media.README, text, by_file)
+    files = {a['id']: a['files'] for a in entries}
+    for aid, still in (('hero', False), ('REC-6', True), ('REC-4', True)):
+        assert aid in picks, (aid, sorted(picks))
+        for env in media.ENVIRONMENTS:
+            phone_, dark, reduce = env
+            want = ('static-' if still or reduce else '') + ('phone-' if phone_ else '') + ('dark' if dark else 'light')
+            assert picks[aid][env] == files[aid][want], (aid, env, picks[aid][env])
+
+
+def test_a_recording_shown_as_a_still_links_its_animated_file():
+    with tempfile.TemporaryDirectory() as d:
+        _still_fixture(d, '')
+        assert 'Watch the session' in errors(d), errors(d)
+        _still_fixture(d, '<sub>The final frame. [Watch the session](docs/assets/other.svg).</sub>')
+        assert 'Watch the session' in errors(d), errors(d)
+        _still_fixture(d, '<sub>The final frame. [Watch the session](docs/assets/fig.svg).</sub>')
+        assert errors(d) == '', errors(d)
+
+
+def test_an_unknown_media_feature_fails():
+    with tempfile.TemporaryDirectory() as d:
+        build(d)
+        write(d, 'README.md', '# X\n\n<picture>\n  <source media="(min-width: 601px)" srcset="docs/assets/fig.svg">\n'
+              f'  <img src="docs/assets/fig.svg" alt="{ALT}">\n</picture>\n')
+        found = errors(d)
+        assert 'unknown media feature' in found and 'min-width: 601px' in found, found
+        write(d, 'README.md', '# X\n\n<picture>\n  <source media="(max-width: 600px) and (orientation: portrait)" '
+              f'srcset="docs/assets/fig.svg">\n  <img src="docs/assets/fig.svg" alt="{ALT}">\n</picture>\n')
+        assert 'orientation: portrait' in errors(d), errors(d)
 
 
 def test_the_repository_passes_and_the_gate_is_wired():

@@ -212,8 +212,10 @@ def test_trust_context_growth_proofs_and_footer():
     assert has(changed('An agent with Docker access is an administrator:', 'An agent:'), 'trust-boundary sentence')
     assert has(changed('Codex, Cursor, Gemini CLI or VS Code among them, ', ''), 'name a client other than')
     assert has(changed('(docs/quickstart.md#ask-without-a-terminal)', '(docs/quickstart.md)'), 'growth lead')
-    swapped = readme().replace('REC-6-light.svg"', 'REC-X"').replace('REC-4-light.svg"', 'REC-6-light.svg"') \
-        .replace('REC-X"', 'REC-4-light.svg"')
+    # P25.34: the README shows both recordings as stills; J-37 finds them through their static files
+    assert 'src="docs/assets/recordings/REC-6-light-static.svg"' in readme()
+    swapped = readme().replace('REC-6-light-static.svg"', 'REC-X"') \
+        .replace('REC-4-light-static.svg"', 'REC-6-light-static.svg"').replace('REC-X"', 'REC-4-light-static.svg"')
     found = problems_of(swapped)
     assert has(found, 'the first recording shown must be REC-6') and has(found, 'does not end on the approval card')
     assert has(changed('Documentation map:', 'Plan: [TODO.md](TODO.md). Documentation map:'), 'tracking file TODO.md')
@@ -357,6 +359,23 @@ def test_the_soon_flags_of_the_grid_and_the_hero_follow_the_registry():
     assert has(found, 'source-grid.json') and has(found, 'hero.json: soon_ids'), found
     hero = json.load(open(os.path.join(REPO, rt.HERO), encoding='utf-8'))
     assert sorted(hero['soon_ids']) == sorted(source_status.not_connectable_ids(REPO))
+
+
+def test_a_still_caption_sentence_needs_its_claim():
+    """P25.34 (ADR-0061): every sentence of the caption under a recording shown as a still, but its Watch link,
+    is the text of a README claim; the REC-4 caption says TikTok Ads cannot be connected."""
+    claims = doc_claims.load(REPO)
+    text = readme()
+    rec4 = 'TikTok Ads cannot be connected in this version.'
+    assert rec4 in text and 'nothing was sent to TikTok.' in text
+    assert rt.still_caption_problems(text, claims) == []
+    without = dict(claims, claims=[c for c in claims['claims'] if rec4 not in (c.get('text') or [])])
+    assert len(without['claims']) < len(claims['claims'])
+    assert has(rt.still_caption_problems(text, without), rec4), rt.still_caption_problems(text, without)
+    cut = changed(rec4, 'TikTok Ads cannot be connected today.')
+    assert has(cut, 'TikTok Ads cannot be connected today.') and has(cut, 'no README claim'), cut
+    # the sentence names TikTok Ads, a source that cannot be connected, and says so: no writes-section problem
+    assert rt.writes_source_problems(text, source_status.data_sources(REPO)) == []
 
 
 def test_text_claims():
