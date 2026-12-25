@@ -17,6 +17,9 @@ one frame (still_lines: the prompt, the MIA calls and the answer), never a frame
 Client-internal steps (Claude Code's own tool lookups) are left out; MIA's answers are cut to their
 provenance line. The display paces the answer lines (LINE_STEP); every other time is the recorded one.
 The byte cap of a recording is its manifest entry's `budget_bytes`.
+The title bar names the client and, for a recording on the pinned demo (`demo.end`), the demo end, shortened
+until it fits uncut (P25.33). An applied approval card of a demo recording is followed by the dim line "demo
+sandbox: nothing was sent to <source>": the change went to MIA's in-process demo platform (ADR-0059).
 
 Usage:
   session_recording.py capture STREAM.jsonl --prompt TEXT [--name N]   writes N's transcript from a stream
@@ -42,6 +45,7 @@ SVG_STATIC = 'site/public/recordings/demo-session-static.svg'
 SVG_URL = '/recordings/demo-session.svg'
 LANDING = 'site/src/content/docs/index.mdx'
 TOOL_REFERENCE = 'site/src/content/docs/reference/mcp-tools.md'
+SOURCE_GRID = 'site/src/data/source-grid.json'  # display names of the sources (the sandbox line, P25.33)
 TOKENS = 'docs/assets/brand/tokens.json'
 MANIFEST = 'docs/assets/media.json'
 RECORDINGS = 'docs/assets/recordings'
@@ -280,6 +284,49 @@ def _cut(text, width):
     return text if len(text) <= width else text[:width - 1] + '…'
 
 
+def _source_name(source_id, root=REPO):
+    """A source's display name from the landing's source grid (tiktok_ads -> TikTok Ads); None when unknown."""
+    path = os.path.join(root, SOURCE_GRID)
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding='utf-8') as f:
+        grid = json.load(f)
+    return next((src['name'] for cat in grid.get('categories', []) for src in cat.get('sources', [])
+                 if src.get('id') == source_id), None)
+
+
+def _sandbox_lines(transcript, cols):
+    """The dim-warn line under an applied approval card of a demo recording (P25.33): the change went to MIA's
+    in-process demo platform (ADR-0059, docs/connectors/testing.md#demo-sandbox-p2206), not to the vendor.
+    Only when the transcript ran on the pinned demo (`demo`) and its last card holds a line with 'applied' and
+    a line `<source_id>: ...` naming a known source; wrapped to the window."""
+    card = next((s for s in reversed(transcript.get('steps', [])) if s['kind'] == 'card'), None)
+    if not transcript.get('demo') or card is None or not any('applied' in x for x in card['lines']):
+        return []
+    name = None
+    for x in card['lines']:
+        m = re.match(r'([a-z][a-z0-9_]*):', x)
+        name = name or (m and _source_name(m.group(1)))
+    if not name:
+        return []
+    return textwrap.wrap(f'demo sandbox: nothing was sent to {name}', cols - 2)
+
+
+def _header(transcript, width):
+    """The title bar: the client, the model and the pinned demo end, shortened step by step until it fits
+    `width` uncut (P25.33). A transcript without `demo` (the landing's) keeps its data label, cut to fit."""
+    client, model = transcript['client'], transcript['model']
+    end = (transcript.get('demo') or {}).get('end')
+    if not end:
+        return _cut(f"{client} · {model} · {transcript['data']}", width)
+    bare = re.sub(r'\s+v?\d[\w.-]*$', '', client)
+    for text in (f'{client} · {model} · MIA demo data to {end}', f'{client} · MIA demo data to {end}',
+                 f'{bare} · demo to {end}', f'demo to {end}'):
+        if len(text) <= width:
+            return text
+    return _cut(f'demo to {end}', width)
+
+
 def _gap(seconds):
     return f'{seconds:.0f} s' if seconds >= 10 else f'{seconds:.1f} s'
 
@@ -298,6 +345,8 @@ def screen_lines(transcript, cols=LAYOUTS['window'][5]):
     A wait longer than IDLE_CAP between two steps is shown IDLE_CAP long, and a dim line gives its real
     duration ("· 9.9 s"), so a shortened span is always labelled."""
     lines = []
+    sandbox = _sandbox_lines(transcript, cols)
+    last_card = next((s for s in reversed(transcript['steps']) if s['kind'] == 'card'), None)
     shown, last = LEAD, None
     for s in transcript['steps']:
         gap = 0.0 if last is None else max(s['t'] - last, 0.0)
@@ -323,6 +372,8 @@ def screen_lines(transcript, cols=LAYOUTS['window'][5]):
         elif s['kind'] == 'card':
             for part in _box(s['lines'], cols):
                 lines.append((t, 'c', part))
+            if s is last_card:
+                lines += [(t, 'u', part) for part in sandbox]
         elif s['kind'] == 'tool':
             lines.append((t, 't', _cut(f"● mia - {s['name']} ({s['args']})", cols)))
         elif s['kind'] == 'result':
@@ -364,6 +415,8 @@ def still_lines(transcript, cols, rows):
     body = []
     if last is not None and last['kind'] == 'card':
         body = [('c', x) for x in _box(last['lines'], cols)]
+        if last is next((s for s in reversed(steps) if s['kind'] == 'card'), None):
+            body += [('u', x) for x in _sandbox_lines(transcript, cols)]
     elif last is not None:
         body = [('a', ('● ' if i == 0 else '  ') + x) for i, x in enumerate(_answer_lines(last['text'], cols))]
     if body:
@@ -481,13 +534,12 @@ def render(transcript, theme='dark', layout='window', root=REPO):
     # the title bar is drawn over the content, so lines scrolled past the top row disappear under it
     out.append(f'<rect y="10" width="{width}" height="{first - font - 1 - 10}" fill="{c["bg"]}"/>')
     out.append(f'<path d="M0 10a10 10 0 0 1 10-10h{width - 20}a10 10 0 0 1 10 10v16h-{width}z" fill="{c["bar"]}"/>')
-    header = f"{transcript['client']} · {transcript['model']} · {transcript['data']}"
     if layout == 'window':
         for i, dot in enumerate(('err', 'warn', 'ok')):
             out.append(f'<circle cx="{18 + i * 18}" cy="13" r="5" fill="{c[dot]}"/>')
-        out.append(f'<text class="h" x="{pad + 60}" y="18">{escape(_cut(header, cols - 8))}</text>')
+        out.append(f'<text class="h" x="{pad + 60}" y="18">{escape(_header(transcript, cols - 8))}</text>')
     else:
-        out.append(f'<text class="h" x="{pad}" y="18">{escape(_cut(header, cols))}</text>')
+        out.append(f'<text class="h" x="{pad}" y="18">{escape(_header(transcript, cols))}</text>')
     out.append('</svg>')
     return '\n'.join(out) + '\n'
 

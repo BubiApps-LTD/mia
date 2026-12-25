@@ -206,7 +206,8 @@
    "transcript": "docs/assets/recordings/REC-4.json",
    "inputs": {
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
+    "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
+    "site/src/data/source-grid.json": "sha256:9fff8c5c40be9129c911e614124dec4454f8bd705f4932b2ba429f4da60bf24a"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
    "truths_version": 4,

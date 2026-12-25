@@ -688,6 +688,105 @@ def test_rec3_runs_conversation_one_again_on_a_fresh_instance():
         rs.subprocess.run, rs.run_turns, rs.approve_notes, rs.capture, rs.RAW = keep
 
 
+
+# --- P25.33: the title bar names the client and the pinned demo end; REC-4 says demo sandbox ---------------
+
+
+def _load_rec(name):
+    with open(os.path.join(sr.REPO, sr.recording(sr.REPO, name)['transcript']), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _header(svg):
+    import html as h
+    return h.unescape(re.search(r'<text class="h" x="\d+" y="18">([^<]*)</text>', svg).group(1))
+
+
+def _animated_texts(svg):
+    """The text lines of the animated content group, in screen order."""
+    import html as h
+    body = re.search(r'<g class="s">(.*?)</g>', svg, re.S).group(1)
+    return [h.unescape(x) for x in re.findall(r'<text class="[^"]*" x="\d+" y="\d+">([^<]*)</text>', body)]
+
+
+SANDBOX = 'demo sandbox: nothing was sent to TikTok Ads'
+
+
+def _after_card(texts):
+    """The words of the lines after the last card box's bottom edge, joined."""
+    end = max(i for i, x in enumerate(texts) if x.startswith('└'))
+    return ' '.join(' '.join(texts[end + 1:]).split())
+
+
+def test_no_title_bar_is_cut():
+    for name in sr.RECS:
+        t = _load_rec(name)
+        for layout in sr.LAYOUTS:
+            for theme in ('dark', 'light'):
+                header = _header(sr.render(t, theme, layout))
+                assert not header.endswith('…'), (name, layout, theme, header)
+
+
+def test_the_title_bar_names_the_pinned_end():
+    for name in sr.RECS:
+        t = _load_rec(name)
+        assert t['demo']['end'] == '2026-09-30'
+        for layout in sr.LAYOUTS:
+            header = _header(sr.render(t, 'dark', layout))
+            assert '2026-09-30' in header and header.startswith('Claude Code'), (name, layout, header)
+    window = _header(sr.render(_load_rec('REC-1'), 'dark', 'window'))
+    assert window == 'Claude Code 2.1.354 · claude-opus-5-5 · MIA demo data to 2026-09-30', window
+    phone = _header(sr.render(_load_rec('REC-1'), 'dark', 'phone'))
+    assert phone == 'Claude Code · demo to 2026-09-30', phone
+
+
+def test_the_landing_session_keeps_its_header():
+    with open(os.path.join(sr.REPO, sr.TRANSCRIPT), encoding='utf-8') as f:
+        t = json.load(f)
+    assert 'demo' not in t
+    header = _header(sr.render(t, 'dark', 'window'))
+    assert header == f"{t['client']} · {t['model']} · {t['data']}", header
+
+
+def test_rec4_says_demo_sandbox_nothing_sent():
+    t = _load_rec('REC-4')
+    for layout in sr.LAYOUTS:
+        cols = sr.LAYOUTS[layout][5]
+        for theme in ('dark', 'light'):
+            svg = sr.render(t, theme, layout)
+            animated = _animated_texts(svg)
+            assert SANDBOX in _after_card(animated), (layout, theme, animated[-6:])
+            assert all(len(x) <= cols for x in animated), layout
+            _, seen = _reduced_view(svg)
+            still = [text for _, text in sorted(seen)]
+            assert SANDBOX in _after_card(still), (layout, theme, still[-6:])
+            # the line is drawn in the dim-warn class
+            assert re.search(r'<text class="l u g\d+" x="\d+" y="\d+">demo sandbox', svg), layout
+    # the committed files (animated and -static) show it too
+    for variant, rel in sr.recording(sr.REPO, 'REC-4')['files'].items():
+        with open(os.path.join(sr.REPO, rel), encoding='utf-8') as f:
+            svg = f.read()
+        assert 'demo sandbox: nothing was' in svg, variant
+
+
+def test_no_sandbox_line_without_demo_or_applied_card():
+    rec4 = _rec('REC-4')
+    rec4['steps'][-1]['lines'] = ['MIA · Review · Mossy Riddle', 'tiktok_ads: set_status campaign/1',
+                                  'Approved · applied']
+    assert any('demo sandbox' in x for _, _, x in sr.screen_lines(rec4, 95)), 'the fixture itself gets the line'
+    no_demo = json.loads(json.dumps(rec4))
+    del no_demo['demo']
+    not_applied = json.loads(json.dumps(rec4))
+    not_applied['steps'][-1]['lines'] = ['MIA · Review · Mossy Riddle', 'tiktok_ads: set_status campaign/1',
+                                         'Waiting for approval']
+    no_source = json.loads(json.dumps(rec4))
+    no_source['steps'][-1]['lines'] = ['MIA · Review · Mossy Riddle', 'Approved · applied']
+    for t in (no_demo, not_applied, no_source, _load_rec('REC-6')):
+        for layout in sr.LAYOUTS:
+            svg = sr.render(t, 'dark', layout)
+            assert 'demo sandbox' not in svg, layout
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
