@@ -22,11 +22,12 @@ project's data (U-09); its rates stay raw (U-01) and its egress host is the conn
 from collections.abc import Mapping
 from typing import Any, Final
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, select
 
 from mia.connectors.base.spec import AuthType, ConnectorSpec
 from mia.state.demo import holds_non_demo_data
 from mia.state.projects import ProjectConflictError, ProjectStore
+from mia.state.schema import jobs
 from mia.state.settings import get_setting
 from mia.state.setup import MODE_KEY
 
@@ -36,6 +37,7 @@ __all__ = [
     "builtin_connection_id",
     "builtin_pulls_on",
     "ensure_builtin_connections",
+    "finished_ecb_pulls",
     "is_builtin",
 ]
 
@@ -61,6 +63,22 @@ def builtin_pulls_on(engine: Engine) -> bool:
     (``mia.state.demo.holds_non_demo_data``). False on an empty install, before any mode is chosen, and
     while only the demo's data is here: then MIA calls no built-in source's host (decision of 2026-12-25)."""
     return holds_non_demo_data(engine)
+
+
+def finished_ecb_pulls(engine: Engine) -> tuple[int, str | None]:
+    """The finished pull jobs of the built-in ECB connection and when the last one finished.
+
+    The one fact behind every "earlier pulls" line (``mia doctor``, the MCP overviews, ``sync_status``). The
+    lake cannot tell: the demo writes its own sample rates as ``ecb_fx/daily_rates`` pulls (P24.85)."""
+    with engine.connect() as conn:
+        done, last = conn.execute(
+            select(func.count(), func.max(jobs.c.finished_at)).where(
+                jobs.c.source_id == BUILTIN_ECB_FX,
+                jobs.c.status == "done",
+                jobs.c.kind.in_(("pull", "backfill", "gap_fill")),
+            )
+        ).one()
+    return done, last
 
 
 def _no_credential(connector: Any) -> ConnectorSpec | None:

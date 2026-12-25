@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from mia import __version__
@@ -40,8 +40,8 @@ from mia.state import (
     current_revision,
 )
 from mia.state import head_revision as state_head_revision
-from mia.state.builtin import BUILTIN_ECB_FX, builtin_pulls_on
-from mia.state.schema import connection_streams, connections, jobs
+from mia.state.builtin import BUILTIN_ECB_FX, builtin_pulls_on, finished_ecb_pulls
+from mia.state.schema import connection_streams, connections
 from mia.state.settings import get_setting
 from mia.state.setup import MODE_KEY
 from mia.vault import (
@@ -359,17 +359,11 @@ def check_reference_rates(engine: Engine | None) -> Check:
     try:
         real_source = builtin_pulls_on(engine)
         demo = get_setting(engine, MODE_KEY) == "demo"
+        done, last = finished_ecb_pulls(engine)
         with engine.connect() as conn:
             present = conn.execute(
                 select(connections.c.status).where(connections.c.connection_id == BUILTIN_ECB_FX)
             ).scalar_one_or_none()
-            done, last = conn.execute(
-                select(func.count(), func.max(jobs.c.finished_at)).where(
-                    jobs.c.source_id == BUILTIN_ECB_FX,
-                    jobs.c.status == "done",
-                    jobs.c.kind.in_(("pull", "backfill", "gap_fill")),
-                )
-            ).one()
             held = (
                 conn.execute(
                     select(connection_streams.c.hold_kind).where(
@@ -392,7 +386,8 @@ def check_reference_rates(engine: Engine | None) -> Check:
                 "calls no ECB host"
             )
             if done:
-                text += f"; {done} earlier pulls from {host} stay in the lake (last {last})"
+                pulls, stay = ("pull", "stays") if done == 1 else ("pulls", "stay")
+                text += f"; {done} earlier {pulls} from {host} {stay} in the lake (last {last})"
             return Check(name, Status.INFO, text)
         if not done:
             return Check(
@@ -404,7 +399,8 @@ def check_reference_rates(engine: Engine | None) -> Check:
         return Check(
             name,
             Status.WARN,
-            f"{done} pulls from {host} finished before the demo was chosen (last {last}); their rates "
+            f"{done} {'pull' if done == 1 else 'pulls'} from {host} finished before the demo was chosen "
+            f"(last {last}); {'its' if done == 1 else 'their'} rates "
             "replace the demo's sample rates in core.fx_rates on overlapping days, so demo answers in EUR "
             "may differ from the recordings",
         )

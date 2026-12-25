@@ -10,6 +10,7 @@ refused and changes nothing; the master key never reaches a result (U-08/S-01).
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
+from mia.connectors.ecb_fx import EcbFxConnector
 from mia.demo.generator import DemoResult, write_demo
 from mia.demo.identity import PROJECT_NAMES
 from mia.demo.questions import starter_questions
@@ -30,6 +32,7 @@ from mia.mcp.reader import Caller
 from mia.mcp.tokens import TokenStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import DATA_DIR_ENV
+from mia.state.builtin import ensure_builtin_connections
 from mia.state.projects import ProjectStore
 from mia.state.setup import demo_window, set_demo_status, setup_progress
 from tests._admin_setup import setup_code
@@ -517,3 +520,25 @@ async def test_project_app_and_source_are_agent_steps_after_the_wizard(
         assert checklist[item]["tool"] == tool, checklist[item]
         assert checklist[item]["needs_human"] is False
         assert checklist[item]["panel_page"] is not None  # the page stays the human alternative
+
+
+async def test_a_loaded_demo_without_ecb_jobs_is_never_told_about_earlier_pulls(
+    fresh: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P24.85 pre-merge review: the demo writes its own sample rates as ``ecb_fx/daily_rates`` pulls. They
+    are no pulls from the ECB, so the overview and sync_status name none, as ``mia doctor`` does."""
+    engine = fresh.app.state.state_engine  # type: ignore[attr-defined]
+    ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})  # as at a normal install's start
+    monkeypatch.setattr("mia.manage.setup.write_demo", partial(write_demo, months=1))
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(300)  # type: ignore[attr-defined]
+    assert (await _data(fresh, READ_ONLY, "setup_status"))["state"]["demo"]["status"] == "done"
+
+    status = await _data(fresh, READ_ONLY, "sync_status", {"project": "portfolio"})
+    (row,) = [s for s in status["streams"] if (s["source"], s["stream"]) == ("ecb_fx", "daily_rates")]
+    assert row["covered_through"] is not None  # the sample rates are loaded
+    for result in (await _data(fresh, READ_ONLY, "mia_overview"), status):
+        assert [w for w in result["warnings"] if "ECB exchange rates" in w] == [
+            "ECB exchange rates (built-in source ecb_fx/daily_rates): off until the first real source is "
+            "connected; core.fx_rates holds the demo's sample rates"
+        ]

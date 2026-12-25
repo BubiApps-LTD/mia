@@ -109,7 +109,7 @@ from mia.memory.index import summary_for
 from mia.memory.store import MemoryStore
 from mia.repos.sync import DEMO_SYNC, GITHUB_SYNC
 from mia.scheduler.model import RATE_LIMITED
-from mia.state.builtin import builtin_pulls_on, is_builtin
+from mia.state.builtin import builtin_pulls_on, finished_ecb_pulls, is_builtin
 from mia.state.connections import ConnectionStreamStore, StreamSetting
 from mia.state.demo import demo_repositories
 from mia.state.generations import Generation, GenerationStore
@@ -2525,9 +2525,12 @@ class ReadService:
             text = f"{name}: off until the first real source is connected"
             if demo:
                 text += "; core.fx_rates holds the demo's sample rates"
-            if covered is not None:
-                text += f"; the earlier pulls stay in the lake (newest rate {covered[:10]})"
-                text += " and replace the sample rates on overlapping days" if demo else ""
+            # the finished jobs decide, not the lake: the demo's sample rates are ecb_fx pulls there too
+            done, last = finished_ecb_pulls(self._engine())
+            if done:
+                pulls_stay, replace_ = ("pull stays", "replaces") if done == 1 else ("pulls stay", "replace")
+                text += f"; {done} earlier {pulls_stay} in the lake (last {last})"
+                text += f" and {replace_} the sample rates on overlapping days" if demo else ""
             out.append(text)
         elif covered is None:
             out.append(

@@ -249,12 +249,16 @@ def test_a_demo_install_with_earlier_ecb_pulls_warns_and_names_them(tmp_path: Pa
     try:
         ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
         _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0)
-        _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0 + timedelta(minutes=5))
         set_setting(engine, MODE_KEY, "demo")
         check = check_reference_rates(engine)
         assert check.status is Status.WARN
+        assert "1 pull from data-api.ecb.europa.eu finished before the demo was chosen" in check.detail
+        assert "its rates replace the demo's sample rates" in check.detail
+        _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0 + timedelta(minutes=5))
+        check = check_reference_rates(engine)
+        assert check.status is Status.WARN
         assert "2 pulls from data-api.ecb.europa.eu finished before the demo was chosen" in check.detail
-        assert "core.fx_rates" in check.detail
+        assert "their rates replace the demo's sample rates in core.fx_rates" in check.detail
     finally:
         engine.dispose()
 
@@ -283,6 +287,9 @@ def test_an_install_without_a_source_and_without_the_demo_is_not_told_about_the_
             "calls no ECB host"
         )
         _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0)
+        assert "; 1 earlier pull from data-api.ecb.europa.eu stays in the lake (last " in (
+            check_reference_rates(engine).detail
+        )
         _pull(engine, BUILTIN_ECB_FX, "daily_rates", T0 + timedelta(minutes=5))
         check = check_reference_rates(engine)
         assert check.status is Status.INFO

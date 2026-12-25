@@ -878,6 +878,8 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     from mia.connectors.ecb_fx import EcbFxConnector
     from mia.connectors.ecb_fx.fake import FakeEcbApi
     from mia.lake.writer import LakeWriter
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state.builtin import BUILTIN_ECB_FX
     from mia.state.settings import set_setting
     from mia.state.setup import MODE_KEY
 
@@ -896,6 +898,13 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     today = datetime.now(UTC).date()
     connector = EcbFxConnector()
 
+    def finished_job(engine: Any, day: date) -> None:
+        queue, at = JobQueue(engine), datetime(day.year, day.month, day.day, tzinfo=UTC)
+        job = queue.enqueue(JobKind.PULL, BUILTIN_ECB_FX, "daily_rates", priority=Priority.PULL, now=at)
+        assert job is not None
+        assert queue.claim(job, at)
+        queue.complete(job, at)
+
     async def pull_and_publish(n: int, start: int, end: int, *, real_source: bool = False) -> None:
         await connector.pull_to_lake(
             make_client(connector.egress_domains, FakeEcbApi()),
@@ -905,6 +914,7 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
         )
         engine = open_state(state_path(ecb_site["folder"]))
         try:
+            finished_job(engine, today - timedelta(days=end))
             if real_source:
                 ProjectStore(engine).add_connection(
                     "conn-real",
@@ -923,17 +933,22 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     for who in ("solo", "all"):
         (warning,) = _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
         assert "off until the first real source is connected" in warning
-        assert "the earlier pulls stay in the lake" in warning
+        assert f"; 1 earlier pull stays in the lake (last {today - timedelta(days=40)}" in warning
         assert "older than the last fixing day" not in warning
         assert "demo" not in warning
     (warning,) = _ecb_warnings(ok(await call(ecb_site, "solo", "sync_status", project=SOLO)))
-    assert "the earlier pulls stay in the lake" in warning
+    assert "1 earlier pull stays in the lake" in warning
     engine = open_state(state_path(ecb_site["folder"]))
     try:  # the same install in demo mode: the sample rates are named
         set_setting(engine, MODE_KEY, "demo")
         (warning,) = _ecb_warnings(ok(await call(ecb_site, "all", "mia_overview")))
         assert "core.fx_rates holds the demo's sample rates" in warning
-        assert "replace the sample rates on overlapping days" in warning
+        assert "1 earlier pull stays in the lake" in warning
+        assert "and replaces the sample rates on overlapping days" in warning
+        finished_job(engine, today - timedelta(days=39))
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, "all", "mia_overview")))
+        assert f"; 2 earlier pulls stay in the lake (last {today - timedelta(days=39)}" in warning
+        assert "and replace the sample rates on overlapping days" in warning
         set_setting(engine, MODE_KEY, "connect")
     finally:
         engine.dispose()
