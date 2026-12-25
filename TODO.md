@@ -38,7 +38,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | review follow-up open: P23.09 (one-letter uppercase extensions .C, .H, .R, .S in the name scan); done so far (P23.01–P23.08 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page, the hashed forbidden-name scan and filling marks under the MIA mark, ECB and GitHub tiles in the site grid, the name scan matching file-name stems) |
 | P24 | IN_PROGRESS | Panel console | The review follow-ups and the clean-install walkthrough fixes are done; P24.92 and P24.93 (phase review r0 minors) open; P24.08 waits for ⏸M43 (the owner decides the judge gate); P24.22–P24.70 done ([notes](docs/todo/status-notes.md#p24)) |
-| P25 | IN_PROGRESS | README, media, docs and discoverability | The README fixes from the walkthrough and the judges are done (P25.20 and P25.21 closed by P25.34); P25.10 waits for ⏸M43 ([notes](docs/todo/status-notes.md#p25)) |
+| P25 | IN_PROGRESS | README, media, docs and discoverability | The README fixes from the walkthrough and the judges are done (P25.20 and P25.21 closed by P25.34); P25.38 (phase review r0 minor) open; P25.10 waits for ⏸M43 ([notes](docs/todo/status-notes.md#p25)) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -392,6 +392,7 @@ pnpm -C panel budget
 - [x] **P25.35 — Plate minimum 100 px with the mark below; 24 px favicon frame on the pixel grid; avatar on a 40 px grid; brand notes corrected.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2535). Kaynak: temiz kurulum turu ve README hakemleri.
 - [x] ⛓P25.35 **P25.36 — Panel plate at 100 px or more, transparent paper plate on dark grounds, raster favicon and touch icon linked.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2536). Kaynak: temiz kurulum turu ve README hakemleri.
 - [x] ⛓P24.79,P25.27,P25.34 **P25.37 — README names the ad-change permission steps and drops 'three things' and the key backup a compose user never has.** Spec: [launch polish](docs/product/public-readiness-launch-polish-tasks.md#p2537). Kaynak: temiz kurulum turu ve README hakemleri.
+- [ ] **P25.38 — Guide text says `mcp_token_create` mints only scopes the calling token holds, and that `propose` comes only from the Agents page.** `backend/mia/mcp/guide.py:218` tells an agent with `admin` to mint a wider token with `mcp_token_create`, but `admin_tools.py:1197` refuses any scope the caller lacks (and U-02 grants no `propose`). Kaynak: P25 faz review.
 
 ### Kabul kriterleri
 - `README.md` is swapped only after P25.06's gate is green; no `TARGET` marker; one connector count; the trust boundary present; Install right after "What can I ask?"; ~30% shorter than the draft.
