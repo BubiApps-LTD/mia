@@ -286,6 +286,13 @@ def test_instances_follow_the_replacement_oracle(tmp_path: Path) -> None:
     with pytest.raises(AssertionError, match="store_engagement_daily"):
         check_versions(broken, ["store_engagement_daily"])
 
+    # and one that loses a replaced version, seen only in the comparison at the instants it was current
+    shutil.copy(tmp_path / "mia.duckdb", broken)
+    with duckdb.connect(str(broken)) as w:
+        w.execute("DELETE FROM hist.store_engagement_daily_versions WHERE valid_to <> 'infinity'")
+    with pytest.raises(AssertionError, match=r"store_engagement_daily as of .*only in expected"):
+        check_versions(broken, ["store_engagement_daily"])
+
 
 def tx(updated: datetime, *, refunded: datetime | None = None, price: str = "9.99") -> dict[str, Any]:
     return {

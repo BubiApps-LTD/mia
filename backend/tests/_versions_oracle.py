@@ -64,6 +64,7 @@ def check_versions(db: Path, tables: Iterable[str] | None = None) -> dict[str, i
     try:
         conn.execute(f"ATTACH '{db}' AS w (READ_ONLY)")
         conn.execute("CREATE SCHEMA memory.asof_raw")
+        conn.execute("CREATE SCHEMA memory.asof_rows")
         conn.execute("USE w")
         names = versioned_tables(conn) if tables is None else list(tables)
         models = load_models(models_dir()).models
@@ -71,12 +72,17 @@ def check_versions(db: Path, tables: Iterable[str] | None = None) -> dict[str, i
             r[0]
             for r in conn.execute("SELECT DISTINCT pulled_at FROM raw.published_pulls ORDER BY 1").fetchall()
         ]
-        return {name: _check(conn, name, models[f"core.{name}"], instants) for name in names}
+        held: set[str] = set()
+        return {name: _check(conn, name, models[f"core.{name}"], instants, held) for name in names}
     finally:
         conn.close()
 
 
-def _check(conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: list[Any]) -> int:
+def _check(
+    conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: list[Any], held: set[str]
+) -> int:
+    """``held``: the raw views whose rows this connection already holds in ``memory.asof_rows``. Each view is
+    read from the lake once, not at every instant of every table; the cut views select from those rows."""
     keys = model.keys
     views = sorted(i.partition(".")[2] for i in model.inputs if i.startswith("raw."))
     # a __current view is rebuilt at each instant from its cut raw view and pulls (P14.18), never row-cut
@@ -116,6 +122,10 @@ def _check(conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: 
     lookups = ", ".join(repr(x) for x in sorted(LOOKUP_VIEWS))
     key_idx = [compared.index(k) for k in keys]
     present: list[set[str]] = []
+    for v in views:
+        if v not in held:
+            conn.execute(f"CREATE TABLE memory.asof_rows.{v} AS SELECT * FROM w.raw.{v}")  # noqa: S608
+            held.add(v)
     for t in instants:
         at = f"CAST('{t.isoformat()}' AS TIMESTAMPTZ)"
         for v in views:
@@ -125,7 +135,7 @@ def _check(conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: 
                 where = f" WHERE pulled_at <= {at} OR (source || '__' || stream) IN ({lookups})"
             else:
                 where = f" WHERE pulled_at <= {at}"
-            view = f"CREATE OR REPLACE VIEW memory.asof_raw.{v} AS SELECT * FROM w.raw.{v}{where}"  # noqa: S608
+            view = f"CREATE OR REPLACE VIEW memory.asof_raw.{v} AS SELECT * FROM memory.asof_rows.{v}{where}"  # noqa: S608
             conn.execute(view)
         for v in current:
             base = v.removesuffix(CURRENT_SUFFIX)
@@ -133,7 +143,9 @@ def _check(conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: 
             cols = [str(r[0]) for r in conn.execute(f"DESCRIBE memory.asof_raw.{base}").fetchall()]
             body = current_sql(base, source, stream, replacements[base], cols, schema="memory.asof_raw")
             conn.execute(f"CREATE OR REPLACE VIEW memory.asof_raw.{v} AS {body}")
-        expected = f"SELECT {select} FROM ({cut}) AS m"  # noqa: S608
+        # the model runs once per instant; both directions of the comparison and the keys read its rows
+        conn.execute(f"CREATE OR REPLACE TEMP TABLE asof_expected AS SELECT {select} FROM ({cut}) AS m")  # noqa: S608
+        expected = "SELECT * FROM temp.asof_expected"
         got = f"SELECT {select} FROM {versions} WHERE valid_from <= {at} AND valid_to > {at}"  # noqa: S608
         _same(conn, expected, got, f"{table} as of {t}")
         present.append({_key(r[i] for i in key_idx) for r in conn.execute(expected).fetchall()})
