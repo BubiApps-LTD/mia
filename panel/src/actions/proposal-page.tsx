@@ -6,13 +6,45 @@ import { type SyntheticEvent, useState } from "react";
 
 import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
-import { platformLabel, statusLabel, UNDO_NOTICE, valueText, words } from "@/actions/shared";
+import { ACTIONS_QUERY_KEY, useAuthStatus, useProposalReview } from "@/api/queries";
+import {
+  actionCurrency,
+  actionLabel,
+  actionTitle,
+  afterText,
+  beforeCaption,
+  type CampaignNames,
+  engineDetailText,
+  ENTITY_WORDS,
+  entityLabel,
+  entityMayHaveChanged,
+  fieldLabel,
+  fieldValueText,
+  guardrailText,
+  platformLabel,
+  REJECT_CODES,
+  REJECT_TEXT_MAX,
+  type RejectCode,
+  sourceWord,
+  UNDO_NOTICE,
+  useCampaignNames,
+  useWritesOff,
+  VALUE_LABELS,
+} from "@/actions/shared";
+import { CampaignNote } from "@/actions/campaign-note";
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
+import { EvidenceList } from "@/actions/evidence";
+import { actorName, adState, engineDetail } from "@/actions/inbox";
+import { useRejectChoice } from "@/actions/reject-choice";
 import { StatusBadge } from "@/actions/status-badge";
+import { ReauthSentence, WritesOffNote } from "@/actions/writes-off";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
+import { reauthBody, reauthMissing } from "@/components/human-link";
+import { ReauthFields } from "@/components/human-page";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -22,11 +54,110 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { utcInText } from "@/lib/time";
 
-function outcomeText(outcome: ActionOutcome): string {
-  const status = statusLabel(outcome.status);
-  return outcome.detail === null ? status : `${status}: ${outcome.detail}`;
+/** The note for the agent under a reject choice, at most `REJECT_TEXT_MAX` characters. */
+export function RejectNote({
+  hint,
+  text,
+  setText,
+}: {
+  hint: string;
+  text: string;
+  setText: (text: string) => void;
+}) {
+  return (
+    <Field
+      label="Note for your agent"
+      hint={`Optional, needed for Other; at most ${String(REJECT_TEXT_MAX)} characters.${hint}`}
+    >
+      {(id, hintId) => (
+        <Textarea
+          id={id}
+          aria-describedby={hintId}
+          maxLength={REJECT_TEXT_MAX}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
+/** Rejecting asks for one code and optional text (`other` needs text); the agent reads both. */
+export function RejectForm({
+  label,
+  busy,
+  onCancel,
+  onReject,
+}: {
+  label: string;
+  busy: boolean;
+  onCancel: () => void;
+  onReject: (code: RejectCode, text: string) => void;
+}) {
+  const { code, setCode, text, setText, missing, unpicked, submit } = useRejectChoice(onReject);
+
+  return (
+    <form className="space-y-2 rounded-md border border-border p-3" onSubmit={submit}>
+      <Field label="Why reject it?">
+        {(id) => (
+          <NativeSelect
+            id={id}
+            value={code ?? ""}
+            onChange={(e) => {
+              setCode(e.target.value as RejectCode);
+            }}
+          >
+            <NativeSelectOption value="" disabled>
+              Choose a reason
+            </NativeSelectOption>
+            {REJECT_CODES.map(([value, text]) => (
+              <NativeSelectOption key={value} value={value}>
+                {text}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
+      </Field>
+      <RejectNote hint=" Your agent reads it." text={text} setText={setText} />
+      {unpicked && code === null ? <ErrorText>Pick a reason.</ErrorText> : null}
+      {missing ? <ErrorText>Say why you reject it.</ErrorText> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="submit"
+          variant="outline"
+          disabled={busy}
+          aria-label={`Confirm rejecting ${label}`}
+        >
+          Reject this change
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * An outcome in the one state word, with the engine's note as a sentence (P24.25); the word follows the
+ * engine's `outcome_kind` ("Not confirmed", "Blocked"), as in the approval box (P24.72).
+ */
+function outcomeText(
+  outcome: ActionOutcome,
+  action: { source: string; demo_sandbox?: boolean } | undefined,
+): string {
+  const status = adState(outcome.status, outcome.outcome_kind).word;
+  // the outcome detail is the engine's own note (read-back, refusal): its instants read as UTC (P24.23);
+  // a demo connection's change was read back from the demo sandbox (P24.54)
+  return outcome.detail === null
+    ? status
+    : `${status}. ${engineDetailText(utcInText(outcome.detail), action === undefined ? "" : sourceWord(action))}`;
 }
 
 /** Refreshes the proposal and the lists after a change. */
@@ -35,7 +166,45 @@ function useRefresh() {
   return () => void queryClient.invalidateQueries({ queryKey: ACTIONS_QUERY_KEY });
 }
 
-function DiffTable({ action }: { action: ActionReview }) {
+/**
+ * P24.88: a pending change whose entity another MIA change altered after the live read. MIA knows only its
+ * own changes: one made outside MIA is not detected, and the full review's live re-check stays the guard.
+ * A change another project made (the entity moved between projects) is not named or dated here (U-09).
+ */
+export function EntityChangedAlert({ action }: { action: ActionReview }) {
+  const changed = action.entity_changed_since;
+  if (!entityMayHaveChanged(action)) return null;
+  const kind = (ENTITY_WORDS[action.entity_kind] ?? "entity").toLowerCase();
+  if (changed == null) {
+    return (
+      <Alert variant="warning" role="status">
+        <AlertTitle>This {kind} may have changed since the agent suggested this</AlertTitle>
+        <AlertDescription>
+          <p>
+            The Before value below is from <UtcTime value={action.live_read_at} /> and may be out of
+            date. The full review reads the live value again and refuses a change made on old data.
+          </p>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Alert variant="warning" role="status">
+      <AlertTitle>This {kind} changed since the agent suggested this</AlertTitle>
+      <AlertDescription>
+        <p>
+          MIA applied an earlier change ({actionLabel(changed.action_type)}) at{" "}
+          <UtcTime value={changed.applied_at} />. The Before value below is from{" "}
+          <UtcTime value={action.live_read_at} />; the full review reads the live value again and
+          refuses a change made on old data.
+        </p>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export function DiffTable({ action }: { action: ActionReview }) {
+  const currency = actionCurrency(action);
   return (
     <div
       tabIndex={0}
@@ -45,7 +214,7 @@ function DiffTable({ action }: { action: ActionReview }) {
     >
       <Table>
         <TableCaption className="mt-0 caption-top px-2 py-1 text-left text-xs">
-          Read from {platformLabel(action.source)} at <LocalTime value={action.live_read_at} />
+          {beforeCaption(action.source)} <UtcTime value={action.live_read_at} />
         </TableCaption>
         <TableHeader className="bg-muted/50">
           <TableRow>
@@ -53,21 +222,25 @@ function DiffTable({ action }: { action: ActionReview }) {
               Field
             </TableHead>
             <TableHead scope="col" className="h-8">
-              Now on the platform
+              {VALUE_LABELS.before}
             </TableHead>
             <TableHead scope="col" className="h-8">
-              After the change
+              {VALUE_LABELS.after}
             </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {action.diff.map((row) => (
             <TableRow key={row.field}>
-              <th scope="row" className="px-2 py-1 text-left font-mono text-xs font-medium">
-                {row.field}
-              </th>
-              <TableCell className="py-1">{valueText(row.before)}</TableCell>
-              <TableCell className="py-1 font-medium">{valueText(row.after)}</TableCell>
+              <TableHead scope="row" className="h-auto px-2 py-1 text-xs">
+                {fieldLabel(row.field)}
+              </TableHead>
+              <TableCell className="py-1">
+                {fieldValueText(row.field, row.before, currency)}
+              </TableCell>
+              <TableCell className="py-1 font-medium">
+                {fieldValueText(row.field, row.after, currency)}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -76,7 +249,7 @@ function DiffTable({ action }: { action: ActionReview }) {
   );
 }
 
-function Guardrails({ action }: { action: ActionReview }) {
+export function Guardrails({ action }: { action: ActionReview }) {
   if (action.guardrails.length === 0) {
     return (
       <p className="text-sm">Guardrails: this action changes no budget, bid or count limit.</p>
@@ -88,9 +261,7 @@ function Guardrails({ action }: { action: ActionReview }) {
       aria-label={`Guardrails of action ${String(action.seq)}`}
     >
       {action.guardrails.map((check) => (
-        <li key={check.rule}>
-          {words(check.rule)}: {check.value} (limit {check.limit}) · {check.result}
-        </li>
+        <li key={check.rule}>{guardrailText(check)}</li>
       ))}
     </ul>
   );
@@ -102,8 +273,11 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
+  const writesOff = useWritesOff();
+  const totp = useAuthStatus().data?.totp_enabled === true;
   const path = { params: { path: { action_id: action.action_id } } };
 
   async function run(
@@ -126,9 +300,14 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
 
   function approve(e: SyntheticEvent) {
     e.preventDefault();
-    const body = action.reauthentication_required
-      ? { password: password === "" ? null : password, totp_code: code === "" ? null : code }
-      : {};
+    if (action.reauthentication_required) {
+      const missing = reauthMissing(password, code, totp);
+      if (missing !== null) {
+        setError(missing);
+        return;
+      }
+    }
+    const body = action.reauthentication_required ? reauthBody(password, code, totp) : {};
     void run(
       client.POST("/api/actions/{action_id}/approve", { ...path, body }),
       "The action could not be approved.",
@@ -154,62 +333,58 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
       {action.status === "pending_approval" ? (
         <form className="space-y-2" onSubmit={approve}>
           {action.reauthentication_required ? (
-            <>
-              <p className="text-sm font-medium">
-                High-risk change: confirm with your password or an authenticator code if two-factor
-                sign-in is enabled.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Field label={`Password for ${label}`}>
-                  {(id) => (
-                    <Input
-                      id={id}
-                      type="password"
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => {
-                        setPassword(e.target.value);
-                      }}
-                    />
-                  )}
-                </Field>
-                <Field label={`Authenticator code for ${label}`}>
-                  {(id) => (
-                    <Input
-                      id={id}
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      className="w-32"
-                      value={code}
-                      onChange={(e) => {
-                        setCode(e.target.value);
-                      }}
-                    />
-                  )}
-                </Field>
-              </div>
-            </>
+            <ReauthFields
+              totp={totp}
+              password={password}
+              code={code}
+              onPassword={setPassword}
+              onCode={setCode}
+              suffix={label}
+            />
           ) : null}
+          {writesOff ? <WritesOffNote /> : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy} aria-label={`Approve ${label}`}>
-              Approve and apply
+            <Button
+              type="submit"
+              disabled={busy || writesOff}
+              aria-label={`Approve ${label}`}
+              className="h-auto flex-wrap gap-x-1.5 break-words whitespace-normal"
+            >
+              <span>Approve</span>
+              <span className="font-normal opacity-80">sets {afterText(action)}</span>
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={busy}
               aria-label={`Reject ${label}`}
-              onClick={() =>
-                void run(
-                  client.POST("/api/actions/{action_id}/reject", { ...path, body: {} }),
-                  "The action could not be rejected.",
-                )
-              }
+              aria-expanded={rejecting}
+              onClick={() => {
+                setRejecting(true);
+              }}
             >
               Reject
             </Button>
           </div>
         </form>
+      ) : null}
+      {action.status === "pending_approval" && rejecting ? (
+        <RejectForm
+          label={label}
+          busy={busy}
+          onCancel={() => {
+            setRejecting(false);
+          }}
+          onReject={(reason_code, reason) =>
+            void run(
+              client.POST("/api/actions/{action_id}/reject", {
+                ...path,
+                body: { reason_code, reason: reason === "" ? null : reason },
+              }),
+              "The action could not be rejected.",
+            )
+          }
+        />
       ) : null}
       {action.status === "approved" ? (
         <Button
@@ -285,32 +460,48 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
           Prepare undo
         </Button>
       ) : null}
-      {outcome === null ? null : <p role="status">{outcomeText(outcome)}</p>}
+      {outcome === null ? null : <p role="status">{outcomeText(outcome, action)}</p>}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
 }
 
-function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => void }) {
+function ActionCard({
+  action,
+  names,
+  onDone,
+}: {
+  action: ActionReview;
+  names: CampaignNames;
+  onDone: () => void;
+}) {
   return (
     <li className="space-y-3 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">
-          Action {action.seq}: {words(action.action_type)} on{" "}
-          <span className="font-mono">{action.entity}</span>
+        <h3 className="font-semibold break-words">
+          Action {action.seq}: {actionTitle(action, names)}
         </h3>
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="sr-only">Status: </span>
-          <StatusBadge status={action.status} />
+          <StatusBadge status={action.status} kind={action.outcome_kind} />
           {action.reauthentication_required ? (
             <span className="text-muted-foreground">needs re-authentication</span>
           ) : null}
         </p>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {platformLabel(action.source)} · {action.connection_name ?? action.connection_id} · campaign{" "}
-        <span className="font-mono">{action.campaign_id}</span>
+      <p className="text-sm break-words text-muted-foreground">
+        <span className="font-medium text-foreground">
+          {entityLabel(action.entity, action.campaign_id, action.connection_id, names)}
+        </span>{" "}
+        · {platformLabel(action.source)} · {action.connection_name ?? action.connection_id}
+        <CampaignNote
+          campaignId={action.campaign_id}
+          connectionId={action.connection_id}
+          names={names}
+        />
+        {action.demo_sandbox ? <DemoSandboxNote source={action.source} /> : null}
       </p>
+      <EntityChangedAlert action={action} />
       <DiffTable action={action} />
       {action.platform_notes.length === 0 ? null : (
         <ul
@@ -338,12 +529,21 @@ function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => vo
   );
 }
 
-function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: () => void }) {
+function ApproveAll({
+  proposal,
+  names,
+  onDone,
+}: {
+  proposal: ProposalReview;
+  names: CampaignNames;
+  onDone: () => void;
+}) {
   const client = useApi();
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ActionOutcome[] | null>(null);
+  const writesOff = useWritesOff();
   const eligible = proposal.actions.filter((a) => a.approve_all_eligible);
   if (eligible.length < 2 && outcomes === null) return null;
 
@@ -379,7 +579,11 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
         <ul className="list-disc pl-5 text-sm" aria-label="Outcomes of the combined approval">
           {outcomes.map((o) => (
             <li key={o.action_id}>
-              <span className="font-mono">{o.action_id}</span>: {outcomeText(o)}
+              <span className="font-mono">{o.action_id}</span>:{" "}
+              {outcomeText(
+                o,
+                proposal.actions.find((a) => a.action_id === o.action_id),
+              )}
             </li>
           ))}
         </ul>
@@ -408,16 +612,20 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
               <ul className="list-disc pl-5 text-sm" aria-label="Changes this approval covers">
                 {eligible.map((a) => (
                   <li key={a.action_id}>
-                    Action {a.seq}: {words(a.action_type)} on {a.entity} (
+                    Action {a.seq}: {actionTitle(a, names)} (
                     {a.diff
-                      .map((d) => `${d.field} ${valueText(d.before)} → ${valueText(d.after)}`)
+                      .map(
+                        (d) =>
+                          `${fieldLabel(d.field)} ${fieldValueText(d.field, d.before, actionCurrency(a))} → ${fieldValueText(d.field, d.after, actionCurrency(a))}`,
+                      )
                       .join(", ")}
                     )
                   </li>
                 ))}
               </ul>
-              <Button disabled={busy} onClick={() => void approveAll()}>
-                Approve and apply these {eligible.length} changes
+              {writesOff ? <WritesOffNote /> : null}
+              <Button disabled={busy || writesOff} onClick={() => void approveAll()}>
+                Approve these {eligible.length} changes
               </Button>
             </>
           ) : null}
@@ -428,36 +636,59 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
   );
 }
 
+/**
+ * The page title in words (P24.26, P24.52): one action names the concrete action ("Pause campaign Willow
+ * Fern android sea"), several read "2 suggested changes for Alpha"; never the proposal ID.
+ */
+function proposalTitle(proposal: ProposalReview, names: CampaignNames): string {
+  const [only, ...rest] = proposal.actions;
+  if (only === undefined || rest.length > 0) {
+    return `${String(proposal.actions.length)} suggested changes for ${proposal.project_name}`;
+  }
+  return actionTitle(only, names);
+}
+
+type TrailEvent = ProposalReview["events"][number];
+
+/** "Action 1 · Waiting for you · Capture laptop": the action by its number, the state word, who did it. */
+function trailLine(proposal: ProposalReview, event: TrailEvent): string {
+  const seq = proposal.actions.find((a) => a.action_id === event.action_id)?.seq;
+  const which = seq === undefined ? "Action" : `Action ${String(seq)}`;
+  return `${which} · ${adState(event.to_status).word} · ${actorName(event.actor, proposal.proposed_by)}`;
+}
+
 /** One proposal under review: per action the platform diff first, the agent's rationale below it (S-08). */
 export function ProposalPage({ proposalId }: { proposalId: string }) {
   const review = useProposalReview(proposalId);
+  const names = useCampaignNames();
   const refresh = useRefresh();
   const data = review.data;
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">
-        Suggested change <span className="font-mono">{proposalId}</span>
+      <h1 className="text-2xl font-semibold break-words">
+        {data === undefined ? "Suggested change" : proposalTitle(data, names)}
       </h1>
       <QueryFallback query={review} label="the suggested change" shape="detail" />
       {data === undefined ? null : (
         <>
           <p className="text-muted-foreground">
-            Project {data.project_name} · suggested <LocalTime value={data.created_at} /> · pending
-            changes expire <LocalTime value={data.expires_at} />
+            Project {data.project_name} · suggested <UtcTime value={data.created_at} /> · pending
+            changes expire <UtcTime value={data.expires_at} />
           </p>
+          {data.actions.some((a) => a.status === "pending_approval") ? <ReauthSentence /> : null}
           <ul className="space-y-4" aria-label="Suggested actions">
             {data.actions.map((action) => (
-              <ActionCard key={action.action_id} action={action} onDone={refresh} />
+              <ActionCard key={action.action_id} action={action} names={names} onDone={refresh} />
             ))}
           </ul>
-          <ApproveAll proposal={data} onDone={refresh} />
+          <ApproveAll proposal={data} names={names} onDone={refresh} />
           <p className="text-sm font-medium">{UNDO_NOTICE}</p>
           <section className="space-y-2" aria-labelledby="rationale">
             <h2 id="rationale" className="text-lg font-semibold">
-              The agent&apos;s rationale
+              The agent&apos;s account
             </h2>
             <p className="text-sm text-muted-foreground">
-              Written by the agent and shown as plain text; check it against the change above.
+              Written by {data.proposed_by}; not checked by MIA. Check it against the change above.
             </p>
             <p className="rounded-md border border-border bg-card p-3 text-sm whitespace-pre-wrap">
               {data.rationale}
@@ -468,16 +699,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
               <h2 id="evidence" className="text-lg font-semibold">
                 Evidence the agent queried
               </h2>
-              {data.evidence.map((item, n) => (
-                <pre
-                  key={String(n)}
-                  tabIndex={0}
-                  aria-label={`Evidence ${String(n + 1)}`}
-                  className="overflow-x-auto rounded-md border border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap"
-                >
-                  {JSON.stringify(item, null, 2)}
-                </pre>
-              ))}
+              <EvidenceList evidence={data.evidence} />
             </section>
           )}
           <section className="space-y-2" aria-labelledby="trail">
@@ -486,14 +708,25 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             </h2>
             <ul className="space-y-1 text-sm" aria-label="Audit trail">
               {data.events.map((e, n) => (
-                <li key={`${e.action_id}-${String(n)}`}>
-                  <LocalTime value={e.at} /> · <span className="font-mono">{e.action_id}</span>:{" "}
-                  {e.from_status ?? "new"} → {e.to_status} ·{" "}
-                  <span className="font-mono">{e.actor}</span>
-                  {e.detail === null ? "" : ` · ${e.detail}`}
+                <li key={`${e.action_id}-${String(n)}`} className="break-words">
+                  {trailLine(data, e)} · <UtcTime value={e.at} />
+                  {e.detail === null ? "" : ` · ${engineDetail(e) ?? ""}`}
                 </li>
               ))}
             </ul>
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted-foreground">Technical details</summary>
+              <p className="mt-1 text-muted-foreground">
+                Suggested change ID <span className="font-mono break-all">{data.proposal_id}</span>
+              </p>
+              <ul className="mt-1 space-y-1" aria-label="Audit trail as recorded">
+                {data.events.map((e, n) => (
+                  <li key={`${e.action_id}-${String(n)}`} className="font-mono text-xs break-all">
+                    {e.at} {e.action_id}: {e.from_status ?? "new"} → {e.to_status} · {e.actor}
+                  </li>
+                ))}
+              </ul>
+            </details>
           </section>
         </>
       )}

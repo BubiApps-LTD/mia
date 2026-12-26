@@ -13,6 +13,14 @@ Two checks, each proven to turn red on a planted violation:
    approve/execute word (P16.06, ADR-0045: there is never an ``approve`` scope).
 3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
    runs after the signed, single-use approval was verified and consumed.
+3b. P17.27 (ADR-0044): the single-use review page an agent's ``actions_review_link`` opens calls
+   ``reauthenticate`` before every ``approve`` and passes ``reauthenticated=True`` with the link's digest (an
+   AST check, red on planted violations); ``ApprovalService.approve`` refuses a review-link approval without
+   re-authentication; no MCP tool's output schema has an approval ID or signature field.
+3c. P24.04: the Approvals inbox reaches ``ApprovalService.approve`` only through the review page: only the
+   proposal review and the single-use review page name an approving route, the inbox's Apply leads to the
+   proposal review, and only the review routes of the panel API call ``approvals.approve`` (red on planted
+   violations).
 4. D-13 (P9.05, P17.10): the write credential record is named only where it belongs: stored by the
    "Enable writes" step (``mia.manage.write_credentials``, which the panel and MIA's single-use credential
    page run; the OAuth write sign-in), read only by the app's dispatcher,
@@ -21,11 +29,12 @@ Two checks, each proven to turn red on a planted violation:
 
 import ast
 import json
+import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
@@ -33,6 +42,9 @@ from mia.mcp.reader import SCOPE_IMPLIED_BY
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.oauth.store import SCOPES as OAUTH_SCOPES
+from tests._admin_setup import setup_code
+from tests.unit import test_approval_service as approval_tests
+from tests.unit.test_approval_service import site  # noqa: F401 - the fixture (P17.27)
 
 BACKEND = Path(__file__).resolve().parents[2]
 WRITES_CONTRACTS = (
@@ -209,6 +221,311 @@ def test_executor_check_fails_on_a_planted_caller(planted: str) -> None:
     assert executor_uses_outside_execute(source) != []
 
 
+# --- 3b. the single-use review page approves only after re-authentication (P17.27, ADR-0044) ---------------
+
+REVIEW_PAGE = BACKEND / "mia" / "panel_api" / "review_page.py"
+
+
+def _calls(node: ast.AST, name: str) -> list[ast.Call]:
+    """Calls of ``name`` as a function or a method in ``node``, in source order."""
+    found = [
+        n
+        for n in ast.walk(node)
+        if isinstance(n, ast.Call)
+        and (
+            (isinstance(n.func, ast.Name) and n.func.id == name)
+            or (isinstance(n.func, ast.Attribute) and n.func.attr == name)
+        )
+    ]
+    return sorted(found, key=lambda c: (c.lineno, c.col_offset))
+
+
+def review_approvals_without_reauthentication(source: str) -> list[str]:
+    """Places in the review page module where ``approve`` runs without a ``reauthenticate`` call before it
+    in the same function, or without ``reauthenticated=True`` and the link's ``review_digest``."""
+    tree = ast.parse(source)
+    found: list[str] = []
+    for func in ast.walk(tree):
+        if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        own = [c for c in _calls(func, "approve")]
+        if not own:
+            continue
+        guards = _calls(func, "reauthenticate")
+        for call in own:
+            if not any((g.lineno, g.col_offset) < (call.lineno, call.col_offset) for g in guards):
+                found.append(f"line {call.lineno}: approve without reauthenticate before it in {func.name}")
+            keywords = {k.arg: k.value for k in call.keywords}
+            flag = keywords.get("reauthenticated")
+            if not (isinstance(flag, ast.Constant) and flag.value is True):
+                found.append(f"line {call.lineno}: approve without reauthenticated=True")
+            if "review_digest" not in keywords:
+                found.append(f"line {call.lineno}: approve without the link's review_digest")
+    for node in ast.walk(tree):  # a bound method handed on is an approve the check cannot follow
+        if isinstance(node, ast.Attribute) and node.attr in ("approve", "approve_all"):
+            parent_calls = {id(c.func) for c in _calls(tree, node.attr)}
+            if id(node) not in parent_calls:
+                found.append(f"line {node.lineno}: {node.attr} used without being called")
+    return found
+
+
+def test_the_review_page_reauthenticates_before_every_approval() -> None:
+    source = REVIEW_PAGE.read_text(encoding="utf-8")
+    assert ".approve(" in source
+    assert review_approvals_without_reauthentication(source) == []
+    assert "approve_all" not in source  # no approve-all from a link
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "async def shortcut(request, approvals, action_id, digest):\n"
+        "    return approvals.approve(\n"
+        "        action_id, session_id='s', reauthenticated=True, review_digest=digest\n"
+        "    )\n",
+        "async def late(request, approvals, action_id, digest):\n"
+        "    approvals.approve(action_id, session_id='s', reauthenticated=True, review_digest=digest)\n"
+        "    reauthenticate(request, None, None)\n",
+        "async def unflagged(request, approvals, action_id, digest):\n"
+        "    reauthenticate(request, None, None)\n"
+        "    approvals.approve(action_id, session_id='s', review_digest=digest)\n",
+        "async def unbound(request, approvals, action_id):\n"
+        "    reauthenticate(request, None, None)\n"
+        "    approvals.approve(action_id, session_id='s', reauthenticated=True)\n",
+        "RUN = ApprovalService.approve\n",
+    ],
+)
+def test_review_page_check_fails_on_a_planted_approval(planted: str) -> None:
+    source = REVIEW_PAGE.read_text(encoding="utf-8") + "\n\n" + planted
+    assert review_approvals_without_reauthentication(source) != []
+
+
+# --- 3c. the Approvals inbox reaches an approval only through the review page (P24.04, ADR-0044) ------------
+
+PANEL_SRC = BACKEND.parent / "panel" / "src"
+PANEL_API = BACKEND / "mia" / "panel_api"
+INBOX = ("actions/actions-page.tsx", "actions/inbox-detail.tsx")
+"""The Approvals inbox (`/actions`): its list and its detail pane with the decision bar."""
+DECISION_BAR = "actions/inbox-detail.tsx"
+"""The inbox file whose Apply opens the confirm dialog that leads to the proposal review."""
+REVIEW_PAGES: Final = frozenset({"actions/proposal-page.tsx", "review/review-page.tsx"})
+"""The two pages that may post an approval: the proposal review and the single-use review page; both ask
+for re-authentication where the engine requires it (the link page every time)."""
+APPROVING_ROUTES = re.compile(
+    r"POST\(\s*[\"'`](/api/actions/\{action_id\}/(approve|execute)"
+    r"|/api/actions/proposals/\{proposal_id\}/approve-all|/api/review/\{link_id\})"
+)
+"""A post to an approving route (the toast wording map of ``api/confirmations.ts`` names them, posts none)."""
+APPROVING_FUNCTIONS: Final = frozenset(
+    {("actions.py", "approve_action"), ("actions.py", "approve_all"), ("review_page.py", "review_submit")}
+)
+"""The panel API functions that may call ``ApprovalService.approve``: the review routes."""
+REVIEW_LINK = '"/actions/$proposalId"'
+
+
+def _approves(node: ast.AST) -> bool:
+    """``approvals.approve`` (called or handed on, e.g. to ``partial``): the ApprovalService's approve."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr in ("approve", "approve_all")
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "approvals"
+    )
+
+
+def inbox_approval_paths(backend: dict[str, str], panel: dict[str, str]) -> list[str]:
+    """Ways the inbox could approve without the review page: a panel file outside the review pages that
+    names an approving route, an inbox file that does not lead Apply to the review page, or a panel API
+    function outside the review routes that reaches ``ApprovalService.approve``."""
+    found: list[str] = []
+    for path, source in sorted(panel.items()):
+        if path not in REVIEW_PAGES and APPROVING_ROUTES.search(source):
+            found.append(f"panel/src/{path}: names an approving route outside the review pages")
+    for path in INBOX:
+        if path not in panel:
+            found.append(f"panel/src/{path}: the inbox file is missing")
+    if REVIEW_LINK not in panel.get(DECISION_BAR, REVIEW_LINK):
+        found.append(f"panel/src/{DECISION_BAR}: Apply does not lead to the review page")
+    for name, source in sorted(backend.items()):
+        for func in ast.walk(ast.parse(source)):
+            if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            if any(_approves(n) for n in ast.walk(func)) and (name, func.name) not in APPROVING_FUNCTIONS:
+                found.append(f"panel_api/{name}: {func.name} reaches ApprovalService.approve")
+    return found
+
+
+def _panel_sources() -> dict[str, str]:
+    return {
+        str(p.relative_to(PANEL_SRC)): p.read_text(encoding="utf-8")
+        for p in PANEL_SRC.rglob("*.ts*")
+        if ".test." not in p.name and p.name != "schema.d.ts"
+    }
+
+
+def _panel_api_sources() -> dict[str, str]:
+    return {p.name: p.read_text(encoding="utf-8") for p in PANEL_API.glob("*.py")}
+
+
+def test_the_inbox_reaches_an_approval_only_from_the_review_page() -> None:
+    panel = _panel_sources()
+    assert {"actions/proposal-page.tsx", "review/review-page.tsx"} <= set(panel)
+    assert inbox_approval_paths(_panel_api_sources(), panel) == []
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        ("panel", "actions/inbox-detail.tsx", 'client.POST("/api/actions/{action_id}/approve", path);\n'),
+        (
+            "panel",
+            "actions/actions-page.tsx",
+            'client.POST("/api/actions/proposals/{proposal_id}/approve-all");\n',
+        ),
+        ("panel", "home/home-page.tsx", 'client.POST("/api/review/{link_id}", body);\n'),
+        (
+            "backend",
+            "actions.py",
+            "\n\nasync def inbox_apply(approvals, action_id):\n"
+            "    return approvals.approve(action_id, session_id='s')\n",
+        ),
+        ("backend", "inbox.py", "def handed(approvals):\n    return partial(approvals.approve, 'a')\n"),
+    ],
+)
+def test_inbox_check_fails_on_a_planted_approval(planted: tuple[str, str, str]) -> None:
+    side, name, text = planted
+    backend, panel = _panel_api_sources(), _panel_sources()
+    target = panel if side == "panel" else backend
+    target[name] = target.get(name, "") + text
+    assert inbox_approval_paths(backend, panel) != []
+
+
+def test_inbox_check_fails_when_apply_skips_the_review_page() -> None:
+    panel = _panel_sources()
+    panel["actions/inbox-detail.tsx"] = panel.get("actions/inbox-detail.tsx", "").replace(REVIEW_LINK, '"/"')
+    assert inbox_approval_paths(_panel_api_sources(), panel) != []
+
+
+async def test_an_approval_from_a_review_link_needs_reauthentication(
+    site: approval_tests.Site,  # noqa: F811 - the approval service fixture
+) -> None:
+    """``ApprovalService.approve`` refuses a review-page approval without ``reauthenticated=True`` even for a
+    low-risk action, and one whose digest is not the link's; nothing is approved either time."""
+    from mia.actions.approval import ApprovalError
+    from mia.actions.store import ProposalStore
+
+    (action_id,) = await approval_tests.proposed(site, approval_tests.PAUSE_C1)
+    action = ProposalStore(site.engine).action(action_id)
+    assert action is not None
+    assert action.reauth_required is False  # the panel would approve it without re-authentication
+    with pytest.raises(ApprovalError, match="needs re-authentication"):
+        site.approvals.approve(action_id, session_id="sess", review_digest=action.payload_digest)
+    with pytest.raises(ApprovalError, match="changed after the review link"):
+        site.approvals.approve(action_id, session_id="sess", reauthenticated=True, review_digest="0" * 64)
+    still = ProposalStore(site.engine).action(action_id)
+    assert still is not None
+    assert still.status == "pending_approval"
+    approval = site.approvals.approve(
+        action_id, session_id="sess", reauthenticated=True, review_digest=action.payload_digest
+    )
+    assert approval.startswith("apr_")
+
+
+APPROVAL_FIELD = re.compile(r"^approvals?($|_)|approval_id|signature", re.IGNORECASE)
+"""An approval record, its ID or its HMAC signature: what ``execute`` accepts. A count such as
+``pending_approval`` is not one."""
+
+
+def _schema_keys(schema: Any, path: str = "") -> list[str]:
+    """Every property name in a JSON schema, with its path."""
+    found: list[str] = []
+    if isinstance(schema, dict):
+        for key, value in schema.items():
+            if key == "properties" and isinstance(value, dict):
+                for name, sub in value.items():
+                    found.append(f"{path}.{name}")
+                    found += _schema_keys(sub, f"{path}.{name}")
+            else:
+                found += _schema_keys(value, path)
+    elif isinstance(schema, list):
+        for item in schema:
+            found += _schema_keys(item, path)
+    return found
+
+
+def approval_fields(tools: list[Any]) -> list[str]:
+    """Output schema fields of MCP tools that name an approval or a signature (``execute`` input)."""
+    return [
+        f"{tool.name}{key}"
+        for tool in tools
+        for key in _schema_keys(tool.output_schema or {})
+        if APPROVAL_FIELD.search(key.rsplit(".", 1)[-1])
+    ]
+
+
+def test_no_mcp_output_schema_has_an_approval_id_field() -> None:
+    import anyio
+    from mcp.types import Tool
+
+    from mia.app import create_app
+
+    tools = anyio.run(create_app().state.mcp_server.list_tools)
+    assert "actions_review_link" in {t.name for t in tools}
+    assert approval_fields(tools) == []
+    planted = Tool(
+        name="probe",
+        input_schema={"type": "object"},
+        output_schema={"type": "object", "properties": {"result": {"properties": {"approval_id": {}}}}},
+    )
+    assert approval_fields([*tools, planted]) == ["probe.result.approval_id"]
+
+
+REJECT_SETTER: Final = re.compile(
+    r"reject|reason_code|decision_code|decide|approv|apply|execut", re.IGNORECASE
+)
+"""P24.12: what a tool needs to decide on an action over MCP: a reject/decide name, a reason-code input."""
+
+
+def decision_setters(tools: list[Any]) -> list[str]:
+    """MCP tools that could reject, approve or apply an action, or set a rejection's reason code: a tool named
+    for it, or an input schema field naming a reason code or a decision (U-02, ADR-0044)."""
+    found = [t.name for t in tools if REJECT_SETTER.search(t.name)]
+    found += [
+        f"{tool.name}{key}"
+        for tool in tools
+        for key in _schema_keys(tool.input_schema or {})
+        if REJECT_SETTER.search(key.rsplit(".", 1)[-1])
+    ]
+    return found
+
+
+def test_no_mcp_tool_sets_a_reject_reason_code_and_the_agent_only_reads_it() -> None:
+    """P24.12: only the human sets a rejection's code in the panel; ``actions_get`` reads it back."""
+    import anyio
+    from mcp.types import Tool
+
+    from mia.app import create_app
+
+    tools = anyio.run(create_app().state.mcp_server.list_tools)
+    assert decision_setters(tools) == []
+    (get,) = [t for t in tools if t.name == "actions_get"]
+    keys = {k.rsplit(".", 1)[-1] for k in _schema_keys(get.output_schema or {})}
+    assert {"reject_reason_code", "reject_reason"} <= keys
+    planted = [
+        Tool(name="actions_reject", input_schema={"type": "object"}),
+        Tool(
+            name="actions_note",
+            input_schema={"type": "object", "properties": {"reason_code": {"type": "string"}}},
+        ),
+        Tool(name="actions_apply", input_schema={"type": "object"}),
+    ]
+    assert decision_setters([*tools, *planted]) == [
+        "actions_reject",
+        "actions_apply",
+        "actions_note.reason_code",
+    ]
+
+
 # --- 4. the write credential: stored only by "Enable writes", read only by the dispatcher (D-13) -----------
 
 MIA_PACKAGE = BACKEND / "mia"
@@ -228,6 +545,10 @@ WRITE_RECORD_USERS = {
     "mia.actions.recovery": "the writes:recovery harness enables writes for its fake connection",
     "mia.mcp.scope": "the isolation fixture site enables writes for its fake shared account",
     "mia.memory.screen": "screening matches a saved write key so no note holds it (P18.06); reads only",
+    "mia.state.records": (
+        "a sealed write key of a non-demo connection sets setup.real_data_seen (P21.04); matches the record "
+        "ID only, never reads the value"
+    ),
 }
 
 
@@ -326,7 +647,12 @@ def test_write_key_link_stores_only_the_write_record(
     texts: list[str] = []
     with TestClient(app, base_url=origin) as client:
         engine = app.state.state_engine
-        assert client.post("/api/auth/setup", json={"password": password}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": password, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()
         set_public_url(engine, origin)
         apply_public_url(app.state.mcp_server, origin)
@@ -484,7 +810,7 @@ async def test_guardrails_over_mcp_only_tighten() -> None:
     restricted = Caller("tok-admin-p1", ("read", "propose", "admin"), ("p1",))
     reader = Caller("tok-reader", ("read",), ("p1",))
     page = "/actions/guardrails"
-    site = make_service(FIXTURE)
+    site = make_service(FIXTURE)  # noqa: F811 - a local service, not the approval fixture
     try:
         server = build_server(actions=ActionToolService(site.proposals, site.reader))
         rules = site.proposals.guardrails()
@@ -526,6 +852,19 @@ async def test_guardrails_over_mcp_only_tighten() -> None:
             "percent": False,
         }
         assert str(got["guardrails_page"]).endswith(page)
+        # P24.43: guardrails_get says what the panel body says about connecting and the demo sandbox
+        from mia.manage.guardrails import write_settings
+
+        body = write_settings(site.proposals, None)
+        assert [(p["platform"], p["connectable"], p["demo"]) for p in got["platforms"]] == [
+            (p.platform, p.connectable, p.demo) for p in body.platforms
+        ]
+        assert {p["platform"]: p["connectable"] for p in got["platforms"]} == {
+            "google_ads": True,
+            "meta_ads": False,
+            "apple_ads": True,
+            "tiktok_ads": False,
+        }
         assert "no admin scope" in await refused(
             reader, "guardrails_set", {"project": "p1", "change": {"setting": "master_switch", "on": False}}
         )
@@ -588,6 +927,12 @@ async def test_guardrails_over_mcp_only_tighten() -> None:
         assert switched["master_switch"] is False
         assert rules.settings().master_switch is False
         assert [e["actor"] for e in rules.events()[events:]] == ["mcp:tok-admin"]
+        # P24.09: the switch history names the change, newest first (time, from, to, actor)
+        history = (await call(reader, "guardrails_get", {"project": "p1"}))["switch_history"]
+        newest = history[0]
+        assert (newest["from_on"], newest["to_on"], newest["actor"]) == (True, False, "mcp:tok-admin")
+        assert history[0]["at"] == rules.events()[-1]["at"]
+        assert switched["switch_history"] == history
         pause = {"source": SOURCE, "entity": "campaign/c-alpha", "action_type": "set_status"}
         proposal = {"project": "p1", "actions": [{**pause, "params": {"status": "paused"}}], "rationale": "x"}
         assert "master switch is off" in await refused(admin, "actions_propose", proposal)

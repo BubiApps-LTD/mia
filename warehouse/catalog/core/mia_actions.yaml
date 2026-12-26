@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.mia_actions
+title: Ad changes MIA applied
 description: >-
   The changes MIA itself applied to ad entities after a per-action panel approval (P9.16): one row per field
   an applied, partially applied or reconciled action changed and its read-back confirmed, copied from the

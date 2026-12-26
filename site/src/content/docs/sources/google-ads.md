@@ -33,7 +33,7 @@ Connect it on the Google Ads card of the project's **Sources** tab (or the setup
 3. Create an OAuth client ID (Desktop app for a local MIA; Web application with &lt;public URL&gt;/oauth/callback as redirect URI for a remote one). ([open](https://console.cloud.google.com/auth/clients))
 4. Enter the client ID, the client secret and the Google Ads customer ID here and save, then use "Sign in with Google" with a Google user that can read the account.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Google Ads API docs: set up a Cloud project](https://developers.google.com/google-ads/api/docs/oauth/cloud-project)
 - [Google Ads API docs: OAuth overview](https://developers.google.com/google-ads/api/docs/oauth/overview)

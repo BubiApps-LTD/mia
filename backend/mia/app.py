@@ -21,6 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from mcp.server.auth.provider import TokenVerifier
 from sqlalchemy import Engine
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Scope
 
 from mia import __version__
 from mia.actions.approval import KEY_BYTES as APPROVAL_KEY_BYTES
@@ -35,6 +36,7 @@ from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_c
 from mia.connectors.registry import connector_by_id
 from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
+from mia.demo.sandbox import DemoSandbox
 from mia.lake.erasure import erase_pending_in_service
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.confirm import CONFIRMED_OPERATIONS
@@ -49,9 +51,12 @@ from mia.manage.ops import (
 )
 from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
-from mia.manage.setup import DemoLoader
+from mia.manage.settings import BackupSchedule
+from mia.manage.setup import DemoLoader, load_demo
+from mia.manage.write_credentials import store_write_credential
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.admin_tools import (
+    ActivityToolService,
     AuditToolService,
     OAuthToolService,
     OpsToolService,
@@ -71,18 +76,29 @@ from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.setup_tools import SetupToolService
 from mia.mcp.source_tools import SourceToolService
 from mia.mcp.sync_tool import SyncRequestService
-from mia.mcp.tokens import StateTokenVerifier
+from mia.mcp.tokens import (
+    BANNER_LOGGER,
+    StateTokenVerifier,
+    first_start_banner,
+    local_origin,
+    sweep_expired_tokens,
+    try_demo,
+)
 from mia.mcp.unassigned_tools import UnassignedToolService
+from mia.memory.screen import vault_matcher
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
+from mia.panel_api.admin_setup_page import shell_router as admin_setup_shell_router
 from mia.panel_api.confirm_page import shell_router as confirm_shell_router
 from mia.panel_api.connect_page import shell_router as connect_shell_router
 from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
+from mia.panel_api.reveal_page import shell_router as reveal_shell_router
+from mia.panel_api.review_page import shell_router as review_shell_router
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
@@ -94,14 +110,22 @@ from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.builtin import ensure_builtin_connections
 from mia.state.connections import credential_record_id, write_credential_record_id
+from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, demo_connections
 from mia.state.human_links import SWEEP_EVERY as HUMAN_LINK_SWEEP_EVERY
 from mia.state.human_links import sweep_expired
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import dispatch_limits, public_url, read_deny
-from mia.state.setup import mark_master_key_generated
+from mia.state.setup import mark_master_key_generated, setup_completed
 from mia.supervisor import QueryWorkerSupervisor
 from mia.upgrade import check_for_update, models_changed, prepare_startup
-from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
+from mia.vault import (
+    MASTER_KEY_PATH_ENV,
+    REDACTOR,
+    Vault,
+    install_log_redaction,
+    load_master_key,
+    preflight_master_key,
+)
 from mia.vault import master_key_path as configured_master_key_path
 from mia.warehouse.publish_state import PUBLISH_BACKOFF, PublishDeferredError
 from mia.warehouse.publisher import Publisher
@@ -153,6 +177,52 @@ def dispatch_policy(pulls: ConnectionPulls) -> Callable[[str, JobKind], BucketPo
     return policy
 
 
+async def healthz_green(app: ASGIApp) -> bool:
+    """Call the app's own ``/healthz`` in process (no socket, U-05) and say whether it answered 200."""
+    status: list[int] = []
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            status.append(int(message["status"]))
+
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/healthz",
+        "raw_path": b"/healthz",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"127.0.0.1")],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 8790),
+    }
+    await app(scope, receive, send)
+    return status == [200]
+
+
+async def announce_first_start(app: ASGIApp, engine: Engine) -> None:
+    """Log the first-start banner (P21.02) while ``setup.completed_at`` is unset, after a green ``/healthz``.
+
+    The banner never holds a token (M33 option 2); the log redactor stays as a second fence. A failure here
+    never stops the service: the banner is a hint, the panel and ``mia setup-token`` stay the way in.
+    """
+    try:
+        if await anyio.to_thread.run_sync(setup_completed, engine):
+            return
+        if not await healthz_green(app):
+            log.warning("the /healthz self-check did not pass; no first-start banner")
+            return
+        logging.getLogger(BANNER_LOGGER).info(first_start_banner(local_origin(), demo=try_demo()))
+    except Exception:
+        log.exception("printing the first-start banner failed")
+
+
 def create_app(
     *,
     master_key_path: Path | None = None,
@@ -170,17 +240,24 @@ def create_app(
     ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
     client address and scheme are honoured (P2.15); a malformed entry stops startup. ``scheduler`` (default
     ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02) and the
-    saved connections' pulls (P11.13) and the daily lake maintenance (P11.30).
+    saved connections' pulls (P11.13) and the daily lake maintenance (P11.30). ``$MIA_LOCAL_URL`` (P20.03)
+    is the host-side loopback address of the panel and ``/mcp``; a value that is not a plain-http loopback
+    origin with a port stops startup.
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     configure_logging()  # P11.48: quiet httpx/httpcore and format stderr with UTC time, level and logger
+    key_path = master_key_path if master_key_path is not None else configured_master_key_path()
+    # P24.78: a key file uid 10001 cannot read stops here, before any other startup line, with one log
+    # line and exit 78 (EX_CONFIG): no traceback, and the restart after the chown starts MIA.
+    preflight_master_key(key_path)
     raise_nofile()  # P11.29: before the query worker is spawned, so it inherits the raised limit
     proxies = (
         parse_trusted_proxies(trusted_proxies)
         if trusted_proxies is not None
         else configured_trusted_proxies()
     )
-    key_path = master_key_path if master_key_path is not None else configured_master_key_path()
+    local_origin()  # P20.03 (S-09): a MIA_LOCAL_URL that is not a plain-http loopback origin stops startup
+    try_demo()  # P21.02: a MIA_TRY other than demo or empty stops startup
     app_state: dict[str, Engine] = {}
     # P10.01: OAuth access tokens (bound to the public URL's /mcp resource) next to the panel bearer tokens.
     verifier = OAuthTokenVerifier(
@@ -213,7 +290,21 @@ def create_app(
     reader.configure_recovery(lambda: recovery)
     # P11 review r1: the demo load starts the query worker and caches the new generation's metadata
     # before it says "done", so the panel's first reads after the wizard do not wait on either
-    demo_loader = DemoLoader(folder, warm=reader.generation_meta)
+    # P22.06: the demo ad connections run on in-process fake platforms; only this module wires the sandbox
+    sandbox = DemoSandbox(lambda: app_state.get("engine"))
+
+    def load_demo_with_sandbox(path: Path, engine: Engine) -> int:
+        # P22.06 (D-13): the panel's or setup_step's demo load holds the master key, so it seals each demo ad
+        # connection's sandbox write record; master switch and enablement stay off (S-05)
+        generation = load_demo(path, engine)
+        key = getattr(getattr(app_ref.get("app"), "state", None), "master_key", None)
+        if key is not None:
+            vault = Vault(key.key, SqliteRecordStore(engine))
+            for connection_id, values in sandbox.write_credentials().items():
+                store_write_credential(vault, connection_id, values)
+        return generation
+
+    demo_loader = DemoLoader(folder, load=load_demo_with_sandbox, warm=reader.generation_meta)
 
     def audit() -> AuditLog | None:
         # P3.12: every MCP tool call is written to state.sqlite -> mcp_calls once the state is open.
@@ -236,7 +327,11 @@ def create_app(
 
     def credential(connection_id: str) -> dict[str, str]:
         # A connection's read credential for source_query_ga4 (P5.02), repo sync (P8.02) and the live reads
-        # of the write engine; never returned (U-08, S-01).
+        # of the write engine; never returned (U-08, S-01). P22 review r1: a demo connection runs on the demo
+        # sandbox, so a key an earlier version saved for it reads as no key and never reaches the provider.
+        engine = app_state.get("engine")
+        if engine is not None and connection_id in demo_connections(engine):
+            raise LookupError(DEMO_CREDENTIAL_REFUSAL)
         return sealed_values(credential_record_id(connection_id))
 
     def write_credential(connection_id: str) -> dict[str, str]:
@@ -286,6 +381,10 @@ def create_app(
         return read_deny(engine) if engine is not None else []
 
     run_scheduler = RUN_SCHEDULER if scheduler is None else scheduler
+    # P24.39: the daily local backup runs only with the scheduler; the Settings page and settings_get say so.
+    # The panel's Back up now and backup_create share one BackupJobs: one backup per generation.
+    backup_schedule: BackupSchedule = "daily" if run_scheduler else "off"
+    backup_jobs = BackupJobs()
 
     def plan_repo_syncs(queue: JobQueue, now: datetime) -> int:
         # A failing tick (state busy, unreadable clone folder) is logged; the next tick plans again.
@@ -330,10 +429,26 @@ def create_app(
 
     # P9.01: write proposals read the entity's live state through its connection's connector (the
     # credential stays in the vault, U-08) and check the campaign's project in the published link.
-    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+    async def on_sandbox(connection_id: str, source: str) -> bool:
+        # P22.06: a demo ad connection (P21.04 marker) reads and writes only its fake platform; every other
+        # connection keeps the vault credential and the network path, so a real one never reaches a fake
+        if not await anyio.to_thread.run_sync(sandbox.handles, connection_id):
+            return False
+        if sandbox.ad_connections()[connection_id] != source:
+            raise LookupError(f"{connection_id} is not a {source} connection")
+        return True
+
+    async def read_connector(connection_id: str, source: str, entity: str) -> Any:
+        cls = type(connector_by_id(source))
+        if await on_sandbox(connection_id, source):
+            values = sandbox.read_credential(connection_id, entity)
+            return cls(values, transport=sandbox.transport(connection_id))  # type: ignore[call-arg]
         values = await anyio.to_thread.run_sync(credential, connection_id)
-        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
-        result: LiveEntity = await connector.live_get(entity)  # type: ignore[attr-defined]
+        return cls(values)  # type: ignore[call-arg]
+
+    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+        connector = await read_connector(connection_id, source, entity)
+        result: LiveEntity = await connector.live_get(entity)
         return result
 
     def panel_base() -> str | None:
@@ -343,8 +458,7 @@ def create_app(
     # P9.10/P17.25: a manual_required action links to its entity in the platform UI; the account ID comes from
     # the connection's read credential (never shown itself, U-08).
     async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
-        values = await anyio.to_thread.run_sync(credential, connection_id)
-        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        connector = await read_connector(connection_id, source, f"campaign/{campaign_id}")
         link = getattr(connector, "ui_link", None)
         found = None if link is None else link(entity, campaign_id)
         return found if isinstance(found, str) else None
@@ -364,7 +478,16 @@ def create_app(
             values = await anyio.to_thread.run_sync(write_credential, request.connection_id)
         except LookupError:
             raise DispatchRejectedError("writes are not enabled for this connection") from None
-        connector = type(connector_by_id(request.source))(values)  # type: ignore[call-arg]
+        cls = type(connector_by_id(request.source))
+        try:
+            demo = await on_sandbox(request.connection_id, request.source)
+        except LookupError as exc:
+            raise DispatchRejectedError(f"nothing was sent: {exc}") from None
+        if demo:  # D-13 still holds: the write record exists; the fake takes the entity's account credential
+            values = sandbox.read_credential(request.connection_id, request.entity)
+            connector = cls(values, transport=sandbox.transport(request.connection_id))  # type: ignore[call-arg]
+        else:
+            connector = cls(values)  # type: ignore[call-arg]
         apply_write = getattr(connector, "apply_write", None)
         if apply_write is None:
             raise DispatchRejectedError(f"{request.source} has no write support in this version")
@@ -390,6 +513,8 @@ def create_app(
         dispatch,
         approval_key,
         ui_link=ui_link,
+        # P24 review r2: a rejection text is screened against every stored credential, as memory notes are
+        matchers=lambda: (REDACTOR,) if (v := sync_vault()) is None else (REDACTOR, vault_matcher(v)),
     )
 
     async def backup_loop(stop: asyncio.Event) -> None:
@@ -440,6 +565,11 @@ def create_app(
                 await anyio.to_thread.run_sync(sweep_expired, engine)
             except Exception:
                 log.exception("sweeping the expired human links failed; it is tried again shortly")
+            try:
+                # P21.03: an expired MCP token (a helper token) leaves the list seven days after its expiry
+                await anyio.to_thread.run_sync(sweep_expired_tokens, engine)
+            except Exception:
+                log.exception("sweeping the expired MCP tokens failed; it is tried again shortly")
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), HUMAN_LINK_SWEEP_EVERY.total_seconds())
 
@@ -501,7 +631,14 @@ def create_app(
         ),
         # P17.14: the Repos tab tools read the GitHub token from the vault and ask GitHub like the panel
         RepoToolService(repo_reader, vault=sync_vault, github=lambda: _app_attr("github_api")),
-        ActionToolService(proposals, reader),
+        # P17.27: the proposal tools use the service the panel's Actions page uses (``app.state.proposals``)
+        # and keep the single-use review links of actions_review_link in state.sqlite
+        ActionToolService(
+            lambda: given if isinstance(given := _app_attr("proposals"), ProposalService) else proposals,
+            reader,
+            engine=lambda: app_state.get("engine"),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
         ConnectionToolService(
             lambda: app_state.get("engine"),
             vault=sync_vault,
@@ -553,11 +690,19 @@ def create_app(
             data_dir=lambda: _app_attr("data_dir"),
             master_key=lambda: _app_attr("master_key"),
             totp_enabled=lambda: None if (auth := _app_attr("panel_auth")) is None else auth.totp_enabled(),
+            backup_schedule=backup_schedule,
         ),
         # P17.19: the Settings > Logs view and the MCP tab's recent calls, through mia.manage.audit
         audit_tools=AuditToolService(lambda: app_state.get("engine"), logs=lambda: log_buffer),
+        # P24.03: the Activity page's stream and export, through mia.manage.activity
+        activity_tools=ActivityToolService(lambda: app_state.get("engine"), vault=sync_vault),
         # P17.20: the Agents page's token list, revoke and bundle, through mia.manage.tokens
-        token_tools=TokenToolService(lambda: app_state.get("engine")),
+        # P17.21: mcp_token_create seals its request under a token reveal link (the vault)
+        token_tools=TokenToolService(
+            lambda: app_state.get("engine"),
+            vault=sync_vault,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
         # P17.22: the Agents page's OAuth section, through mia.manage.oauth_clients
         oauth_tools=OAuthToolService(lambda: app_state.get("engine")),
         # P17.28: mia doctor --json and mia backup (local) as a job of this, the writer, process;
@@ -566,7 +711,8 @@ def create_app(
             lambda: app_state.get("engine"),
             data_dir=lambda: _app_attr("data_dir"),
             key_path=lambda: key_path,
-            jobs=BackupJobs(),
+            jobs=backup_jobs,
+            backup_schedule=backup_schedule,
             maintenance=maintenance,
             publish=publisher.publish,
             lock=REFRESH_LOCK,
@@ -585,6 +731,8 @@ def create_app(
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,
+        # P21.04: the setup principal's demo reads check the install's state on every call
+        state_engine=lambda: app_state.get("engine"),
     )
     # P10.01: a 401 from /mcp names the RFC 9728 metadata once the public HTTPS URL is set.
     mcp_app = protect_mcp(mount_app(mcp_server), lambda: app_state.get("engine"))
@@ -603,7 +751,8 @@ def create_app(
     async def serve(app: FastAPI) -> AsyncIterator[None]:
         # S-01: load the master key on startup; the key file is generated on first start. A missing,
         # unreadable or malformed key stops startup instead of running without a vault.
-        app.state.master_key = load_master_key(key_path)
+        app.state.master_key = load_master_key(key_path, state_file=state_path(data_dir))
+        app.state.master_key_path = key_path  # P24.09: the doctor report of GET /api/system/doctor
         # P10.06: version check, pre-upgrade backup, lake format and migrations before the state opens; a
         # failed migration puts state.sqlite back and stops startup with the rollback instructions.
         app.state.upgrade = await anyio.to_thread.run_sync(prepare_startup, folder)
@@ -622,6 +771,7 @@ def create_app(
             app.state.state_engine, app.state.master_key.key, limiter=login_limiter
         )
         app.state.demo_loader = demo_loader
+        app.state.demo_sandbox = sandbox  # P22.06: the demo ad connections' fake platforms
         app.state.approvals = approvals  # the panel's Actions page (P9.04) approves and executes through it
         app.state.proposals = proposals  # ... and reviews, undoes (a new proposal) and sets the guardrails
         # KARAR review r2: deleting a project reads the accounts its connections' credentials name (U-08)
@@ -647,9 +797,12 @@ def create_app(
             # queued on the first plan, daily gap scan), published by the warehouse publisher; the credential
             # is decrypted here, in the writer (T-01, U-06, U-08).
             # P14.06: the shipped sources that need no credential (ECB rates) are built-in connections,
-            # added before the scheduler plans its first tick (also on an upgraded install)
+            # added before the scheduler plans its first tick (also on an upgraded install). The planner and
+            # the pull handler wait for ``builtin_pulls_on`` (P24.85): until the install holds a real source
+            # the connection is neither planned nor pulled, so an empty or demo-only install calls no host.
+            # The throwaway demo container (MIA_TRY=demo) gets none, like any demo install (P21 review r1).
             try:
-                if ADD_BUILTINS:
+                if ADD_BUILTINS and not try_demo():
                     ensure_builtin_connections(app.state.state_engine, pull_connectors())
             except Exception:
                 log.exception("adding the built-in connections failed; the next start tries again")
@@ -717,6 +870,8 @@ def create_app(
             apply_public_url(mcp_server, public_url(app.state.state_engine))
             # A mounted app's own lifespan never runs: the MCP session manager runs here (ADR-0027).
             async with mcp_server.session_manager.run():
+                # P21.02: once per start while setup is open, after a green /healthz, the client lines
+                await announce_first_start(app, app.state.state_engine)
                 yield
         finally:
             stop.set()
@@ -757,6 +912,8 @@ def create_app(
     # P2.09: the Settings page (backups folder, about, logs).
     app.state.data_dir = folder
     app.state.log_buffer = log_buffer
+    app.state.backup_schedule = backup_schedule  # P24.39
+    app.state.backup_jobs = backup_jobs
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
     # S-06/S-09: behind the TLS reverse proxy the login rate limit keys on the forwarded client address, and
@@ -782,6 +939,12 @@ def create_app(
     app.include_router(connect_shell_router)
     # P16.22: the single-use confirm page's public shell (the SPA's index.html, never the request)
     app.include_router(confirm_shell_router)
+    # P17.21: the single-use token reveal page's public shell (the SPA's index.html, never the request)
+    app.include_router(reveal_shell_router)
+    # P17.27: the single-use action review page's public shell (the SPA's index.html, never the action)
+    app.include_router(review_shell_router)
+    # P16.15: the single-use admin setup page's public shell (the SPA's index.html, never the link's state)
+    app.include_router(admin_setup_shell_router)
     if spa is not None:
         mount_spa(app, spa)  # last: the SPA only sees what no route above matched
     return app

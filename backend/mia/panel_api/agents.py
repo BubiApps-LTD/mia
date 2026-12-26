@@ -5,10 +5,17 @@
 - ``GET /api/mcp``: the MCP endpoint (public URL or loopback), every token (active and revoked) and the
   projects a token can be restricted to. Never a token or its hash (U-08).
 - ``POST /api/mcp/tokens``: create a token (name, any non-empty subset of ``mia.mcp.tokens.SCOPES``, all or
-  selected projects, optional table allowlist and the user-level tables switch). The answer carries the token
+  selected projects, optional table allowlist, the user-level tables switch and ``expires_in_days``, P24.42:
+  7, 30, 90 or 365 days from the panel clock, omitted or null for never). The answer carries the token
   and the client snippets **once** (``Cache-Control: no-store``); only the SHA-256 is stored
   (``mia.mcp.tokens.TokenStore``). The setup wizard's step 8 uses this same route.
-- ``POST /api/mcp/tokens/{token_id}/revoke``: revoke; it takes effect on the next MCP request.
+- ``POST /api/mcp/tokens/{token_id}/revoke``: revoke; it takes effect on the next MCP request. With the local
+  agent grant's ID it revokes the grant and every token minted from it (P21.08).
+- ``PUT /api/mcp/agent-grant``: "Allow this agent" on the admin setup page (P21.08, ADR-0058): the local agent
+  grant the ``mia agent-header`` helper mints from, with at most the ``setup`` preset's scopes (``propose``
+  and ``admin`` are refused with 422 and nothing is stored) and all or some projects. Again while a grant is
+  live it changes that grant; tokens already minted follow on their next request. No MCP tool: an agent never
+  grants itself access.
 - ``GET /api/mcp/bundle``: the Claude Desktop extension ``mia.mcpb``, the same bytes ``mia mcp-bundle``
   writes (``mia.mcp.mcpb.build_mcpb``), so the owner downloads it from the panel instead of copying it out
   of the container (P13.21). The bundle holds no token and no user data.
@@ -28,17 +35,21 @@ from mia.manage.audit import McpCalls, mcp_call_list
 from mia.manage.tokens import (
     BUNDLE_FILE_NAME,
     BUNDLE_MEDIA_TYPE,
+    ExpiresInDays,
     McpTab,
     McpTokenInfo,
     Scope,
     bundle_bytes,
+    expiry_ttl,
     mcp_tab,
     revoke_token,
+    set_agent_grant,
     token_info,
 )
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
-from mia.panel_api.auth import require_session
+from mia.panel_api.auth import Session, require_session
+from mia.panel_api.connections import panel_now
 from mia.state.settings import public_url
 
 __all__ = ["BUNDLE_FILE_NAME", "router"]
@@ -59,6 +70,16 @@ class McpTokenRequest(_Body):
     """``None``: all projects; else a non-empty list of project IDs."""
     tables: list[str] | None = Field(default=None, max_length=500)
     user_level_tables: bool = True
+    expires_in_days: ExpiresInDays | None = None
+    """``None``: the token never expires; else it stops working that many days after it is created."""
+
+
+class AgentGrantRequest(_Body):
+    """The "Allow this agent" form: scopes from the ``setup`` preset only, all or some projects."""
+
+    scopes: list[Scope] = Field(min_length=1, max_length=7)
+    projects: list[str] | None = Field(default=None, max_length=500)
+    """``None``: all projects; else a non-empty list of project IDs."""
 
 
 class McpIssuedToken(_Body):
@@ -97,12 +118,13 @@ def create_mcp_token(body: McpTokenRequest, request: Request, response: Response
     """Issue a token; the token and the ready-to-paste client configuration are shown once."""
     engine = _engine(request)
     try:
-        issued = TokenStore(engine).create(
+        issued = TokenStore(engine, clock=lambda: panel_now(request)).create(
             body.name,
             scopes=body.scopes,
             projects=body.projects,
             tables=body.tables,
             user_level_tables=body.user_level_tables,
+            ttl=expiry_ttl(body.expires_in_days),
         )
     except TokenError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
@@ -127,6 +149,16 @@ def revoke_mcp_token(token_id: str, request: Request) -> McpTab:
     except TokenError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     return mcp_tab(engine)
+
+
+@router.put("/agent-grant", operation_id="setAgentGrant")
+def put_agent_grant(body: AgentGrantRequest, session: Session, request: Request) -> McpTab:
+    """Allow the local helper agent (or change what it may do): never wider than the ``setup`` preset."""
+    engine = _engine(request)
+    try:
+        return set_agent_grant(engine, body.scopes, body.projects, session_id=session.session_id)
+    except TokenError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 
 
 @router.get(

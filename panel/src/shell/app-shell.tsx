@@ -6,7 +6,8 @@ import {
   ChevronsUpDownIcon,
   DatabaseIcon,
   FolderIcon,
-  InboxIcon,
+  HistoryIcon,
+  HouseIcon,
   LogOutIcon,
   PlusIcon,
   SettingsIcon,
@@ -19,14 +20,18 @@ import { Fragment, type ReactNode, useEffect, useId } from "react";
 
 import { QueryFallback } from "@/components/states";
 import {
-  useActions,
   useAuthStatus,
   useConnection,
+  useDataCatalog,
   useProjects,
   useSystemInfo,
-  useUnassigned,
 } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
+import { parseDataSearch } from "@/data/search";
+import { useNeedsYou } from "@/home/use-needs-you";
+import { CommandPalette } from "@/shell/command-palette";
+import { FreshnessPill } from "@/shell/freshness-pill";
+import { ServerUnreachableBanner } from "@/shell/server-unreachable-banner";
 import { SignOutButton } from "@/components/sign-out-button";
 import { useSignOut } from "@/components/use-sign-out";
 import {
@@ -68,6 +73,7 @@ import {
   activeNav,
   type Crumb,
   crumbsFor,
+  drawsPlate,
   NAV_GROUPS,
   type NavItem,
   type NavKey,
@@ -83,11 +89,12 @@ import {
 import { ThemeToggle } from "@/theme/theme-toggle";
 
 const ICONS: Record<NavKey, LucideIcon> = {
-  projects: FolderIcon,
+  home: HouseIcon,
   approvals: ShieldCheckIcon,
+  activity: HistoryIcon,
+  projects: FolderIcon,
   data: DatabaseIcon,
   connections: CableIcon,
-  unassigned: InboxIcon,
   agents: SparklesIcon,
   settings: SettingsIcon,
 };
@@ -98,10 +105,14 @@ const ICONS: Record<NavKey, LucideIcon> = {
  * reachable here.
  */
 export function OuterFrame({ children }: { children: ReactNode }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const plate = drawsPlate(pathname);
   return (
     <div className="min-h-screen">
-      <header className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 pt-4">
-        <BrandLogo variant="mark" />
+      <header
+        className={`mx-auto flex max-w-5xl items-center gap-4 px-6 pt-4 ${plate ? "justify-end" : "justify-between"}`}
+      >
+        {plate ? null : <BrandLogo variant="mark" />}
         <div className="flex items-center gap-4">
           <ThemeToggle />
           <SignOutButton />
@@ -160,9 +171,9 @@ function AppShell({ children }: { children: ReactNode }) {
             to="/"
             className="rounded-md px-1 py-1 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
           >
-            <BrandLogo />
+            <BrandLogo variant="plate" ground="dark" className="h-10" />
           </Link>
-          <ProjectSwitcher pathname={pathname} />
+          {pathname === "/data" ? <DataScopeSwitcher /> : <ProjectSwitcher pathname={pathname} />}
         </SidebarHeader>
         <SidebarContent>
           <MainNav pathname={pathname} />
@@ -175,7 +186,12 @@ function AppShell({ children }: { children: ReactNode }) {
         <header className="flex h-14 items-center gap-3 border-b border-border px-6">
           <SidebarTrigger />
           <ShellBreadcrumb crumbs={crumbs} />
+          <div className="ml-auto flex items-center gap-3">
+            <CommandPalette />
+            <FreshnessPill />
+          </div>
         </header>
+        <ServerUnreachableBanner />
         <main
           id="main"
           tabIndex={-1}
@@ -265,6 +281,62 @@ function ShellBreadcrumb({ crumbs }: { crumbs: readonly Crumb[] }) {
   );
 }
 
+/**
+ * P24.05 (ux-audit X-17): on the Data page the sidebar switcher is the one project scope (`?project=`),
+ * listing the projects the data catalog knows; the page has no select of its own. Choosing a project keeps
+ * the tab and the rest of the Data URL; All projects includes data without a project.
+ */
+function DataScopeSwitcher() {
+  const catalog = useDataCatalog();
+  const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
+  const scoped = typeof search.project === "string" ? search.project : undefined;
+  const current =
+    scoped === undefined
+      ? "All projects"
+      : (catalog.data?.projects.find((p) => p.project_id === scoped)?.name ?? scoped);
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton size="lg" className="border-2 border-sidebar-border">
+              <span className="grid flex-1 text-left leading-tight">
+                <span className="text-xs">Project</span>{" "}
+                <span className="truncate font-semibold">{current}</span>
+              </span>
+              <ChevronsUpDownIcon className="ml-auto" aria-hidden="true" />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width)">
+            <DropdownMenuItem asChild>
+              <Link
+                to="/data"
+                search={(prev: Record<string, unknown>) =>
+                  parseDataSearch({ ...prev, project: undefined })
+                }
+              >
+                All projects
+              </Link>
+            </DropdownMenuItem>
+            {catalog.data?.projects.map((project) => (
+              <DropdownMenuItem key={project.project_id} asChild>
+                <Link
+                  to="/data"
+                  search={(prev: Record<string, unknown>) =>
+                    parseDataSearch({ ...prev, project: project.project_id })
+                  }
+                >
+                  {project.name}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
 function ProjectSwitcher({ pathname }: { pathname: string }) {
   const projects = useProjects();
   const projectId = projectIdOf(pathname);
@@ -287,7 +359,7 @@ function ProjectSwitcher({ pathname }: { pathname: string }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width)">
             <DropdownMenuItem asChild>
-              <Link to="/">All projects</Link>
+              <Link to="/projects">All projects</Link>
             </DropdownMenuItem>
             {projects.data?.map((project) => (
               <DropdownMenuItem key={project.project_id} asChild>
@@ -298,7 +370,7 @@ function ProjectSwitcher({ pathname }: { pathname: string }) {
             ))}
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
-              <Link to="/" hash="new-project">
+              <Link to="/projects" hash="new-project">
                 <PlusIcon aria-hidden="true" />
                 New project
               </Link>
@@ -310,24 +382,25 @@ function ProjectSwitcher({ pathname }: { pathname: string }) {
   );
 }
 
-/** The badge counts: approvals waiting for the owner (U-02) and items no project owns yet. */
+/**
+ * The badge counts from Home's Needs you selector (P24.02, J-20): Approvals counts ad changes and held
+ * memory edits waiting for the owner (U-02), Connections failing or expiring keys, open key pages and
+ * unassigned items, Agents & access the access tokens that end within a week (P24.60); together they
+ * equal Home's headline. A badge shows only once its queries answered.
+ */
 function useBadges(): Partial<Record<NavKey, string>> {
-  const actions = useActions("open");
-  const unassigned = useUnassigned();
+  const { badges: counts } = useNeedsYou();
   const badges: Partial<Record<NavKey, string>> = {};
-  const pending = actions.data?.pending_approval ?? 0;
-  if (pending > 0) badges.approvals = String(pending);
-  const data = unassigned.data;
-  if (data !== undefined) {
-    const count = data.campaigns.length + data.store_apps.length + data.ad_units.length;
-    if (count > 0) badges.unassigned = `${String(count)}${data.truncated ? "+" : ""}`;
-  }
+  if (counts.approvals !== undefined) badges.approvals = String(counts.approvals);
+  if (counts.connections !== undefined) badges.connections = String(counts.connections);
+  if (counts.agents !== undefined) badges.agents = String(counts.agents);
   return badges;
 }
 
 const BADGE_WORDS: Partial<Record<NavKey, string>> = {
-  approvals: "waiting for approval",
-  unassigned: "without a project",
+  approvals: "waiting for you",
+  connections: "need you",
+  agents: "expire soon",
 };
 
 function MainNav({ pathname }: { pathname: string }) {
@@ -345,31 +418,14 @@ function MainNav({ pathname }: { pathname: string }) {
             </SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu aria-labelledby={labelId}>
-                {group.items.map((item) => {
-                  // V-28: "Needs assignment (n)" only while something waits; the count is in the label
-                  if (item.key === "unassigned") {
-                    const count = badges.unassigned;
-                    if (count === undefined) return null;
-                    return (
-                      <NavLink
-                        key={item.key}
-                        item={{ ...item, label: `Needs assignment (${count})` }}
-                        current={active === item.key ? "page" : null}
-                        badge={undefined}
-                      />
-                    );
-                  }
-                  return (
-                    <NavLink
-                      key={item.key}
-                      item={item}
-                      current={
-                        active === item.key ? (pathname === item.to ? "page" : "true") : null
-                      }
-                      badge={badges[item.key]}
-                    />
-                  );
-                })}
+                {group.items.map((item) => (
+                  <NavLink
+                    key={item.key}
+                    item={item}
+                    current={active === item.key ? (pathname === item.to ? "page" : "true") : null}
+                    badge={badges[item.key]}
+                  />
+                ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -394,7 +450,7 @@ function NavLink({
       <SidebarMenuButton
         asChild
         isActive={current !== null}
-        className={cn(item.sub === true && "pl-8 text-xs", badge !== undefined && "pr-10")}
+        className={cn(badge !== undefined && "pr-10")}
       >
         <Link
           to={item.to}
@@ -406,7 +462,9 @@ function NavLink({
         </Link>
       </SidebarMenuButton>
       {badge === undefined ? null : (
-        <SidebarMenuBadge className="bg-sidebar-primary text-sidebar-primary-foreground">
+        // P24.94: the base badge turns its text bone on an active or hovered button; the count keeps its
+        // ink text on the bone fill in every state, or the active item's number disappears
+        <SidebarMenuBadge className="bg-sidebar-foreground text-sidebar peer-hover/menu-button:text-sidebar peer-data-[active=true]/menu-button:text-sidebar">
           {badge}
           <span className="sr-only"> {BADGE_WORDS[item.key]}</span>
         </SidebarMenuBadge>

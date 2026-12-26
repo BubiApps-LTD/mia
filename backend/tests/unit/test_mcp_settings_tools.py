@@ -11,10 +11,13 @@ need the admin scope and an all-projects token (U-09).
 
 import base64
 import json
+import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
@@ -23,16 +26,24 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
+from mia.backup import local_backups
+from mia.manage.settings import OffReason
 from mia.mcp.reader import Caller
 from mia.mcp.tools import TOOL_SCOPES
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.state.demo import mark_demo_connections
+from mia.state.projects import ProjectStore
 from mia.state.settings import (
     backup_keep,
     compaction_enabled,
     deep_mode_retention_months,
     public_url,
+    set_setting,
     set_update_check_enabled,
     update_check_enabled,
 )
+from mia.state.setup import MODE_KEY
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
@@ -45,7 +56,12 @@ BACKUPS_PAGE = "http://127.0.0.1:8790/settings/backups"
 @pytest.fixture
 def site(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         yield client
 
 
@@ -78,6 +94,17 @@ def _engine(client: TestClient) -> Any:
     return client.app.state.state_engine  # type: ignore[attr-defined]
 
 
+async def test_the_output_schema_names_every_off_reason(site: TestClient) -> None:
+    """P24.85 pre-merge review: an agent never receives a reason the ``outbound`` text does not name."""
+    server = site.app.state.mcp_server  # type: ignore[attr-defined]
+    (tool,) = [t for t in await server.list_tools() if t.name == "settings_get"]
+    text = tool.model_dump(mode="json", by_alias=True)["outputSchema"]["properties"]["outbound"][
+        "description"
+    ]
+    missing = [reason for reason in get_args(OffReason) if reason not in text]
+    assert not missing
+
+
 async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> None:
     assert (TOOL_SCOPES["settings_get"], TOOL_SCOPES["settings_set"]) == ("admin", "admin")
     engine = _engine(site)
@@ -85,8 +112,17 @@ async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> No
     # settings_get is the panel's page, without key bytes; it names the rotate command
     got = await _data(site, ADMIN_ALL, "settings_get", {})
     panel = site.get("/api/settings").json()
-    for part in ("public_url", "backups", "retention", "security", "update_check", "about"):
+    for part in ("public_url", "backups", "retention", "security", "update_check", "about", "outbound"):
         assert got[part] == panel[part], part
+    # P24.41: the same outbound list as the panel's System & security card
+    assert [row["source"] for row in got["outbound"]] == ["ecb_fx", "update_check"]
+    assert got["outbound"][1]["hosts"] == ["api.github.com"]
+    # P24.55: every Off row says why, the same reason as the panel. P24.85: with no real source the built-in
+    # ECB pull waits for the first one, whether or not its connection exists (this app adds none)
+    assert [(r["on"], r["off_reason"]) for r in got["outbound"]] == [
+        (False, "no_source_yet"),
+        (False, "switched_off"),
+    ]
     assert got["security"]["master_key"]["rotate_command"].startswith("docker exec mia mia rotate-key")
     material = site.app.state.master_key.key.material()  # type: ignore[attr-defined]
     text = json.dumps(got)
@@ -97,6 +133,8 @@ async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> No
     ):
         assert form not in text
     assert "backups.files[].name" in got["untrusted"]["fields"]
+    # P24.39: the schedule and the next backup time are the panel's (no scheduler in this app: off)
+    assert (got["backups"]["schedule"], got["backups"]["next_after"]) == ("off", None)
 
     # a longer retention and more backups apply at once, like the panel's routes
     months, keep = deep_mode_retention_months(engine), backup_keep(engine)
@@ -197,3 +235,80 @@ def test_a_safe_raise_is_checked_again_when_it_is_written(tmp_path: Path) -> Non
         ]
     finally:
         engine.dispose()
+
+
+def _first_backup(data_dir: Path) -> Path:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not local_backups(data_dir):
+        time.sleep(0.05)
+    return local_backups(data_dir)[0]
+
+
+async def test_the_backup_schedule_and_back_up_now_match_the_panel(data_dir: Path) -> None:
+    """P24.39: with the scheduler the service backs up at start; settings_get gives the panel's schedule and
+    next backup time, and the panel's Back up now and backup_create share one job per generation."""
+    with TestClient(create_app(scheduler=True)) as client:
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
+        folder = data_dir / "backups"
+        newest = await anyio.to_thread.run_sync(_first_backup, data_dir)
+        expected = (datetime.fromtimestamp(newest.stat().st_mtime, UTC) + timedelta(hours=24)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        panel = client.get("/api/settings").json()["backups"]
+        assert (panel["schedule"], panel["next_after"]) == ("daily", expected)
+        got = await _data(client, ADMIN_ALL, "settings_get", {})
+        assert (got["backups"]["schedule"], got["backups"]["next_after"]) == ("daily", expected)
+        assert got["backups"] == panel
+
+        # the startup backup holds this generation: neither the panel nor MCP queues another
+        token = client.cookies.get(SESSION_COOKIE)
+        assert token is not None
+        asked = client.post("/api/settings/backups/run", headers={CSRF_HEADER: csrf_token(token)}).json()
+        assert asked["queued"] is False
+        created = await _data(client, ADMIN_ALL, "backup_create", {})
+        assert created["queued"] is False
+        assert [p.name for p in local_backups(data_dir)] == [newest.name]
+        assert folder.is_dir()
+
+
+async def test_settings_get_outbound_says_why_a_demo_row_is_off(site: TestClient) -> None:
+    """P24.55: on a demo install the ECB row and a demo Meta Ads row are Off with the reason ``demo``."""
+    engine = _engine(site)
+    set_setting(engine, MODE_KEY, "demo")
+    ProjectStore(engine).add_connection(
+        "conn-meta_ads", source="meta_ads", level="account", display_name="Meta Ads", status="active"
+    )
+    mark_demo_connections(engine, ["conn-meta_ads"])
+    got = await _data(site, ADMIN_ALL, "settings_get", {})
+    assert got["outbound"] == site.get("/api/settings").json()["outbound"]
+    assert {r["source"]: (r["on"], r["off_reason"]) for r in got["outbound"]} == {
+        "ecb_fx": (False, "demo"),
+        "meta_ads": (False, "demo"),
+        "update_check": (False, "switched_off"),
+    }
+
+
+async def test_settings_get_outbound_gives_the_same_host_reasons(site: TestClient) -> None:
+    """P24.62 (U-05): settings_get serves each wildcard host's reason unchanged from GET /api/settings."""
+    engine = _engine(site)
+    projects = ProjectStore(engine)
+    projects.create_project("Kashbok", project_id="prj-k")
+    projects.add_connection(
+        "rc-1",
+        source="revenuecat",
+        level="project",
+        display_name="RC",
+        owner_project_id="prj-k",
+        status="active",
+    )
+    got = await _data(site, ADMIN_ALL, "settings_get", {})
+    assert got["outbound"] == site.get("/api/settings").json()["outbound"]
+    rows = {r["source"]: r for r in got["outbound"]}
+    assert set(rows["revenuecat"]["host_reasons"]) == {"*.amazonaws.com", "*.blob.core.windows.net"}
+    assert "api.revenuecat.com" not in rows["revenuecat"]["host_reasons"]
+    assert rows["update_check"]["host_reasons"] == {}

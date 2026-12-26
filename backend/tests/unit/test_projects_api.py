@@ -29,6 +29,7 @@ from mia.state.projects import (
     ProjectNotFoundError,
     ProjectStore,
 )
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 
@@ -46,7 +47,9 @@ def _post(client: TestClient, path: str, body: object) -> Any:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
@@ -61,7 +64,9 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.post("/api/projects", json={"name": "X"}).status_code == 401
         assert c.patch("/api/projects/p1", json={"name": "X"}).status_code == 401
         assert c.delete("/api/projects/p1/apps/a1").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.get("/api/projects").json() == []
         assert c.post("/api/projects", json={"name": "X"}).status_code == 403
         assert c.patch("/api/projects/p1", json={"name": "X"}).status_code == 403

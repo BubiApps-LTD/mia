@@ -3,6 +3,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { primaryMarksOutsideActions } from "./primary-fill";
 
 // P13.07: the SourceCatalog in a real browser. Sources used to be ~16,000 px of open provider forms
 // (E-13, U-03); the catalog must fit one screen (≤ 1.2 viewport heights while no provider dialog is
@@ -145,6 +146,7 @@ const AT_SOURCES = {
   project_id: "p-1",
   completed: false,
   completed_at: null,
+  starter_questions: [],
 };
 
 async function expectOneScreen(page: Page, where: string): Promise<void> {
@@ -198,6 +200,15 @@ for (const scheme of ["light", "dark"] as const) {
       /Key verified, Expires in [34] days/,
     );
     await expect(catalog.getByText("ECB exchange rates")).toBeVisible();
+    // P24.67 (ADR-0057): in the dark theme (brass primary; the light theme's ink primary is also the
+    // foreground and the sidebar), with 'All' pressed, no chip or tile takes the primary fill
+    await expect(catalog.getByRole("button", { name: /^All/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    if (scheme === "dark") {
+      expect(await primaryMarksOutsideActions(page), "primary marks (dark)").toEqual([]);
+    }
     await expectOneScreen(page, `project Sources tab (${scheme})`);
     await expectEqualRows(page, `project Sources tab (${scheme})`);
     expect(await blockingFindings(page), `axe on the catalog (${scheme})`).toEqual([]);

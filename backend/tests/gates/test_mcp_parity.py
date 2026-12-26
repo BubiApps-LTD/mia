@@ -15,11 +15,17 @@ its MCP tool, a planned task or a documented exception. This suite fails when:
 4. a live tool has no row in the ``docs/mcp/tools.md`` tool table or is missing from ``mia://guide/tools``;
 5. ``mia.mcp.tools.TOOLS`` differs from the live ``tools/list`` names (``writes:guard`` reads ``TOOLS``);
 6. ``docs/mcp/tool-schemas.md`` differs by one byte from ``mia.mcp.docgen.render`` of the live tools
-   (P16.19; refresh with ``uv run mia dev mcp-docs --write``).
+   (P16.19; refresh with ``uv run mia dev mcp-docs --write``);
+7. strict since P17.33: any row of either table still says ``planned`` (new panel work lands with its tool
+   or an exception row in the same change), or a live tool is named neither in the generated
+   ``mia/mcp/instructions.md`` snapshot nor in ``mia://guide/tools``. Since P21.05 the instructions name the
+   tools through their pointer to ``mia://guide/tools`` (ADR-0046: "in the generated instructions or
+   guide"), so the snapshot must hold that pointer.
 """
 
 import argparse
 import json
+import math
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -35,7 +41,7 @@ from mcp.types import Tool
 from mia.app import create_app
 from mia.cli import _parser
 from mia.mcp import docgen
-from mia.mcp.guide import tools_markdown
+from mia.mcp.guide import TOOLS_GUIDE_URI, tools_markdown
 from mia.mcp.tools import TOOLS
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -43,7 +49,10 @@ PARITY = ROOT / "docs" / "mcp" / "panel-parity.md"
 TOOLS_DOC = ROOT / "docs" / "mcp" / "tools.md"
 PANEL_DOC = ROOT / "docs" / "panel" / "panel.md"
 TODO = ROOT / "TODO.md"
+TODO_ARCHIVE = ROOT / "docs" / "todo" / "archive.md"
+"""Closed tasks move here from TODO.md; a task found in both counts as TODO.md says."""
 COMMITTED_OPENAPI = ROOT / "panel" / "openapi.json"
+INSTRUCTIONS = ROOT / "backend" / "mia" / "mcp" / "instructions.md"
 
 STATUSES = frozenset({"covered", "planned", "exception"})
 REASONS = ("approval", "session", "secret-entry page", "static asset", "host authority", "developer tool")
@@ -71,7 +80,9 @@ class Tree:
     tools_doc: str
     panel_doc: str
     todo: str
+    """The archive of closed tasks, then TODO.md (so a task still in TODO.md wins)."""
     tool_schemas: str
+    instructions: str
 
 
 def _split(line: str) -> list[str]:
@@ -131,7 +142,7 @@ def _operations(document: dict[str, Any]) -> dict[tuple[str, str], str]:
     return {
         (method.upper(), path): operation.get("operationId", "")
         for path, item in document["paths"].items()
-        if path.startswith(("/api/", "/connect/", "/confirm/"))
+        if path.startswith(("/api/", "/connect/", "/confirm/", "/admin-setup/", "/reveal/", "/review/"))
         for method, operation in item.items()
         if method in METHODS
     }
@@ -182,7 +193,8 @@ def check_operations(
     problems += [
         f"panel/openapi.json differs from the app at: {m} {p}"
         for m, p in sorted({k for k in live if k[1].startswith("/api/")} ^ set(committed))
-    ]  # the committed document is the panel router only; the /connect/ and /confirm/ page shells are not
+    ]  # the committed document is the panel router only; the /connect/, /confirm/, /admin-setup/, /reveal/
+    # and /review/ page shells are not
     for row in rows:
         key = (row["Method"], row["Route"].strip("`"))
         if key in live and not row["Note"].startswith(f"`{live[key]}`:"):
@@ -277,7 +289,8 @@ def check_registry(live: list[Tool]) -> list[str]:
 
 
 def check_tool_schemas(live: list[Tool], committed: str) -> list[str]:
-    rendered = docgen.render(live)
+    # P21.06: rendered with the committed size line's date, so only a changed size or schema differs
+    rendered = docgen.render(live, docgen.measured_on(committed))
     if committed == rendered:
         return []
     old, new = committed.splitlines(), rendered.splitlines()
@@ -288,6 +301,32 @@ def check_tool_schemas(live: list[Tool], committed: str) -> list[str]:
         f"docs/mcp/tool-schemas.md differs from the live tool schemas at line {first + 1}; "
         "run `uv run mia dev mcp-docs --write` in backend/"
     ]
+
+
+def check_strict(first: list[Row], second: list[Row]) -> list[str]:
+    """P17.33: no ``planned`` row is left in either table; a new route or command needs its tool now."""
+    return [
+        f"line {row.line}: planned row (strict since P17.33): land the tool or an exception row"
+        for row in [*first, *second]
+        if row["Status"] == "planned"
+    ]
+
+
+def check_instructions(live: list[Tool], instructions: str, guide: str | None = None) -> list[str]:
+    """Every live tool is named in the instructions or in ``mia://guide/tools``, and the instructions point
+    to that guide (P21.05: the per-scope tool list left the instructions for the pointer)."""
+    guide = tools_markdown(live) if guide is None else guide
+    problems = []
+    if f"`{TOOLS_GUIDE_URI}`" not in instructions:
+        problems.append(
+            f"the generated instructions (mia/mcp/instructions.md) do not point to {TOOLS_GUIDE_URI}"
+        )
+    problems += [
+        f"tool missing from the generated instructions and {TOOLS_GUIDE_URI}: {t.name}"
+        for t in live
+        if f"`{t.name}`" not in instructions and f"`{t.name}`" not in guide
+    ]
+    return problems
 
 
 def parity_problems(
@@ -307,6 +346,8 @@ def parity_problems(
         *check_tool_docs(tools, tree.tools_doc),
         *check_registry(tools),
         *check_tool_schemas(tools, tree.tool_schemas),
+        *check_strict(first, second),
+        *check_instructions(tools, tree.instructions),
     ]
 
 
@@ -323,12 +364,13 @@ def facts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
             parity=PARITY.read_text(encoding="utf-8"),
             tools_doc=TOOLS_DOC.read_text(encoding="utf-8"),
             panel_doc=PANEL_DOC.read_text(encoding="utf-8"),
-            todo=TODO.read_text(encoding="utf-8"),
+            todo=TODO_ARCHIVE.read_text(encoding="utf-8") + "\n" + TODO.read_text(encoding="utf-8"),
             tool_schemas=(
                 docgen.TOOL_SCHEMAS_DOC.read_text(encoding="utf-8")
                 if docgen.TOOL_SCHEMAS_DOC.is_file()
                 else ""
             ),
+            instructions=INSTRUCTIONS.read_text(encoding="utf-8"),
         ),
     }
 
@@ -358,10 +400,15 @@ def test_an_undocumented_tool_fails(facts: dict[str, Any]) -> None:
 
 
 def test_a_planned_row_whose_task_is_checked_fails(facts: dict[str, Any]) -> None:
+    # P17.21 built the last planned row's tool, so the probe plants one: its row back on `planned` while
+    # its task is checked
     tree: Tree = facts["tree"]
+    covered = "| `mia mcp-token create` | CLI command | `mcp_token_create` | admin | covered |"
+    assert covered in tree.parity
+    parity = tree.parity.replace(covered, covered.replace("| covered |", "| planned |"), 1)
     todo = re.sub(r"^- \[ \] (.*?\*\*P17\.21 —)", r"- [x] \1", tree.todo, count=1, flags=re.MULTILINE)
-    assert todo != tree.todo
-    problems = _problems(facts, replace(tree, todo=todo))
+    assert re.search(r"^- \[x\] .*?\*\*P17\.21 —", todo, flags=re.MULTILINE)
+    problems = _problems(facts, replace(tree, parity=parity, todo=todo))
     assert any("stale planned row: P17.21" in p for p in problems), problems
 
 
@@ -408,3 +455,62 @@ def test_a_new_input_field_makes_the_schema_docs_stale(facts: dict[str, Any]) ->
     assert len(problems) == 1, problems
     assert "docs/mcp/tool-schemas.md differs" in problems[0]
     assert check_tool_schemas(drifted, docgen.render(drifted)) == []
+
+
+def test_a_new_tool_changes_the_measured_size_and_makes_the_schema_docs_stale(facts: dict[str, Any]) -> None:
+    """P21.06 (J-28): the header's `tools/list` size follows the live list; a stale number fails the check."""
+    tools: list[Tool] = facts["tools"]
+    committed: str = facts["tree"].tool_schemas
+    measured = docgen.measured_on(committed)
+    assert measured is not None, "docs/mcp/tool-schemas.md has no `tools/list` size line"
+    size = docgen.tools_list_bytes(tools)
+    assert f"`tools/list`: {size:,} bytes, about {math.ceil(size / 3):,} tokens" in committed
+    stub = Tool(name="zz_stub_tool", description="test only", input_schema={"type": "object"})
+    grown = [*tools, stub]
+    assert docgen.tools_list_bytes(grown) > size
+    planted = committed + f"\n## {stub.name}\n"  # even with the tool's own section, the size line is stale
+    assert check_tool_schemas(grown, planted) != []
+    rewritten = docgen.render(grown, measured)
+    assert check_tool_schemas(grown, rewritten) == []
+    assert docgen.size_line(grown, measured) in rewritten
+    # the committed page does not change from one day to the next
+    assert docgen.render(tools, measured) == committed
+
+
+def test_no_planned_rows_remain(facts: dict[str, Any]) -> None:
+    first, second = tables(facts["tree"].parity)
+    planned = [row.line for row in [*first, *second] if row["Status"] == "planned"]
+    assert planned == [], f"planned rows at lines {planned}"
+    assert check_instructions(facts["tools"], facts["tree"].instructions) == []
+
+
+def test_a_planned_row_with_an_open_task_fails_strict(facts: dict[str, Any]) -> None:
+    # P17.33 deliberate red: a new route row on `planned` whose task is still open passed before strict mode
+    tree: Tree = facts["tree"]
+    covered = "| `mia mcp-token create` | CLI command | `mcp_token_create` | admin | covered |"
+    assert covered in tree.parity
+    parity = tree.parity.replace(covered, covered.replace("| covered |", "| planned |"), 1)
+    todo = re.sub(r"^- \[x\] (.*?\*\*P17\.21 —)", r"- [ ] \1", tree.todo, count=1, flags=re.MULTILINE)
+    assert re.search(r"^- \[ \] .*?\*\*P17\.21 —", todo, flags=re.MULTILINE)
+    problems = _problems(facts, replace(tree, parity=parity, todo=todo))
+    assert any("planned row (strict since P17.33)" in p for p in problems), problems
+    assert not any("stale planned row" in p for p in problems), problems
+
+
+def test_a_tool_missing_from_the_instructions_fails(facts: dict[str, Any]) -> None:
+    tools = facts["tools"]
+    instructions = facts["tree"].instructions
+    # P21.05: the instructions name the tools through mia://guide/tools; without the pointer the gate fails
+    unpointed = instructions.replace(f"`{TOOLS_GUIDE_URI}`", "the tools guide")
+    assert check_instructions(tools, unpointed) == [
+        "the generated instructions (mia/mcp/instructions.md) do not point to mia://guide/tools"
+    ]
+    # a live tool named neither in the instructions nor in the guide fails
+    guide = tools_markdown(tools).replace("`sync_status`", "`sync_state`")
+    renamed = instructions.replace("`sync_status`", "`sync_state`")
+    assert check_instructions(tools, renamed, guide) == [
+        "tool missing from the generated instructions and mia://guide/tools: sync_status"
+    ]
+    # named in either one is enough
+    assert check_instructions(tools, instructions, guide) == []
+    assert check_instructions(tools, renamed) == []

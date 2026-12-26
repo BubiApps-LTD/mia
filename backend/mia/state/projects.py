@@ -48,6 +48,7 @@ from sqlalchemy.exc import IntegrityError
 
 from mia.scheduler.model import JobStatus, to_text
 from mia.state.db import immediate
+from mia.state.demo import note_repository_in
 from mia.state.records import credential_record_id, save_in
 from mia.state.schema import (
     apps,
@@ -756,6 +757,7 @@ class ProjectStore:
             if taken is not None:
                 raise ProjectConflictError(f"repository {taken.repo} is already bound to this project")
             conn.execute(insert(project_repos).values(values))
+            note_repository_in(conn, name)  # P21.04: a non-demo repository is real data
             b = project_bindings.c
             present = conn.execute(
                 select(b.project_id).where(
@@ -840,6 +842,8 @@ class ProjectStore:
                     f"{selector_type} {selector_value} of {connection_id} is already bound"
                     " (use assign_campaign to move a campaign)"
                 ) from exc
+            if selector_type == "repo":
+                note_repository_in(conn, str(values["selector_value"]))  # P21.04
 
     def assign_campaign(
         self, connection_id: str, campaign_id: str, project_id: str, *, method: str = "manual"

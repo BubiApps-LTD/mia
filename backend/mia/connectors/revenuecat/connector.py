@@ -1343,7 +1343,7 @@ class RevenueCatConnector:
         filled credential field names are read (U-08); while they are unknown ``transactions`` is planned.
         """
         if stream in STREAMS[1:]:
-            return "written by the nightly customers scan"
+            return "comes with the nightly customers scan"
         if stream == WEBHOOK_STREAM:
             if connection.has("webhook_authorization") is False:
                 return "no webhook authorization value is saved and webhook events are never pulled"

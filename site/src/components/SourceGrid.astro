@@ -1,0 +1,117 @@
+---
+// SPDX-License-Identifier: AGPL-3.0-only
+// P23.03 (ADR-0057): the landing's source grid, one tile per source. It reads the source-marks flag
+// (src/data/source-marks.json, a copy of docs/assets/brand/source-marks.json held by site:check): in logos
+// mode a source with a vendor file shows that file, read byte for byte from the panel's registry folder
+// (panel/src/sources/marks/) and inlined, so nothing is loaded from a vendor host (U-05); every other source,
+// and every source in text mode, is a text tile with the product name in MIA's type. App Store Connect and
+// Apple Ads have no file, so they are always text tiles. src/data/source-grid.json lists the sources and
+// mirrors the panel registry's files (test_brand.py). site:check checks the built tiles against the flag.
+// P25.23: a source flagged `soon` (built, but it cannot be connected in this version: no scheduled sync) carries
+// data-soon and a "soon" tag; readme:truth holds the flags equal to the registry.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import FLAG from "../data/source-marks.json";
+import GRID from "../data/source-grid.json";
+
+const MARKS = join(process.cwd(), "..", "panel", "src", "sources", "marks");
+const MIME: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png" };
+const logos = FLAG.mode === "logos";
+
+function markSrc(file: string): string {
+  const ext = file.slice(file.lastIndexOf("."));
+  return `data:${MIME[ext]};base64,${readFileSync(join(MARKS, file)).toString("base64")}`;
+}
+
+const categories = GRID.categories.map((category) => ({
+  title: category.title,
+  sources: category.sources.map((source: { id: string; name: string; file?: string; soon?: boolean }) => ({
+    id: source.id,
+    name: source.name,
+    src: logos && source.file ? markSrc(source.file) : undefined,
+    soon: source.soon === true,
+  })),
+}));
+---
+
+<div class="mia-sources not-content">
+  {
+    categories.map((category) => (
+      <section class="mia-source-group" aria-label={category.title}>
+        <p class="mia-source-title">{category.title}</p>
+        <ul class="mia-source-list">
+          {category.sources.map((source) =>
+            source.src ? (
+              <li class="mia-source" data-source={source.id} data-tile="logo" data-soon={source.soon ? "true" : undefined} title={source.name}>
+                <img class="mia-source-logo" src={source.src} alt="" width="32" height="32" />
+                <span class="mia-source-name">{source.name}</span>
+                {source.soon && <span class="mia-source-soon">soon</span>}
+              </li>
+            ) : (
+              <li class="mia-source" data-source={source.id} data-tile="text" data-soon={source.soon ? "true" : undefined} title={source.name}>
+                <span class="mia-source-name">{source.name}</span>
+                {source.soon && <span class="mia-source-soon">soon</span>}
+              </li>
+            ),
+          )}
+        </ul>
+      </section>
+    ))
+  }
+  <p class="mia-source-note">Soon: built, but not connectable in this version (no scheduled sync yet). Logos are trademarks of their owners and show compatibility only.</p>
+</div>
+
+<style>
+  .mia-sources {
+    margin-top: 1rem;
+  }
+  .mia-source-group + .mia-source-group {
+    margin-top: 1rem;
+  }
+  .mia-source-title {
+    margin: 0 0 0.5rem;
+    font-weight: 600;
+  }
+  .mia-source-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* The one theme-neutral tile (J-10): the same ground, border and size for a vendor file and a text tile. */
+  .mia-source {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 4rem;
+    margin: 0;
+    padding: 0 1rem;
+    border: 1px solid var(--mia-rule);
+    border-radius: 0.5rem;
+    background: var(--mia-paper-raised);
+    color: var(--mia-ink);
+    font-family: var(--mia-font-sans);
+  }
+  .mia-source-logo {
+    width: 2rem;
+    height: 2rem;
+    object-fit: contain;
+  }
+  .mia-source-name {
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+  }
+  .mia-source-soon {
+    margin-left: auto;
+    font-size: var(--sl-text-xs);
+    font-style: italic;
+    color: var(--mia-brass-text);
+  }
+  .mia-source-note {
+    margin-top: 0.75rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+</style>

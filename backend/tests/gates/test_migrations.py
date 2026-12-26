@@ -194,3 +194,173 @@ def test_real_migrations_upgrade_the_previous_fixture() -> None:
 )
 def test_checks_fail_on_a_broken_chain(probe: Upgrade, caught: str) -> None:
     assert caught in violations(probe, PREVIOUS)
+
+
+# --- 3. revision 0043 (P24.12): reject reason codes on older rows read NULL ---------------------------------
+
+
+def _insert_minimal(conn: sqlite3.Connection, table: str, values: dict[str, object]) -> None:
+    """One row with ``values`` and a placeholder in every other NOT NULL column without a default."""
+    row = dict(values)
+    for _, name, _, notnull, default, pk in conn.execute(f'PRAGMA table_info("{table}")'):
+        if notnull and default is None and not pk and name not in row:
+            row[name] = "x"
+    names = ", ".join(f'"{n}"' for n in row)
+    marks = ", ".join("?" for _ in row)
+    conn.execute(f'INSERT INTO "{table}" ({names}) VALUES ({marks})', tuple(row.values()))  # noqa: S608
+
+
+def test_older_rejections_upgrade_with_null_reason_codes(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0042")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        _insert_minimal(
+            conn,
+            "action_events",
+            {
+                "action_id": "act_old",
+                "at": "2026-12-01T09:00:00Z",
+                "from_status": "pending_approval",
+                "to_status": "rejected",
+                "actor": "panel:s1",
+                "detail": "not now",
+            },
+        )
+        _insert_minimal(
+            conn,
+            "memory_proposals",
+            {
+                "proposal_id": "mp_old",
+                "project_id": "p1",
+                "action": "create",
+                "author_kind": "owner",
+                "proposal_status": "rejected",
+                "decision_note": "wrong note",
+            },
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT detail, reason_code FROM action_events").fetchall() == [("not now", None)]
+        assert conn.execute("SELECT decision_note, decision_code FROM memory_proposals").fetchall() == [
+            ("wrong note", None)
+        ]
+
+
+# --- 4. revision 0044 (P24.03, X-23): calls audited before it read "project unknown" ------------------------
+
+
+def test_older_calls_upgrade_with_a_null_project(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0043")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        assert "project_id" not in {row[1] for row in conn.execute('PRAGMA table_info("mcp_calls")')}
+        _insert_minimal(
+            conn,
+            "mcp_calls",
+            {"called_at": "2026-12-01T09:00:00Z", "tool": "sql_query", "arguments": '{"project": "p1"}'},
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    upgrade_engine(engine)  # a second upgrade is a no-op
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT tool, arguments, project_id FROM mcp_calls").fetchall() == [
+            ("sql_query", '{"project": "p1"}', None)
+        ]
+
+
+# --- 5. revision 0045 (P24.28): events written before MIA kept the read-back read NULL ----------------------
+
+
+def test_older_events_upgrade_with_a_null_read_back(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0044")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        assert "read_back" not in {row[1] for row in conn.execute('PRAGMA table_info("action_events")')}
+        conn.execute("PRAGMA foreign_keys = OFF")
+        _insert_minimal(
+            conn,
+            "action_events",
+            {
+                "action_id": "act_old",
+                "at": "2026-12-01T09:00:00Z",
+                "from_status": "dispatching",
+                "to_status": "applied",
+                "actor": "system",
+                "detail": "read-back at 2026-12-01T09:00:00Z matches every changed field",
+            },
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    upgrade_engine(engine)  # a second upgrade is a no-op
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT to_status, detail, read_back FROM action_events").fetchall() == [
+            ("applied", "read-back at 2026-12-01T09:00:00Z matches every changed field", None)
+        ]
+
+
+# --- 6. revision 0046 (P24.18): jobs finished before MIA kept a pull's rows read NULL -----------------------
+
+
+def test_older_jobs_upgrade_with_a_null_row_count(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0045")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        assert "row_count" not in {row[1] for row in conn.execute('PRAGMA table_info("jobs")')}
+        _insert_minimal(
+            conn,
+            "jobs",
+            {
+                "kind": "pull",
+                "source_id": "conn-old",
+                "stream": "insights_daily",
+                "status": "done",
+                "dedupe_key": "pull:conn-old:insights_daily",
+                "started_at": "2026-12-01T09:00:00Z",
+                "finished_at": "2026-12-01T09:00:30Z",
+            },
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    upgrade_engine(engine)  # a second upgrade is a no-op
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT source_id, status, row_count FROM jobs").fetchall() == [
+            ("conn-old", "done", None)
+        ]

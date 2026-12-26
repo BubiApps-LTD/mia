@@ -31,8 +31,18 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { revisionText, sideBySide } from "@/projects/memory/editing";
+import { lineDiff, revisionText, sideBySide } from "@/projects/memory/editing";
+import { sourceWords } from "@/projects/memory/sources";
 import { parseRepoSource } from "@/projects/repo-source";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 // P19.03 (docs/panel/panel.md#memory-tab): every change to a note can be inspected and undone in two
 // clicks. The history drawer (`?history=true`) lists the kept revisions newest first with who wrote them,
@@ -53,8 +63,8 @@ function when(iso: string): string {
 }
 
 /** A source as the owner can follow it: `sql:` opens the Data page's console, `repo:` the cited file on
- * the Repos tab. */
-function Source({ projectId, source }: { projectId: string; source: string }) {
+ * the Repos tab; any other source is plain text, the default one in words (P24.69). */
+export function Source({ projectId, source }: { projectId: string; source: string }) {
   const className = "text-primary underline";
   if (source.startsWith("sql:")) {
     const rest = source.slice(4).trim();
@@ -84,7 +94,55 @@ function Source({ projectId, source }: { projectId: string; source: string }) {
       </Link>
     );
   }
-  return <span>{source}</span>;
+  // P24.69: the default source reads in words; any other stays the agent's text, verbatim (S-08)
+  return <span>{sourceWords(source)}</span>;
+}
+
+function diffName(before: MemoryRevisionView | undefined, after: MemoryRevisionView): string {
+  return before === undefined
+    ? `Revision r${String(after.revision)}, the first one`
+    : `Changes from r${String(before.revision)} to r${String(after.revision)}`;
+}
+
+/**
+ * P24.05 (ux-audit X-11): the inline (unified) diff, the default: every line once, removed and added
+ * lines marked with a sign and words, never by colour alone. Agent text is plain text here.
+ */
+function Inline({
+  before,
+  after,
+}: {
+  before: MemoryRevisionView | undefined;
+  after: MemoryRevisionView;
+}) {
+  const lines = lineDiff(before === undefined ? "" : revisionText(before), revisionText(after));
+  return (
+    <ol
+      aria-label={diffName(before, after)}
+      className="rounded-md border py-1 font-mono text-xs leading-5"
+    >
+      {lines.map((line, i) => (
+        <li
+          key={i}
+          data-op={line.op}
+          className={cn(
+            "flex gap-2 px-2 break-words whitespace-pre-wrap",
+            line.op === "-" && "bg-destructive/15",
+            line.op === "+" && "bg-success/15",
+          )}
+        >
+          <span aria-hidden="true" className="w-3 shrink-0 text-muted-foreground">
+            {line.op === " " ? "" : line.op}
+          </span>
+          <span className="min-w-0">
+            {line.op === "-" ? <span className="sr-only">Removed: </span> : null}
+            {line.op === "+" ? <span className="sr-only">Added: </span> : null}
+            {line.text}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 function SideBySide({
@@ -97,25 +155,25 @@ function SideBySide({
   const rows = sideBySide(before === undefined ? "" : revisionText(before), revisionText(after));
   const cell = "w-1/2 px-2 align-top font-mono text-xs leading-5 whitespace-pre-wrap break-words";
   return (
-    <table className="w-full table-fixed border-collapse rounded-md border">
-      <caption className="sr-only">
-        {before === undefined
-          ? `Revision r${String(after.revision)}, the first one`
-          : `Changes from r${String(before.revision)} to r${String(after.revision)}`}
-      </caption>
-      <thead>
-        <tr className="border-b text-left text-xs text-muted-foreground">
-          <th scope="col" className="px-2 py-1 font-medium">
+    <Table className="w-full table-fixed border-collapse rounded-md border">
+      <TableCaption className="sr-only">{diffName(before, after)}</TableCaption>
+      <TableHeader>
+        <TableRow className="border-b text-left text-xs text-muted-foreground">
+          <TableHead scope="col" className="px-2 py-1 font-medium whitespace-normal">
             {before === undefined ? "Before (none)" : `r${String(before.revision)}`}
-          </th>
-          <th scope="col" className="px-2 py-1 font-medium">{`r${String(after.revision)}`}</th>
-        </tr>
-      </thead>
-      <tbody>
+          </TableHead>
+          <TableHead
+            scope="col"
+            className="px-2 py-1 font-medium whitespace-normal"
+          >{`r${String(after.revision)}`}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {rows.map((row, i) => (
-          <tr key={i} data-change={row.change}>
-            <td
+          <TableRow key={i} data-change={row.change}>
+            <TableCell
               className={cn(
+                "whitespace-normal",
                 cell,
                 (row.change === "removed" || row.change === "changed") && "bg-destructive/15",
               )}
@@ -126,9 +184,10 @@ function SideBySide({
                   {row.left}
                 </>
               )}
-            </td>
-            <td
+            </TableCell>
+            <TableCell
               className={cn(
+                "whitespace-normal",
                 cell,
                 (row.change === "added" || row.change === "changed") && "bg-success/15",
               )}
@@ -139,11 +198,11 @@ function SideBySide({
                   {row.right}
                 </>
               )}
-            </td>
-          </tr>
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }
 
@@ -223,12 +282,17 @@ function RevisionDetail({
   revision,
   before,
   current,
+  view,
+  setView,
 }: {
   projectId: string;
   slug: string;
   revision: MemoryRevisionView;
   before: MemoryRevisionView | undefined;
   current: number;
+  /** The diff view, kept while another revision is chosen. */
+  view: "inline" | "side";
+  setView: (view: "inline" | "side") => void;
 }) {
   const [restoring, setRestoring] = useState(false);
   const [restored, setRestored] = useState<string | null>(null);
@@ -243,7 +307,31 @@ function RevisionDetail({
           {restored}
         </p>
       )}
-      <SideBySide before={before} after={revision} />
+      <div role="group" aria-label="Diff view" className="flex gap-1">
+        {(
+          [
+            ["inline", "Inline"],
+            ["side", "Side by side"],
+          ] as const
+        ).map(([key, label]) => (
+          <Button
+            key={key}
+            variant={view === key ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={view === key}
+            onClick={() => {
+              setView(key);
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {view === "inline" ? (
+        <Inline before={before} after={revision} />
+      ) : (
+        <SideBySide before={before} after={revision} />
+      )}
       {revision.revision === current ? (
         <p className="text-sm text-muted-foreground">This is the current version.</p>
       ) : restoring ? (
@@ -321,16 +409,31 @@ function RevisionList({
   );
 }
 
-function HistoryBody({ projectId, slug }: { projectId: string; slug: string }) {
+function HistoryBody({
+  projectId,
+  slug,
+  initial,
+}: {
+  projectId: string;
+  slug: string;
+  /** P24.19: the revision to open on (from the URL); the current one when absent or not kept. */
+  initial: number | undefined;
+}) {
   const history = useMemoryHistory(projectId, slug, true);
-  const [chosen, setChosen] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<number | null>(initial ?? null);
+  const [view, setView] = useState<"inline" | "side">("inline");
   if (history.data === undefined) return <QueryFallback query={history} label="the history" />;
   const { revisions, current_revision: current } = history.data;
-  const selected = chosen ?? current;
+  const selected =
+    chosen !== null && revisions.some((r) => r.revision === chosen) ? chosen : current;
   const index = revisions.findIndex((r) => r.revision === selected);
   const revision = revisions[index];
   if (revision === undefined)
-    return <p className="text-sm text-muted-foreground">No revisions kept.</p>;
+    return (
+      <p className="px-4 pb-4 text-sm text-muted-foreground">
+        No revisions kept yet. Every later change by you or an agent is kept here as a revision.
+      </p>
+    );
   // newest first: the revision before is the next one down the list (gaps are pruned revisions)
   const before = revisions[index + 1];
   return (
@@ -348,6 +451,8 @@ function HistoryBody({ projectId, slug }: { projectId: string; slug: string }) {
         revision={revision}
         before={before}
         current={current}
+        view={view}
+        setView={setView}
       />
     </div>
   );
@@ -358,10 +463,13 @@ export function HistoryDrawer({
   projectId,
   note,
   open,
+  revision,
 }: {
   projectId: string;
   note: MemoryNoteView;
   open: boolean;
+  /** P24.19: open on this revision (`?revision=`), e.g. from a History row's "View diff". */
+  revision?: number | undefined;
 }) {
   const navigate = useNavigate();
   return (
@@ -384,7 +492,14 @@ export function HistoryDrawer({
             restoring writes a new revision and keeps the history.
           </SheetDescription>
         </SheetHeader>
-        {open ? <HistoryBody projectId={projectId} slug={note.slug} /> : null}
+        {open ? (
+          <HistoryBody
+            projectId={projectId}
+            slug={note.slug}
+            initial={revision}
+            key={revision ?? "current"}
+          />
+        ) : null}
       </SheetContent>
     </Sheet>
   );

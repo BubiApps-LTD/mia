@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.store_vitals_daily
+title: Store app vitals by day
 description: >-
   App vitals per store app and day exactly as the store computed them: Google Play Developer Reporting API
   crash rate, user-perceived crash rate, ANR rate, user-perceived ANR rate, slow start rate (by start type)

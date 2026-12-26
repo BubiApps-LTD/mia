@@ -120,6 +120,33 @@ async def test_missing_files_are_404_not_the_shell(spa: httpx.AsyncClient, path:
     assert (await spa.get(path)).status_code == 404
 
 
+async def test_a_page_chunk_is_served_like_the_entry_and_a_stale_one_is_a_clean_404(
+    spa: httpx.AsyncClient, build: Path
+) -> None:
+    """P24.17 (ADR-0063): pages load on demand from hashed chunks under assets/. A chunk is served by the same
+    handler with the same headers as the entry file; a tab left open across an upgrade asks for a chunk name
+    the new build no longer has and gets a 404, never the shell, so the panel shows its chunk error state."""
+    (build / "assets" / "data-page-Bx12cd.js").write_text("export const DataPage = 1;")
+    entry = await spa.get("/assets/index-abc123.js")
+    chunk = await spa.get("/assets/data-page-Bx12cd.js")
+    assert chunk.status_code == 200
+    assert (
+        chunk.headers["cache-control"]
+        == entry.headers["cache-control"]
+        == "public, max-age=31536000, immutable"
+    )
+    varying = {"content-length", "etag", "last-modified"}
+    assert {k: v for k, v in chunk.headers.items() if k not in varying} == {
+        k: v for k, v in entry.headers.items() if k not in varying
+    }
+    for stale in ("/assets/data-page-OLD999.js", "/assets/pages-Zz00.js", "/assets/sub/area-Q1.js"):
+        response = await spa.get(stale)
+        assert response.status_code == 404, stale
+        assert response.text != INDEX
+        assert "immutable" not in response.headers.get("cache-control", "")
+        assert not response.headers.get("content-type", "").startswith("text/html")
+
+
 @pytest.mark.parametrize("path", ["/../secret.txt", "/%2e%2e/secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt"])
 async def test_paths_never_leave_the_build_folder(spa: httpx.AsyncClient, path: str) -> None:
     response = await spa.get(path)

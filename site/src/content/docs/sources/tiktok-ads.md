@@ -9,6 +9,10 @@ sidebar:
 
 **Category:** Ads · **Connected per:** account · **API version:** `v1.3` · **Credential type:** `oauth2_user` · **Verified:** docs-verified
 
+:::caution[Not syncing in this version]
+MIA ships this connector, but this version has no scheduled sync for it, so it cannot be connected yet: the panel shows its card as not syncing and refuses to save its key. The fields and steps below are what the card will ask for once it syncs.
+:::
+
 :::note[Docs-verified]
 This connector was verified against the official API documentation, not yet on a real account. If your account answers differently, open a connector report issue with the `mia dev live-check` output and the redacted response shape (never a credential).
 :::
@@ -16,8 +20,6 @@ This connector was verified against the official API documentation, not yet on a
 :::caution
 TikTok API for Business accepts companies only: the developer account needs a verified company-domain e-mail address and a company website, and TikTok reviews the developer app in 2-3 business days. Individual developers cannot connect TikTok Ads; the source is optional.
 :::
-
-Connect it on the TikTok Ads card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
 
 ## Credential fields
 
@@ -34,7 +36,7 @@ Connect it on the TikTok Ads card of the project's **Sources** tab (or the setup
 2. Create a developer app with the Ads Management read scopes (Ad Account, Campaign, Ad Group, Ad, App Management, Reporting) and set its advertiser redirect URL to &lt;panel address&gt;/oauth/callback; wait for the review. ([open](https://business-api.tiktok.com/portal/apps))
 3. Enter the app ID, the secret and the advertiser ID here and save, then use "Sign in with TikTok" with a TikTok for Business user who can read the ad account.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [TikTok docs: Marketing API](https://business-api.tiktok.com/portal/docs/marketing-api/v1.3)
 - [TikTok docs: rate limits](https://business-api.tiktok.com/portal/docs/rate-limits/v1.3)

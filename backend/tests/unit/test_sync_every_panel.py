@@ -20,6 +20,7 @@ from mia.connectors.base.spec import ConnectorSpec, load_spec
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.connections import ConnectionStreamStore
 from mia.state.projects import ProjectStore
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -73,7 +74,9 @@ def client(spec: ConnectorSpec) -> Iterator[TestClient]:
     app = create_app()
     app.state.connector_specs = {spec.id: spec}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
         store.create_project("Snap Notes", project_id="p-snap")
         store.add_connection("conn-ex", source="example_ads", level="account", display_name="Studio")

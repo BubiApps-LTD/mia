@@ -1,0 +1,885 @@
+{
+ "format": "mia-claims",
+ "version": 1,
+ "_doc": "P25.05, README.md since P25.06, docs/product/launch-kit.md since P25.09 (readme:truth, infra/scripts/readme_truth.py): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page. Since P25.24 a claim may also hold sentences: `text` (exact page text, matched with whitespace collapsed, emphasis markers removed and link targets cut) and optional `evidence` (fragments that must be in its file, test or recording source; without it each text is its own evidence); a number inside a text still needs a `values` entry.",
+ "source_lists": {
+  "_doc": "P25.23 (readme:truth): the pages that say which sources can be connected in this version. The lists come from the registry and the `schedulable = False` mark (infra/scripts/source_status.py, the mark backend/mia/connectors/base/card.py syncs_on_schedule reads); every line of these pages that names a source that cannot be connected yet must say so on that line, and the docs/connectors page of each such source says so before its first section. The counts are claims of the count kinds sources-connectable, sources-connectable-account, sources-connectable-docs and sources-not-connectable.",
+  "pages": [
+   "README.md",
+   "docs/connectors/README.md",
+   "docs/quickstart.md",
+   "docs/questions.md",
+   "docs/faq.md",
+   "docs/alternatives.md",
+   "docs/product/launch-kit.md",
+   "site/src/content/docs/index.mdx",
+   "site/src/content/docs/compare.md",
+   "site/src/content/docs/writes.md",
+   "site/src/content/docs/sources/index.md",
+   "site/public/llms.txt"
+  ]
+ },
+ "claims": [
+  {
+   "page": "docs/quickstart.md",
+   "values": [
+    "12"
+   ],
+   "source": "file:backend/mia/mcp/tokens.py:166",
+   "note": "HELPER_TOKEN_TTL: an agent-header token lives 12 hours"
+  },
+  {
+   "page": "docs/quickstart.md",
+   "values": [
+    "60"
+   ],
+   "source": "file:backend/mia/mcp/tokens.py:109",
+   "note": "SETUP_TOKEN_TTL: a setup token is valid 60 minutes"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "8,500"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:MAX_BRIEF_BYTES",
+   "note": "the brief's cap in bytes"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "365"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_DAYS",
+   "note": "revisions of the last 365 days are kept"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "50"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_NEWEST",
+   "note": "the newest 50 revisions per note are kept"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "1,000,000"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:MAX_ARCHIVED_BYTES",
+   "note": "archived notes cap per project, in bytes"
+  },
+  {
+   "page": "docs/alternatives.md",
+   "values": [
+    "2026"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/alternatives.md:4",
+   "note": "the research date: December 2026"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "values": [
+    "2.1.354",
+    "0.87",
+    "1.89",
+    "2.18",
+    "4.12.0",
+    "92",
+    "1",
+    "2026",
+    "5,185",
+    "4,210",
+    "4,204",
+    "3,331",
+    "21",
+    "11,964",
+    "11,846",
+    "9,583",
+    "20",
+    "10,582",
+    "10,640",
+    "10,144",
+    "4",
+    "757",
+    "554",
+    "811",
+    "68",
+    "2,015",
+    "2,169",
+    "2,813",
+    "2,633",
+    "2,155",
+    "2,320",
+    "141",
+    "108",
+    "44",
+    "34",
+    "36",
+    "31",
+    "22",
+    "17",
+    "10",
+    "55",
+    "64",
+    "5",
+    "4.12.1",
+    "11",
+    "4.11.2",
+    "81",
+    "164",
+    "12",
+    "56",
+    "59",
+    "86",
+    "84",
+    "296",
+    "721",
+    "245",
+    "87",
+    "212",
+    "800"
+   ],
+   "source": "recording:REC-2",
+   "note": "REC-2's client version and the figures of its final answer, computed by the agent"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "values": [
+    "26",
+    "3,290",
+    "2,446",
+    "2",
+    "20",
+    "59",
+    "1,127",
+    "466",
+    "69",
+    "141",
+    "44",
+    "8",
+    "60",
+    "17",
+    "4.12.0",
+    "18",
+    "21",
+    "212",
+    "4.12.1",
+    "10",
+    "1",
+    "2026"
+   ],
+   "source": "recording:REC-1",
+   "note": "P25.32: REC-1's question and answer, quoted in full in the page's REC-1 section, and the figures of 'Why the two sessions differ' that REC-1 states"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2026-09-30"
+   ],
+   "source": "file:docs/assets/recordings/REC-1.json:9",
+   "note": "P25.32: the demo end every recording is pinned to (REC-1's demo.end, the hero transcript)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(`mia demo --end 2026-09-30`)"
+   ],
+   "evidence": [
+    "\"--end\"",
+    "last day of the demo window, YYYY-MM-DD"
+   ],
+   "source": "file:backend/mia/cli.py:710-714",
+   "note": "P25.32: the command that pins the demo end (mia demo --end)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "have your agent load the demo with `end` set to"
+   ],
+   "evidence": [
+    "`setup_step(step, mode?, name?, aliases?, end?)`",
+    "unless `end` (`YYYY-MM-DD`, ASCII digits) pins it"
+   ],
+   "source": "file:docs/mcp/tools.md:483",
+   "note": "P25.32: the agent pins the demo end with setup_step's `end`"
+  },
+  {
+   "page": "docs/questions.md",
+   "values": [
+    "2026-09-30"
+   ],
+   "source": "file:docs/assets/recordings/REC-1.json:9",
+   "note": "P25.32: the demo end every recording is pinned to (REC-1's demo.end, the hero transcript)"
+  },
+  {
+   "page": "docs/questions.md",
+   "text": [
+    "(`mia demo --end 2026-09-30`)"
+   ],
+   "evidence": [
+    "\"--end\"",
+    "last day of the demo window, YYYY-MM-DD"
+   ],
+   "source": "file:backend/mia/cli.py:710-714",
+   "note": "P25.32: the command that pins the demo end (mia demo --end)"
+  },
+  {
+   "page": "docs/questions.md",
+   "text": [
+    "have your agent load the demo with `end` set to"
+   ],
+   "evidence": [
+    "`setup_step(step, mode?, name?, aliases?, end?)`",
+    "unless `end` (`YYYY-MM-DD`, ASCII digits) pins it"
+   ],
+   "source": "file:docs/mcp/tools.md:483",
+   "note": "P25.32: the agent pins the demo end with setup_step's `end`"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "values": [
+    "2026-09-30"
+   ],
+   "source": "file:docs/assets/recordings/REC-1.json:9",
+   "note": "P25.32: the demo end every recording is pinned to (REC-1's demo.end, the hero transcript)"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "text": [
+    "(`mia demo --end 2026-09-30`)"
+   ],
+   "evidence": [
+    "\"--end\"",
+    "last day of the demo window, YYYY-MM-DD"
+   ],
+   "source": "file:backend/mia/cli.py:710-714",
+   "note": "P25.32: the command that pins the demo end (mia demo --end)"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "text": [
+    "have your agent load the demo with `end` set to"
+   ],
+   "evidence": [
+    "`setup_step(step, mode?, name?, aliases?, end?)`",
+    "unless `end` (`YYYY-MM-DD`, ASCII digits) pins it"
+   ],
+   "source": "file:docs/mcp/tools.md:483",
+   "note": "P25.32: the agent pins the demo end with setup_step's `end`"
+  },
+  {
+   "page": "docs/faq.md",
+   "values": [
+    "13"
+   ],
+   "source": "file:LICENSE:540",
+   "note": "AGPL-3.0 section 13, Remote Network Interaction"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "16"
+   ],
+   "source": "count:sources",
+   "note": "the registry's connectors without reference data (ECB exchange rates)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "7"
+   ],
+   "source": "count:sources-connectable-account",
+   "note": "sources the panel can connect today whose connector.yaml says verification: account (P25.23)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "12"
+   ],
+   "source": "count:sources-connectable",
+   "note": "sources the panel can connect in this version: not marked schedulable = False (P14.08, P25.23)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "5"
+   ],
+   "source": "count:sources-connectable-docs",
+   "note": "sources the panel can connect today whose connector.yaml says verification: docs (P25.23)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2",
+    "10"
+   ],
+   "source": "file:docs/operations/deployment.md:127",
+   "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "24",
+    "2"
+   ],
+   "text": [
+    "On our 24-core Linux test host the build and first start took under 2 minutes, with part of Docker's layer cache warm; a cold build and the 2 vCPU minimum are not measured."
+   ],
+   "evidence": [
+    "on a 24-core, 40 GB Linux host",
+    "returned after 116 s, with the apt and Python dependency layers already in Docker's cache",
+    "A cold build and the 2 vCPU minimum are not measured."
+   ],
+   "source": "file:docs/operations/deployment.md:129",
+   "note": "the measured build time of the clean walkthrough of 2026-12-25: 116 s, written as under 2 minutes (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Tested on Linux; macOS with Docker Desktop or OrbStack and Windows with WSL2 are not tested yet."
+   ],
+   "evidence": [
+    "Linux (Ubuntu with Docker Engine)",
+    "Not tested yet: macOS with Docker Desktop or OrbStack, Windows with WSL2"
+   ],
+   "source": "file:docs/operations/deployment.md:130",
+   "note": "the tested environments (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "24",
+    "48"
+   ],
+   "text": [
+    "App Store Connect's analytics reports arrive 24 to 48 hours after the first connection"
+   ],
+   "evidence": [
+    "At connection time an `ONGOING` request is created (first data within 24-48 hours)"
+   ],
+   "source": "file:docs/connectors/app-store-connect.md:15",
+   "note": "the Analytics Reports wait after the first connection (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Google Ads access above its Explorer level needs Google's review"
+   ],
+   "evidence": [
+    "Explorer:",
+    "Standard: unlimited; manual review."
+   ],
+   "source": "file:docs/connectors/google-ads.md:10-12",
+   "note": "the Google Ads API access levels (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "AppsFlyer's free plan has no attribution data (raw data comes only with some paid packages)"
+   ],
+   "evidence": [
+    "does not measure attribution",
+    "Raw Pull API data is accessible only if the package includes it."
+   ],
+   "source": "file:docs/connectors/appsflyer.md:6",
+   "note": "the AppsFlyer plan fact (P25.26)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "8790"
+   ],
+   "source": "file:deploy/compose.yaml:45",
+   "note": "the default host port of step 1 (P25.25: 'Port 8790 taken?')"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "3"
+   ],
+   "source": "test:infra/scripts/test_public_repo.py:54",
+   "note": "the install has exactly three numbered steps; the key backup is offered again in step 3 (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "10001"
+   ],
+   "source": "file:Dockerfile:75",
+   "note": "the container user that reads the key file of the hardened compose path (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "8791"
+   ],
+   "source": "file:docs/operations/deployment.md",
+   "note": "the throwaway demo's host port beside an install (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "There is no key file to make and no `sudo`"
+   ],
+   "evidence": [
+    "On the key volume a key is generated only when ``/keys`` is a mount point"
+   ],
+   "source": "file:backend/mia/vault/master.py:11-12",
+   "note": "the key-volume line of step 1: MIA generates the key on the mounted volume at its first start (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "This line has no read-only root and no dropped capabilities; the hardened compose path below has them."
+   ],
+   "evidence": [
+    "This line has no `read_only`, `cap_drop` or ulimits; for those use compose."
+   ],
+   "source": "file:docs/operations/deployment.md:33",
+   "note": "the key-volume line is not hardened (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "works on today's build"
+   ],
+   "evidence": [
+    "the throwaway demo line (`--rm`, anonymous /data and /keys, MIA_TRY=demo) starts healthy"
+   ],
+   "source": "test:infra/scripts/test_gates.py:488-493",
+   "note": "verify:smoke builds the image from the checkout and starts the throwaway demo line on it (P25.25)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "509,912",
+    "169,971",
+    "2026-12-25"
+   ],
+   "source": "file:docs/mcp/tool-schemas.md:7",
+   "note": "the measured tools/list size (P21.06), kept equal to the live list by mcp:parity"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "50",
+    "54,451",
+    "18,151"
+   ],
+   "source": "file:docs/mcp/tool-schemas.md:14",
+   "note": "what an analyst token's tools/list hands a model (P25.22), kept equal to the live list by mcp:parity"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "365"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_DAYS",
+   "note": "revisions of the last 365 days are kept"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "50"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_NEWEST",
+   "note": "the newest 50 revisions per note are kept"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2026"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/alternatives.md:4",
+   "note": "the research date of the comparison: December 2026"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "350"
+   ],
+   "source": "constant:infra/scripts/test_launch_kit.py:DESCRIPTION_LIMIT",
+   "note": "the repository description limit the test enforces (the commonly reported GitHub limit, discoverability)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "100"
+   ],
+   "source": "constant:infra/scripts/server_json.py:MAX_DESCRIPTION",
+   "note": "the registry description limit of server.json"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "20"
+   ],
+   "source": "constant:infra/scripts/test_launch_kit.py:TOPIC_COUNT",
+   "note": "the number of repository topics"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "1280",
+    "640",
+    "1"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:217",
+   "note": "the social preview: 1280 x 640 PNG under 1 MB"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "1160",
+    "560"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:218",
+   "note": "the social preview safe area"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "69",
+    "99"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:335",
+   "note": "mcp.so paid listing, one-time"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "4"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/discoverability.md:336",
+   "note": "awesome-selfhosted: the first release at least 4 months old"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "2",
+    "10"
+   ],
+   "source": "file:docs/operations/deployment.md:127",
+   "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "16"
+   ],
+   "source": "count:sources",
+   "note": "the registry's connectors without reference data (ECB exchange rates)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "7"
+   ],
+   "source": "count:sources-connectable-account",
+   "note": "sources the panel can connect today whose connector.yaml says verification: account (P25.23)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "12"
+   ],
+   "source": "count:sources-connectable",
+   "note": "sources the panel can connect in this version: not marked schedulable = False (P14.08, P25.23)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "5"
+   ],
+   "source": "count:sources-connectable-docs",
+   "note": "sources the panel can connect today whose connector.yaml says verification: docs (P25.23)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "509,912",
+    "169,971",
+    "2026-12-25"
+   ],
+   "source": "file:docs/mcp/tool-schemas.md:7",
+   "note": "the measured tools/list size (P21.06)"
+  },
+  {
+   "page": "docs/product/launch-kit.md",
+   "values": [
+    "40",
+    "60",
+    "500"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/launch-playbook.md:129",
+   "note": "Product Hunt name, tagline and description limits"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, before a budget increase, adding countries or starting a paused campaign, and before any change you approve from a link your agent sends."
+   ],
+   "source": "test:panel/src/review/review-page.test.tsx:63-65",
+   "note": "the engine's re-authentication sentence (WriteSettings.reauthentication, guardrails.reauthentication_sentence); readme:truth also builds it from REAUTH_RULES (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "it can reset the password, and re-authentication does not stop it"
+   ],
+   "evidence": [
+    "reset the password",
+    "approval re-authentication does not stop it"
+   ],
+   "source": "file:docs/security/threat-model.md:13",
+   "note": "the token-less helper's shell is an administrator (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "mint tokens, reset the password and read the data folder"
+   ],
+   "source": "file:docs/security/threat-model.md:13",
+   "note": "what a shell with Docker on the MIA host can do (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "keep its shell from reaching the Docker socket"
+   ],
+   "evidence": [
+    "Docker socket of the MIA host"
+   ],
+   "source": "file:docs/security/threat-model.md:21",
+   "note": "the second half of the trust-boundary fix (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "the `agent-header` helper never gets that permission"
+   ],
+   "evidence": [
+    "``propose`` and ``admin`` are never offered"
+   ],
+   "source": "file:backend/mia/mcp/tokens.py:50-51",
+   "note": "the local agent grant holds no propose scope (P25.27; moved to the ad-change section, P25.37)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Suggest ad changes"
+   ],
+   "evidence": [
+    "propose: \"Suggest ad changes\""
+   ],
+   "source": "file:panel/src/mcp/clients.ts:337",
+   "note": "the propose scope's label on Agents & access (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Allow ad account changes"
+   ],
+   "source": "file:panel/src/actions/write-settings.tsx:122",
+   "note": "the master switch's label on Guardrails (P25.27)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "2.1.354"
+   ],
+   "source": "recording:REC-6",
+   "note": "the Claude Code version of every recorded session (the transcript's client field, P25.28)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "0.165.0"
+   ],
+   "text": [
+    "a model in Codex CLI 0.165.0 called MIA's tools with a pasted token"
+   ],
+   "evidence": [
+    "Codex CLI 0.165.0",
+    "bearer_token_env_var",
+    "the model called `projects_list` and `sql_query`"
+   ],
+   "source": "file:docs/mcp/server.md:121",
+   "note": "the Codex row of Real clients (P3.16, P25.28)"
+  },
+  {
+   "page": "README.md",
+   "values": [
+    "0.179.0"
+   ],
+   "text": [
+    "its helper line is checked against 0.179.0"
+   ],
+   "evidence": [
+    "Codex CLI 0.179.0",
+    "http_headers_helper"
+   ],
+   "source": "file:docs/mcp/server.md:124",
+   "note": "the Codex helper key, checked in the 0.179.0 binary (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "no model has called MIA's tools through them yet"
+   ],
+   "evidence": [
+    "connect Cursor with the printed `.cursor/mcp.json`, let the model call `projects_list` and `sql_query`",
+    "Gemini CLI with a signed-in Gemini account: let the model call `spike_echo`"
+   ],
+   "source": "file:TODO.md",
+   "note": "MV-02 and MV-03 are open; VS Code: docs/mcp/server.md Real clients 'not run against MIA' (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Whether Claude Code loaded tool definitions on demand was not measured."
+   ],
+   "evidence": [
+    "not yet tested on this client"
+   ],
+   "source": "file:docs/mcp/server.md:31",
+   "note": "Claude Code's deferred tool loading is untested (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "gives them a read-only token"
+   ],
+   "evidence": [
+    "read only, limited to your projects"
+   ],
+   "source": "file:docs/quickstart.md:106",
+   "note": "the growth lead's token (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "MIA needs a public HTTPS address"
+   ],
+   "evidence": [
+    "Requires a public HTTPS URL"
+   ],
+   "source": "file:docs/mcp/server.md:49",
+   "note": "browser clients reach MIA over OAuth on a public URL (P25.28)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "If you ask one question about one source, use that vendor's own MCP server."
+   ],
+   "source": "file:docs/alternatives.md:9",
+   "note": "the vendor-MCP advice of Alternatives (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Airbyte or dlt"
+   ],
+   "evidence": [
+    "Airbyte has App Store Connect and RevenueCat sources; dlt"
+   ],
+   "source": "file:docs/alternatives.md:51",
+   "note": "the build-it-yourself line of Alternatives (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "Contributors sign a CLA so that BubiApps can also offer MIA under a commercial licence later; every version released under the AGPL stays available under it"
+   ],
+   "evidence": [
+    "offer MIA under a commercial licence later",
+    "stays available under it"
+   ],
+   "source": "file:docs/faq.md:25",
+   "note": "why contributors sign a CLA (ADR-0017, P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(Google Ads, Meta, RevenueCat)"
+   ],
+   "evidence": [
+    "(Google Ads, Meta, RevenueCat"
+   ],
+   "source": "file:docs/alternatives.md:16",
+   "note": "the vendor MCP row's products (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(Supermetrics, Windsor.ai, Coupler.io)"
+   ],
+   "source": "file:docs/alternatives.md:17",
+   "note": "the hosted marketing-data row's products (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "(Seametric, HeyMetra, Ertori)"
+   ],
+   "source": "file:docs/alternatives.md:18",
+   "note": "the hosted app-data row's products (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "PostHog Cloud"
+   ],
+   "evidence": [
+    "PostHog Cloud data warehouse + MCP"
+   ],
+   "source": "file:docs/alternatives.md:19",
+   "note": "the PostHog row's product (P25.29)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "The final frame of a recorded session on the same pinned demo data."
+   ],
+   "evidence": [
+    "like mia demo --end 2026-09-30"
+   ],
+   "source": "recording:REC-6",
+   "note": "P25.34: REC-6 shown as its final still; its transcript is pinned to the demo end"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "The final frame of a recorded session on MIA's demo sandbox: MIA applied the approved pause on its in-process demo platform, and nothing was sent to TikTok."
+   ],
+   "evidence": [
+    "status: ENABLE → DISABLE",
+    "Approved · applied"
+   ],
+   "source": "recording:REC-4",
+   "note": "P25.34: REC-4 ends on the approved and applied pause"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "The final frame of a recorded session on MIA's demo sandbox: MIA applied the approved pause on its in-process demo platform, and nothing was sent to TikTok."
+   ],
+   "evidence": [
+    "in process, with no network"
+   ],
+   "source": "file:docs/architecture/adr/0059-demo-story-rolling-window-local-repo-and-sandbox-platforms.md:17",
+   "note": "P25.34: the demo's ad platforms are in-process fakes, nothing is sent (ADR-0059, U-05)"
+  },
+  {
+   "page": "README.md",
+   "text": [
+    "TikTok Ads cannot be connected in this version."
+   ],
+   "evidence": [
+    "schedulable: bool = False"
+   ],
+   "source": "file:backend/mia/connectors/tiktok_ads/connector.py:211",
+   "note": "P25.34: the schedulable mark guardrails.connectable() and source_status.py read (P14.08, P25.23)"
+  }
+ ]
+}

@@ -54,3 +54,6 @@ bf59ee8cb92973fb480cb9b963b1da54c4b614a3:warehouse/catalog/raw/google_play__stat
 5471b6ef9deb3198e53701f25188266fdc9e26ec:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:277
 5471b6ef9deb3198e53701f25188266fdc9e26ec:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:280
 5471b6ef9deb3198e53701f25188266fdc9e26ec:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297
+# P24.86 pre-merge review: a planted PEM canary in the argument-refusal test of commit 56cf5348 (the refusal
+# must never echo it); split in the working tree so the rule does not match.
+56cf5348a0991593e5f8aa16f33a0e3e413074e8:backend/tests/unit/test_mcp_arguments.py:private-key:21

@@ -53,12 +53,33 @@ function TabsList({
   );
 }
 
-function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
+// P24.70: Radix focuses a trigger on mousedown, and Chromium then matches :focus-visible. A pointer press
+// marks the trigger so only the underline shows; a key press or blur clears the mark, so the keyboard keeps
+// the ring.
+function TabsTrigger({
+  className,
+  onPointerDown,
+  onKeyDown,
+  onBlur,
+  ...props
+}: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
+      onPointerDown={(event) => {
+        event.currentTarget.setAttribute("data-pointer-focus", "");
+        onPointerDown?.(event);
+      }}
+      onKeyDown={(event) => {
+        event.currentTarget.removeAttribute("data-pointer-focus");
+        onKeyDown?.(event);
+      }}
+      onBlur={(event) => {
+        event.currentTarget.removeAttribute("data-pointer-focus");
+        onBlur?.(event);
+      }}
       className={cn(
-        "relative inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap text-muted-foreground transition-all group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 group-data-[variant=line]/tabs-list:data-[state=active]:shadow-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap text-muted-foreground transition-all group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start hover:text-foreground focus-visible:outline-none not-data-[pointer-focus]:focus-visible:ring-2 not-data-[pointer-focus]:focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 group-data-[variant=line]/tabs-list:data-[state=active]:shadow-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         "group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent",
         "group-data-[variant=line]/tabs-list:flex-none group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:px-3",
         "data-[state=active]:border-border data-[state=active]:text-foreground group-data-[variant=line]/tabs-list:data-[state=active]:border-transparent",

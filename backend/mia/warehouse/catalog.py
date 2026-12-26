@@ -56,6 +56,7 @@ tools and the sandbox compiler name that reason instead of advertising, or calli
 cannot query.
 """
 
+import functools
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -86,6 +87,7 @@ DEFAULT_EXPOSURE: Final[Mapping[str, str]] = {
 TABLE_KEYS: Final = frozenset(
     {
         "table",
+        "title",
         "description",
         "grain",
         "keys",
@@ -208,6 +210,8 @@ class Dataset:
     pitfall_tags: tuple[tuple[str, tuple[str, ...]], ...] = ()
     """(pitfall text, its tags): ``("*",)`` = always, else the columns it concerns (P14.22). Keyed by text,
     so a pitfall keeps its tags when an entry is merged or reordered; an absent text is untagged."""
+    title: str | None = None
+    """A short plain-English name a person reads, e.g. in the approval trail (P24.53); ``None`` if unset."""
 
     def tags_of(self, pitfall: str) -> tuple[str, ...]:
         return next((tags for text, tags in self.pitfall_tags if text == pitfall), ())
@@ -498,6 +502,7 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
         path=where,
         json_fields=json_fields,
         pitfall_tags=pitfall_tags,
+        title=_optional(data.get("title")),
     )
 
 
@@ -696,3 +701,19 @@ _SOURCE_TREE: Final = Path(__file__).resolve().parents[3] / "warehouse" / "catal
 def catalog_dir() -> Path:
     """The packaged catalog when installed with it, else ``warehouse/catalog`` of the source tree."""
     return _PACKAGED if _PACKAGED.is_dir() else _SOURCE_TREE
+
+
+@functools.cache
+def table_titles() -> Mapping[str, str]:
+    """Each catalogued table's ``title`` by qualified name, from the shipped catalog (P24.53): the approval
+    trail names a table by it. Read once per process; an unreadable catalog gives no titles."""
+    try:
+        catalog = load_catalog(catalog_dir())
+    except CatalogError:
+        return {}
+    return {name: d.title for name, d in catalog.datasets.items() if d.title}
+
+
+def table_title(table: str) -> str | None:
+    """The catalog title of ``table`` (``<layer>.<table>``); ``None`` when it is not catalogued."""
+    return table_titles().get(table)

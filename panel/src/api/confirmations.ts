@@ -43,6 +43,10 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/auth/login": null,
   "POST /api/auth/logout": null,
   "POST /api/auth/setup": null,
+  // P16.15: the single-use admin setup page goes on to two-factor sign-in and the key backup
+  "POST /api/admin-setup/{link_id}": null,
+  // P21.08: "Allow this agent" on the admin setup page goes on to its last screen
+  "PUT /api/mcp/agent-grant": null,
   "POST /api/auth/totp/setup": null,
   "POST /api/setup/complete": null,
   "POST /api/setup/master-key": null,
@@ -56,6 +60,10 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/connect/{link_id}/oauth/start": null,
   // P16.22: the single-use confirm page shows the job outcome itself
   "POST /api/confirm/{link_id}": null,
+  // P17.21: the single-use token reveal page shows the new token itself
+  "POST /api/reveal/{link_id}": null,
+  // P17.27: the single-use review page shows the approval or rejection outcome itself
+  "POST /api/review/{link_id}": null,
   "POST /api/auth/password": "Password changed",
   "POST /api/auth/totp/enable": "Two-factor sign-in turned on",
   "POST /api/auth/totp/disable": "Two-factor sign-in turned off",
@@ -106,6 +114,9 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/projects/{project_id}/memory/notes/{slug}/archive": "Note archived",
   "POST /api/projects/{project_id}/memory/notes/{slug}/restore": "Note restored",
   "POST /api/projects/{project_id}/memory/notes/{slug}/revert": "Note reverted",
+  "POST /api/projects/{project_id}/memory/notes/{slug}/confirm": "Note confirmed",
+  "POST /api/projects/{project_id}/memory/proposals/{proposal_id}/approve": "Agent write approved",
+  "POST /api/projects/{project_id}/memory/proposals/{proposal_id}/reject": "Agent write rejected",
   "DELETE /api/projects/{project_id}/memory/notes/{slug}": "Note deleted",
   "POST /api/projects/{project_id}/memory/runlog": "Runlog entry added",
   "PATCH /api/projects/{project_id}/memory/settings": "Memory settings saved",
@@ -117,6 +128,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "DELETE /api/projects/{project_id}/repos/{owner}/{name}": "Repository removed",
   // settings
   "PUT /api/settings/backups": "Backup settings saved",
+  // Back up now shows "Backup queued", "Done: <file>" or the error beside its button (P24.39)
+  "POST /api/settings/backups/run": null,
   "PUT /api/settings/public-url": "Public address saved",
   "PUT /api/settings/retention": "Retention saved",
   "PUT /api/settings/update-check": "Update check saved",

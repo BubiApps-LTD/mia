@@ -21,6 +21,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -36,13 +37,17 @@ from mia.app import create_app
 from mia.mcp.reader import Caller, ReadError
 from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import (
+    GRANT_SCOPES,
     LOCAL_ENDPOINT,
     MiaAccessToken,
     TokenError,
     TokenStore,
     client_snippets,
     endpoint_url,
+    grant_local_agent,
     hash_token,
+    issue_helper_token,
+    local_agent_grant,
 )
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
@@ -320,7 +325,7 @@ def test_client_snippets_carry_endpoint_and_token() -> None:
     url = endpoint_url(f"https://{PUBLIC_HOST}")
     assert url == f"https://{PUBLIC_HOST}/mcp"
     snippets = client_snippets(url, token)
-    assert set(snippets) == {"claude_code", "cursor", "codex", "gemini_cli"}
+    assert set(snippets) == {"claude_code", "cursor", "codex", "gemini_cli", "vscode"}
     assert snippets["claude_code"] == (
         f"claude mcp add --transport http mia {url} --header 'Authorization: Bearer {token}'"
     )
@@ -331,6 +336,20 @@ def test_client_snippets_carry_endpoint_and_token() -> None:
     assert f'url = "{url}"' in snippets["codex"]
     assert 'bearer_token_env_var = "MIA_MCP_TOKEN"' in snippets["codex"]
     assert f"export MIA_MCP_TOKEN={token}" in snippets["codex"]
+
+
+def test_client_snippets_carry_the_vs_code_line_the_setup_token_promised() -> None:
+    """P25 review r1: the quick start sends a VS Code user from ``mia setup-token`` to the token page for the
+    same ``code --add-mcp`` line with the agent's own token, so the token page's snippets carry it too."""
+    token = "mia_" + "Z" * 43
+    line = client_snippets(LOCAL_ENDPOINT, token)["vscode"]
+    args = shlex.split(line)
+    assert args[:2] == ["code", "--add-mcp"]
+    assert len(args) == 3
+    assert json.loads(args[2]) == {
+        "name": "mia", "type": "http", "url": LOCAL_ENDPOINT, "headers": {"Authorization": f"Bearer {token}"},
+    }  # fmt: skip
+    assert cli.setup_client_snippets(LOCAL_ENDPOINT, token)["vscode"] == line
 
 
 def test_client_snippets_parse_to_the_configurations_real_clients_accepted() -> None:
@@ -389,3 +408,123 @@ def test_cli_snippets_use_the_public_url_without_the_loopback_note(
     assert "claude mcp add --transport http mia https://mia.example.test:8790/mcp" in out
     assert "127.0.0.1" not in out
     assert "only on this machine" not in out
+
+
+# --- P24.42: a token with an expiry from every create path -----------------------------------------------
+
+
+def _iso_z(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_the_panel_creates_a_token_that_expires_after_the_chosen_days(data_dir: Path) -> None:
+    """``POST /api/mcp/tokens`` takes ``expires_in_days`` (7, 30, 90 or 365): expires_at is the panel's
+    clock plus that many days, and the verifier refuses the token from that moment on."""
+    from fastapi.testclient import TestClient
+
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from tests._admin_setup import setup_code
+
+    moment = datetime.now(UTC).replace(microsecond=0)
+    app = create_app()
+    with TestClient(app) as client:
+        password = "a panel password for the expiry test"  # noqa: S105 - a test password
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": password, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
+        app.state.clock = lambda: moment
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        made = client.post(
+            "/api/mcp/tokens",
+            json={"name": "month", "scopes": ["read"], "expires_in_days": 30},
+            headers=headers,
+        )
+        assert made.status_code == 201, made.text
+        assert made.json()["info"]["expires_at"] == _iso_z(moment + timedelta(days=30))
+        token = made.json()["token"]
+        engine = app.state.state_engine
+        just_before = moment + timedelta(days=30) - timedelta(seconds=1)
+        assert TokenStore(engine, clock=lambda: just_before).verify(token) is not None
+        assert TokenStore(engine, clock=lambda: moment + timedelta(days=30)).verify(token) is None
+
+        for bad in (0, 400, -7, "30"):
+            refused = client.post(
+                "/api/mcp/tokens",
+                json={"name": "bad", "scopes": ["read"], "expires_in_days": bad},
+                headers=headers,
+            )
+            assert refused.status_code == 422, (bad, refused.text)
+        for body in ({"name": "forever", "scopes": ["read"]}, {"name": "null", "expires_in_days": None}):
+            kept = client.post("/api/mcp/tokens", json=body, headers=headers)
+            assert kept.status_code == 201, kept.text
+            assert kept.json()["info"]["expires_at"] is None
+        assert sorted(t.name for t in TokenStore(engine).list()) == ["forever", "month", "null"]
+
+
+def test_cli_creates_a_token_with_an_expiry(
+    engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = datetime.now(UTC).replace(microsecond=0)
+    rc = cli.main(
+        ["mcp-token", "create", "--name", "quarter", "--expires-in-days", "90", "--data-dir", str(data_dir)]
+    )
+    after = datetime.now(UTC)
+    out = capsys.readouterr().out
+    assert rc == 0
+    (info,) = TokenStore(engine).list()
+    assert info.expires_at is not None
+    expires = datetime.strptime(info.expires_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert before + timedelta(days=90) <= expires <= after + timedelta(days=90)
+    assert f"expires: {info.expires_at}" in out
+    assert cli.main(["mcp-token", "create", "--name", "forever", "--data-dir", str(data_dir)]) == 0
+    assert "expires: never" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exited:
+        cli.main(
+            ["mcp-token", "create", "--name", "x", "--expires-in-days", "45", "--data-dir", str(data_dir)]
+        )
+    assert exited.value.code == 2
+    assert {t.name for t in TokenStore(engine).list()} == {"quarter", "forever"}
+
+
+# --- P24.79: the local agent grant never holds propose or admin (U-02) -----------------------------------
+
+
+@pytest.mark.parametrize("extra", ["propose", "admin"])
+def test_the_local_agent_grant_refuses_propose_and_admin(engine: Engine, extra: str) -> None:
+    """P24.79 sends an agent without propose to a token form the human confirms; the grant itself never
+    widens, so no helper token can hold propose or admin (U-02, S-03)."""
+    assert "propose" not in GRANT_SCOPES
+    assert "admin" not in GRANT_SCOPES
+    with pytest.raises(TokenError, match=f"{extra} is not offered"):
+        grant_local_agent(engine, scopes=["read", extra], projects=None, session_id="sess")
+    assert local_agent_grant(engine) is None  # nothing was stored
+
+
+def test_a_helper_token_never_holds_propose_from_any_grant(engine: Engine) -> None:
+    # setup still open, no grant: the setup principal (configure, secrets)
+    issued = issue_helper_token(engine)
+    assert not {"propose", "admin"} & set(issued.info.scopes)
+    # every grant up to the widest one
+    for scopes in (("read",), ("read", "sync", "memory"), GRANT_SCOPES):
+        grant_local_agent(engine, scopes=scopes, projects=None, session_id="sess")
+        helper = issue_helper_token(engine)
+        assert set(helper.info.scopes) == set(scopes)
+        assert not {"propose", "admin"} & set(helper.info.scopes)
+        found = TokenStore(engine).verify(helper.token)
+        assert found is not None
+        assert not {"propose", "admin"} & set(found.scopes)
+
+
+def test_helper_token_ids_start_hlp_and_other_tokens_tok(engine: Engine) -> None:
+    """P24.80: a helper token's ID says it is the local agent's, so its calls stay attributable after the
+    sweep removes the row; every other token keeps ``tok_``."""
+    helper = issue_helper_token(engine)
+    assert helper.info.token_id.startswith("hlp_")
+    assert helper.info.kind == "helper"
+    made = TokenStore(engine).create("laptop", scopes=["read"], kind="token")
+    assert made.info.token_id.startswith("tok_")

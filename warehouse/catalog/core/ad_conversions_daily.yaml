@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ad_conversions_daily
+title: Ad conversion claims by campaign and day
 description: >-
   Daily conversion claims per campaign by measurement product (for example observed and modeled, or SKAN
   and AEM) as the ad network reports them.

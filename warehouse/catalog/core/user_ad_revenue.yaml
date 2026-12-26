@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.user_ad_revenue
+title: Ad revenue per user by day
 description: >-
   Ad revenue and impressions per user as the ad revenue sources report them, per UTC day, app, ad unit and
   placement. AppLovin MAX (C-13) since P5.05: the aggregated User-Level Ad Revenue report.

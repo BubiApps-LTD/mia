@@ -153,6 +153,35 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
+/** A run of unchanged lines left out of a compact diff. */
+export interface DiffGap {
+  gap: number;
+}
+
+/**
+ * P24.05 (ux-audit X-12): only the changed lines of a diff with `context` unchanged lines around each
+ * change; every longer run of unchanged lines becomes one gap that says how many lines it holds.
+ */
+export function withContext(lines: readonly DiffLine[], context = 2): (DiffLine | DiffGap)[] {
+  const keep = lines.map(() => false);
+  lines.forEach((line, i) => {
+    if (line.op === " ") return;
+    for (let k = Math.max(0, i - context); k <= Math.min(lines.length - 1, i + context); k++)
+      keep[k] = true;
+  });
+  const out: (DiffLine | DiffGap)[] = [];
+  let gap = 0;
+  lines.forEach((line, i) => {
+    if (keep[i] === true) {
+      if (gap > 0) out.push({ gap });
+      gap = 0;
+      out.push(line);
+    } else gap++;
+  });
+  if (gap > 0) out.push({ gap });
+  return out;
+}
+
 export interface Draft {
   kind: string;
   slug: string;
@@ -258,4 +287,9 @@ export function sideBySide(before: string, after: string): SideRow[] {
   }
   flush();
   return rows;
+}
+
+/** The Memory tab's review count (P19.04): held writes plus notes unconfirmed, changed or stale. */
+export function toReview(overview: { usage: { to_review: number } } | undefined): number {
+  return overview?.usage.to_review ?? 0;
 }

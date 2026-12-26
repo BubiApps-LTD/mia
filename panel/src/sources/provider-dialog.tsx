@@ -58,6 +58,15 @@ import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { connectedOf, isProviderId, LEVEL_TEXT } from "@/sources/shared";
 import { TEXTAREA_CLASS } from "@/theme/controls";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 /** `connected`: the short-lived inline result of a key source that needs no Assign (P11.17). */
 type Step = "connect" | "assign" | "connected" | "done";
@@ -324,7 +333,7 @@ function Guide({ card }: { card: SourceCard }) {
           </span>
           {card.setup_minutes === null ? null : (
             <span className="text-xs font-normal text-muted-foreground">
-              About {String(card.setup_minutes)} min
+              About {String(card.setup_minutes)} min to set up
             </span>
           )}
         </button>
@@ -1345,35 +1354,35 @@ function ConnectionChecks({
           {pages.total === 0 ? (
             <NoMatches query={pages.query} />
           ) : (
-            <table className="w-full table-fixed text-left text-sm" aria-describedby={captionId}>
-              <caption id={captionId} className="sr-only">
+            <Table className="w-full table-fixed text-left text-sm" aria-describedby={captionId}>
+              <TableCaption id={captionId} className="sr-only">
                 What the {card.display_name} credential sees
-              </caption>
-              <thead>
-                <tr className="border-b border-border">
-                  <th scope="col" className="py-2">
+              </TableCaption>
+              <TableHeader>
+                <TableRow className="border-b border-border">
+                  <TableHead scope="col" className="py-2 whitespace-normal">
                     Name
-                  </th>
-                  <th scope="col" className="w-48 py-2 pl-4">
+                  </TableHead>
+                  <TableHead scope="col" className="w-48 py-2 pl-4 whitespace-normal">
                     Project
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {pages.items.map((part) => {
                   const name = part.name ?? part.label;
                   return (
-                    <tr
+                    <TableRow
                       key={`${part.selector_type}/${part.selector_value}`}
                       className="border-b border-border align-middle"
                     >
-                      <td className="py-2 pr-2">
+                      <TableCell className="py-2 pr-2 whitespace-normal">
                         <span className="block break-words">{name}</span>
                         <span className="block text-xs text-muted-foreground" data-part-detail="">
                           {partDetail(card.source, part)}
                         </span>
-                      </td>
-                      <td className="py-2 pl-4">
+                      </TableCell>
+                      <TableCell className="py-2 pl-4 whitespace-normal">
                         {part.project_id === projectId ? (
                           "This project"
                         ) : part.project_id !== null ? (
@@ -1388,12 +1397,12 @@ function ConnectionChecks({
                             Add to {projectName}
                           </Button>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
           <ListPager pages={pages} label={`Pages of what ${card.display_name} shows`} />
         </div>

@@ -27,7 +27,7 @@ Connect it on the AppLovin MAX card of the project's **Sources** tab (or the set
 1. In the AppLovin dashboard open Account → Keys and copy the Report Key. ([open](https://dash.applovin.com/o/account#keys))
 2. Enter the Report Key here (and a name for the account when you connect more than one) and save.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [AppLovin docs: Revenue Reporting API](https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/)
 - [AppLovin docs: User-Level Ad Revenue API](https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/)

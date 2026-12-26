@@ -17,6 +17,7 @@ Only MCP presentation is normalized: the structured provenance (the panel shows 
 ``ReadService`` on the published generation (T-01), so a difference here is a bug in the service.
 """
 
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,14 +30,16 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from sqlalchemy import insert
 
 from mia.app import create_app
+from mia.demo.identity import ADS_PROJECT_ID
 from mia.mcp.reader import Caller
 from mia.panel_api.data import CatalogTable, ColumnInfo, StreamFreshness, TableDetail
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.setup import load_demo
 from mia.state.schema import gaps
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = ADS_PROJECT_ID
 READ_ALL = Caller("tok-read", ("read",), None)
 """An agent token for every project, as the panel's admin reads (``mia.panel_api.data.PANEL_CALLER``)."""
 SCOPES = ("portfolio", PUZZLE)
@@ -52,7 +55,12 @@ NUMBERS_SQL = "SELECT * FROM core.ad_perf_campaign_country_daily ORDER BY ALL LI
 @pytest.fixture
 def demo(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine = client.app.state.state_engine  # type: ignore[attr-defined]
         load_demo(data_dir, engine)
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -167,7 +175,7 @@ async def test_panel_data_routes_and_mcp_tools_agree(demo: TestClient) -> None:
             "/api/data/tables/core.ad_campaigns/preview", params={"project": project, "limit": 1000}
         ).json()
         assert preview["truncated"] is False
-        columns, rows = await _rows(demo, project, "SELECT * FROM core.ad_campaigns LIMIT 1001")
+        columns, rows = await _rows(demo, project, "SELECT * FROM core.ad_campaigns LIMIT 1000")
         assert preview["columns"] == columns
         assert sorted(map(repr, preview["rows"])) == sorted(map(repr, rows))
         assert preview["row_count"] == len(rows) > 0
@@ -226,3 +234,26 @@ async def test_panel_data_routes_and_mcp_tools_agree(demo: TestClient) -> None:
         assert ("google_ads", "campaign_country_daily") in sources, project
     portfolio = demo.get("/api/data/freshness").json()
     assert {g["source"] for g in portfolio["gaps"]} == {"google_ads", "appsflyer"}
+
+
+async def test_table_detail_caveats_match_the_provenance_count(demo: TestClient) -> None:
+    """P24.91: catalog_describe and the Data explorer list every caveat the provenance line counts (U-03)."""
+    table = "core.revenue_events"
+    detail = demo.get(f"/api/data/tables/{table}").json()
+    described = await _tool(demo, "catalog_describe", {"table": table})
+    counted = re.search(r", (\d+) caveats?(?:;|$)", detail["provenance"])
+    assert counted is not None, detail["provenance"]
+    n = int(counted.group(1))
+    assert len(detail["caveats"]) == len(described["caveats"]) == n
+    assert detail["caveats"] == described["caveats"]
+    origins = [c["origin"] for c in described["caveats"]]
+    assert set(origins) <= {"catalog", "source", "generated"}
+    # the generated scan-coverage line is counted by the provenance, so it is listed too
+    assert "generated" in origins
+    # the catalog notes are still there, in the provenance's order, and pitfalls keep their old shape
+    assert [c["text"] for c in described["caveats"] if c["origin"] == "catalog"] == described["pitfalls"]
+    assert len(described["pitfalls"]) < n
+    # the structured provenance of a query on the same table lists the same texts in the same order
+    sql = "SELECT * FROM core.revenue_events LIMIT 1"
+    page = await _tool(demo, "sql_query", {"project": "portfolio", "sql": sql})
+    assert [c["text"] for c in page["provenance"]["caveats"]] == [c["text"] for c in described["caveats"]]

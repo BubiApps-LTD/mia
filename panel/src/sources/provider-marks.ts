@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import MARK_FILES from "virtual:source-mark-files";
+
+import FLAG from "./source-marks.json";
+
 /**
- * Provider marks (P13.03, ADR-0035): one entry per provider, the 17 sources plus GitHub, keyed by
- * the connector id. Each mark is a bundled local SVG in `./marks/` (nothing is loaded from a vendor
- * host at run time, U-05), taken by the source rule in this order; the first tier that yields a
- * vector file wins:
- *   1. the official vendor file from its brand, press or logo page, as delivered;
- *   2. the Simple Icons 16.36.0 path (CC0 path data; the trademark stays the owner's);
- *   3. the SVG the vendor serves on its own website (site header logo or SVG favicon);
- *   4. a monogram tile with the `reason` no tier yielded a vector file.
- * No mark is traced from a raster, redrawn or invented. Every mark sits on the same theme-neutral
- * `--mark-tile` (white in both themes, V-27): `tone: "mono"` marks are drawn in the `--mark-ink` token
- * (exactly black: AppLovin forbids recolouring, AppsFlyer allows black or white only); `tone: "colour"`
- * marks stay unchanged.
- * Each entry is listed in `panel/NOTICE`. Swapping a provider to a monogram (M08) is a data change.
+ * Source marks (P23.03, ADR-0057; amends ADR-0035): one entry per provider, the 17 sources plus GitHub,
+ * keyed by the connector id. Each source is either the vendor's own file, bundled locally in `./marks/`
+ * (nothing is loaded from a vendor host at run time, U-05) and kept byte for byte as delivered, in its
+ * official colours and static, or a text tile in the same tile shape. The source order:
+ *   1. the vendor's own file from its brand, press or logo page, as delivered;
+ *   2. the SVG the vendor serves on its own domain, as served;
+ *   3. otherwise a text tile with the `reason`.
+ * Third-party redraws (Simple Icons) and recolouring (the former `--mark-ink` mask) are gone. Apple
+ * licenses no logo for this use, so App Store Connect and Apple Ads are always text tiles. A vendor with
+ * a black and a white file shows the black one on the theme-neutral tile.
+ *
+ * One flag, `docs/assets/brand/source-marks.json` (copied byte for byte to `./source-marks.json`, held
+ * by site:check), switches every source to a text tile: `{"mode": "text"}`. In text mode `markUrl`
+ * returns nothing for every provider and the build bundles no file from `./marks/`. Each entry is
+ * listed in `panel/NOTICE`.
  */
+
+export type SourceMarksMode = "logos" | "text";
+
+/** The checked-in flag; no surface decides on its own. */
+export const SOURCE_MARKS_MODE: SourceMarksMode = FLAG.mode === "text" ? "text" : "logos";
 
 export type ProviderId =
   | "adapty"
@@ -41,159 +52,239 @@ export interface MarkSource {
   url: string;
   /** The day it was fetched (ISO date). */
   fetched: string;
-  /** What, if anything, differs from the file as fetched. */
+  /** Where the URL was found, or which file of an archive it is. */
   note?: string;
 }
 
 export type ProviderMarkEntry =
   | {
-      kind: "mark";
+      kind: "vendor";
       name: string;
-      tier: 1 | 2 | 3;
-      tone: "mono" | "colour";
+      /** The text tile's short form, used when the flag says text. */
+      short: string;
+      /** The delivered file in `./marks/`. */
+      file: string;
+      variant: "colour" | "black" | "white";
       source: MarkSource;
-      /** The file already carries the vendor's clear space, so it fills the whole tile. */
-      clearspace?: boolean;
+      /** The file is an app icon or already carries its clear space, so it is shown at 28 px (under MIA's 32 px mark). */
+      fill?: boolean;
     }
-  | { kind: "monogram"; name: string; initials: string; reason: string };
+  | { kind: "text"; name: string; short: string; reason: string };
 
-const FETCHED = "2026-11-05";
-const SI_PACKAGE = "https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz";
-const SI = (slug: string): MarkSource => ({
-  url: SI_PACKAGE,
-  fetched: FETCHED,
-  note: `package/icons/${slug}.svg (CC0-1.0)`,
-});
+const NOV = "2026-11-05";
+const DEC = "2026-12-23";
+const GSTATIC = "https://www.gstatic.com/images/branding/productlogos";
+const APPLE = "Apple permits no use of its logos or icons without an express written licence";
 
 export const PROVIDER_MARKS: Readonly<Record<ProviderId, ProviderMarkEntry>> = {
   revenuecat: {
-    // V-11 (P13.23): the full-colour app icon fills the tile; the bare logomark read as a cramped "RC"
-    kind: "mark",
+    kind: "vendor",
     name: "RevenueCat",
-    tier: 1,
-    tone: "colour",
-    clearspace: true,
+    short: "RC",
+    file: "revenuecat.svg",
+    variant: "black",
     source: {
-      url: "https://cdn.sanity.io/images/c3qnx9b0/production/1ac3957bc41a9933193b1fd1adc3f86023be8b89-512x512.svg",
-      fetched: FETCHED,
-      note: "full-colour app icon from https://www.revenuecat.com/press-kit",
+      url: "https://cdn.sanity.io/images/c3qnx9b0/production/2275814dc065bb66e1d284397eb50b6147ab8c74-512x512.svg",
+      fetched: DEC,
+      note: "the black logomark of https://www.revenuecat.com/press-kit",
     },
   },
   applovin_max: {
-    kind: "mark",
+    kind: "vendor",
     name: "AppLovin MAX",
-    tier: 1,
-    tone: "mono",
-    clearspace: true,
+    short: "AL",
+    file: "applovin_max.svg",
+    variant: "black",
+    fill: true,
     source: {
       url: "https://storage.googleapis.com/applovin_assets_us/libraries/logos/company/AppLovin%20Logos.zip",
-      fetched: FETCHED,
+      fetched: NOV,
       note: "Mark/SVG/mark-applovin-light-bg-clearspace-half-width.svg from https://www.applovin.com/en/brand",
     },
   },
   appsflyer: {
-    kind: "mark",
+    kind: "vendor",
     name: "AppsFlyer",
-    tier: 1,
-    tone: "mono",
+    short: "AF",
+    file: "appsflyer.svg",
+    variant: "black",
     source: {
       url: "https://drive.google.com/uc?export=download&id=1mcaijOPnUwaX9bW9d_B1yy91pDnzDbAK",
-      fetched: FETCHED,
+      fetched: NOV,
       note: "Buttefly symbol_black.svg from the press kit linked by the AppsFlyer newsroom",
     },
   },
   github: {
-    kind: "mark",
+    kind: "vendor",
     name: "GitHub",
-    tier: 1,
-    tone: "mono",
+    short: "GH",
+    file: "github.svg",
+    variant: "black",
     source: {
       url: "https://brand.github.com/GitHub_Logos.zip",
-      fetched: FETCHED,
+      fetched: NOV,
       note: "SVG/GitHub_Invertocat_Black.svg from https://github.com/logos",
     },
   },
   google_play: {
-    kind: "mark",
+    kind: "vendor",
     name: "Google Play",
-    tier: 2,
-    tone: "mono",
-    source: SI("googleplay"),
-  },
-  ga4: {
-    kind: "mark",
-    name: "GA4 (Firebase Analytics)",
-    tier: 2,
-    tone: "mono",
-    source: SI("googleanalytics"),
-  },
-  bigquery_bridge: {
-    kind: "mark",
-    name: "Firebase raw events (BigQuery)",
-    tier: 2,
-    tone: "mono",
-    source: SI("googlebigquery"),
-  },
-  admob: { kind: "mark", name: "AdMob", tier: 2, tone: "mono", source: SI("googleadmob") },
-  google_ads: { kind: "mark", name: "Google Ads", tier: 2, tone: "mono", source: SI("googleads") },
-  meta_ads: { kind: "mark", name: "Meta Ads", tier: 2, tone: "mono", source: SI("meta") },
-  tiktok_ads: { kind: "mark", name: "TikTok Ads", tier: 2, tone: "mono", source: SI("tiktok") },
-  app_store_connect: {
-    kind: "mark",
-    name: "App Store Connect",
-    tier: 2,
-    tone: "mono",
-    source: SI("appstore"),
-  },
-  apple_ads: { kind: "mark", name: "Apple Ads", tier: 2, tone: "mono", source: SI("apple") },
-  adapty: {
-    kind: "mark",
-    name: "Adapty",
-    tier: 3,
-    tone: "colour",
-    source: { url: "https://adapty.io/img/favicon/favicon.svg", fetched: FETCHED },
-  },
-  superwall: {
-    kind: "mark",
-    name: "Superwall",
-    tier: 3,
-    tone: "colour",
-    source: { url: "https://superwall.com/favicon.svg", fetched: FETCHED },
-  },
-  ecb_fx: {
-    kind: "mark",
-    name: "ECB exchange rates",
-    tier: 3,
-    tone: "colour",
-    source: { url: "https://www.ecb.europa.eu/shared/img/logo/logo_only.svg", fetched: FETCHED },
-  },
-  tenjin: {
-    kind: "mark",
-    name: "Tenjin",
-    tier: 3,
-    tone: "colour",
+    short: "GP",
+    file: "google_play.svg",
+    variant: "colour",
     source: {
-      url: "https://tenjin.com/",
-      fetched: FETCHED,
-      note: "the inline site header logo; xmlns added and the viewBox cut to the symbol (0 0 28 28), paths unchanged",
+      url: `${GSTATIC}/play_prism/v9/192px.svg`,
+      fetched: DEC,
+      note: "the Google Play icon Google serves on its own product-logo path",
     },
   },
-  adjust: {
-    kind: "monogram",
-    name: "Adjust",
-    initials: "AD",
-    reason:
-      "no tier yielded a vector file: Simple Icons 16.36.0 has no Adjust icon, and adjust.com answered 403 or 429 to its brand, press, home page and favicon URLs on 2026-11-05",
+  ga4: {
+    kind: "vendor",
+    name: "GA4 (Firebase Analytics)",
+    short: "G4",
+    file: "ga4.svg",
+    variant: "colour",
+    source: {
+      url: `${GSTATIC}/google_analytics/v6/192px.svg`,
+      fetched: DEC,
+      note: "served by Google and shown on https://ads.google.com/home/",
+    },
   },
+  bigquery_bridge: {
+    kind: "vendor",
+    name: "Firebase raw events (BigQuery)",
+    short: "BQ",
+    file: "bigquery_bridge.svg",
+    variant: "colour",
+    source: {
+      url: "https://services.google.com/fh/files/misc/core-products-icons.zip",
+      fetched: DEC,
+      note: "Unique Icons/BigQuery/SVG/BigQuery-512-color.svg from https://cloud.google.com/icons",
+    },
+  },
+  admob: {
+    kind: "vendor",
+    name: "AdMob",
+    short: "AM",
+    file: "admob.svg",
+    variant: "colour",
+    source: {
+      url: `${GSTATIC}/admob/v5/192px.svg`,
+      fetched: DEC,
+      note: "the AdMob icon Google serves on its own product-logo path",
+    },
+  },
+  google_ads: {
+    kind: "vendor",
+    name: "Google Ads",
+    short: "GA",
+    file: "google_ads.svg",
+    variant: "colour",
+    source: {
+      url: `${GSTATIC}/ads/v5/192px.svg`,
+      fetched: DEC,
+      note: "served by Google and shown on https://ads.google.com/home/",
+    },
+  },
+  meta_ads: {
+    kind: "vendor",
+    name: "Meta Ads",
+    short: "MA",
+    file: "meta_ads.svg",
+    variant: "colour",
+    source: {
+      url: "https://static.xx.fbcdn.net/rsrc.php/yO/r/8S6ZPxM3N1I.svg",
+      fetched: DEC,
+      note: "the Meta symbol served on https://www.meta.com/brand/resources/meta/company-brand/",
+    },
+  },
+  tiktok_ads: {
+    kind: "vendor",
+    name: "TikTok Ads",
+    short: "TT",
+    file: "tiktok_ads.png",
+    variant: "colour",
+    fill: true,
+    source: {
+      url: "https://sf16-va.tiktokcdn.com/obj/eden-va2/uvzhqeh7nuhd/tt4d/logo-pack.zip",
+      fetched: DEC,
+      note: "TikTok Logo Pack/TikTok – Icons/TikTok_Icon_Black_Square.png from https://developers.tiktok.com/doc/getting-started-design-guidelines; the pack has the icon as .ai and PNG only",
+    },
+  },
+  superwall: {
+    kind: "vendor",
+    name: "Superwall",
+    short: "SW",
+    file: "superwall.svg",
+    variant: "colour",
+    fill: true,
+    source: {
+      url: "https://superwall.com/brand/assets/superwall-icon.svg",
+      fetched: DEC,
+      note: "the icon of https://superwall.com/brand, for listings of tools that work with Superwall",
+    },
+  },
+  adapty: {
+    kind: "vendor",
+    name: "Adapty",
+    short: "AP",
+    file: "adapty.svg",
+    variant: "colour",
+    source: {
+      url: "https://adapty.io/img/favicon/favicon.svg",
+      fetched: NOV,
+      note: "the SVG favicon; adapty.io has no brand or press page (404); unchanged when re-fetched on 2026-12-23",
+    },
+  },
+  ecb_fx: {
+    kind: "vendor",
+    name: "ECB exchange rates",
+    short: "€",
+    file: "ecb_fx.svg",
+    variant: "colour",
+    source: {
+      url: "https://www.ecb.europa.eu/shared/img/logo/logo_only.svg",
+      fetched: NOV,
+      note: "the site header logo, unchanged when re-fetched on 2026-12-23",
+    },
+  },
+  tenjin: {
+    kind: "text",
+    name: "Tenjin",
+    short: "TJ",
+    reason:
+      "no file to use as delivered: tenjin.com has no brand or press page (404 on 2026-12-23) and serves its logo only inline in the page header and as an .ico favicon",
+  },
+  adjust: {
+    kind: "text",
+    name: "Adjust",
+    short: "AD",
+    reason:
+      "no file found: adjust.com answered 403 or 429 to its brand, press, home page and favicon URLs on 2026-11-05 and again on 2026-12-23",
+  },
+  app_store_connect: { kind: "text", name: "App Store Connect", short: "AS", reason: APPLE },
+  apple_ads: { kind: "text", name: "Apple Ads", short: "AA", reason: APPLE },
 };
 
-const FILES = import.meta.glob<string>("./marks/*.svg", {
-  query: "?url",
-  import: "default",
-  eager: true,
-});
+// The build's file set follows the same flag (vite.config.ts): in text mode it holds no vendor file.
+const FILES: Readonly<Record<string, string>> = SOURCE_MARKS_MODE === "logos" ? MARK_FILES : {};
 
-/** The bundled file of a provider's mark, or undefined for a monogram. */
+export type ResolvedMark =
+  | { kind: "vendor"; name: string; url: string; fill: boolean }
+  | { kind: "text"; name: string; short: string };
+
+/** What a provider shows under the flag: its vendor file, or a text tile. */
+export function resolveMark(provider: ProviderId): ResolvedMark {
+  const entry = PROVIDER_MARKS[provider];
+  const url = entry.kind === "vendor" ? FILES[entry.file] : undefined;
+  if (entry.kind === "vendor" && url !== undefined) {
+    return { kind: "vendor", name: entry.name, url, fill: entry.fill === true };
+  }
+  return { kind: "text", name: entry.name, short: entry.short };
+}
+
+/** The bundled file of a provider's mark, or undefined for a text tile. */
 export function markUrl(provider: ProviderId): string | undefined {
-  return FILES[`./marks/${provider}.svg`];
+  const mark = resolveMark(provider);
+  return mark.kind === "vendor" ? mark.url : undefined;
 }

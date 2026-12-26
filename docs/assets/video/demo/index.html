@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Built by python3 infra/scripts/video.py from docs/assets/recordings/REC-*.json and the README stills; do not edit by hand. -->
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=1920, height=1080"><title>MIA: the product film (P25.07)</title>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0b1220}
+#root{position:relative;width:1920px;height:1080px;overflow:hidden;background:#0b1220;font-family:'Inter', sans-serif;color:#f6f5f0}
+.scene{position:absolute;inset:0}
+.win{position:absolute;left:160px;top:70px;width:1600px;height:760px;background:#18233a;border:2px solid #283450;border-radius:18px;overflow:hidden}
+.bar{position:absolute;left:0;right:0;top:0;height:64px;border-bottom:2px solid #283450;display:flex;align-items:center;justify-content:space-between;padding:0 32px;font-size:26px;color:#97a2b4}
+.bar b{color:#f6f5f0;font-weight:700}
+.body{position:absolute;left:40px;top:96px;width:1520px}
+.view{position:absolute;left:0;right:0;top:66px;bottom:0;overflow:hidden}
+.ln{margin:0 0 16px;font-size:30px;line-height:1.3}
+.ln.prompt{font-weight:700}
+.ln.tool{font-family:'JetBrains Mono', monospace;font-size:26px;color:#d2aa55}
+.ln.human{font-size:28px;color:#dcd9cf;font-style:italic}
+.ln.answer{color:#f6f5f0}
+.ln.card{font-size:30px;margin:0 0 12px}
+.cap{position:absolute;left:192px;width:1536px;top:868px;text-align:center;font-size:44px;font-weight:700;line-height:1.25;color:#f6f5f0}
+.note{position:absolute;left:192px;width:1536px;text-align:center;font-size:30px;color:#97a2b4}
+.caveat{display:block;margin-top:6px;font-weight:400;color:#97a2b4}
+.plate{position:absolute;left:50%;top:300px;width:480px;margin-left:-240px}
+.still{position:absolute;left:320px;top:40px;width:1280px;height:800px;overflow:hidden;border-radius:14px;border:2px solid #283450}
+.still img{position:absolute;left:0;top:0;width:1280px;height:800px}
+.side{position:absolute;left:1180px;top:420px;width:660px;padding:24px 28px;background:#18233a;border:2px solid #d2aa55;border-radius:14px}
+.map{position:absolute;left:300px;top:24px;height:820px;width:auto}
+.ask{position:absolute;left:760px;top:300px;width:920px;font-size:44px;font-weight:700;line-height:1.3}
+.url{position:absolute;left:192px;width:1536px;top:560px;text-align:center;font-family:'JetBrains Mono', monospace;font-size:44px;color:#d2aa55}
+</style></head>
+<body><div id="root" data-composition-id="main" data-start="0" data-duration="80" data-width="1920" data-height="1080" data-fps="30" data-marks-mode="logos">
+<div id="open" class="clip scene" data-start="0" data-duration="6" data-track-index="1" data-track-kind="graphics"><img id="open-plate" class="plate" src="assets/mia-logo-dark.svg" alt="MIA"><p id="open-note" class="note" style="top:560px">Recorded on MIA&#x27;s demo data: three fictional apps.</p></div>
+<div id="sources" class="clip scene" data-start="6" data-duration="7" data-track-index="1" data-track-kind="graphics"><img id="sources-map" class="map" data-marks="logos" src="assets/sources-dark.svg" alt="Sources MIA reads"><p id="sources-ask" class="ask" data-source="REC-2">walk me through the evidence: revenue, installs, trials, the store release, analytics and the code.</p></div>
+<div id="setup" class="clip scene" data-start="13" data-duration="12" data-track-index="1" data-track-kind="graphics"><div id="setup-in"><div class="win"><div class="bar"><span><b>Claude Code 2.1.354</b> · MIA over MCP</span><span data-span="74">Real time 74 s, shown in 12 s</span></div><div class="view"><div id="setup-body" class="body"><p id="setup-l0" class="ln prompt" data-source="REC-0">Set up MIA with the demo data, with the demo window pinned to end on 2026-09-30.</p><p id="setup-l1" class="ln tool" data-source="REC-0">setup_step step: &quot;mode&quot;, mode: &quot;demo&quot;, end: &quot;2026-09-30&quot;</p><p id="setup-l2" class="ln tool" data-source="REC-0">setup_admin_link</p><p id="setup-l3" class="ln human" data-source="REC-0">opened MIA&#x27;s setup page: set the password, saved the key backup, allowed this agent</p><p id="setup-l4" class="ln tool" data-source="REC-0">setup_status</p><p id="setup-l5" class="ln answer" data-source="REC-0">The demo load is running, and MIA shows nothing left for you to do on its page.</p></div></div></div></div></div>
+<div id="question" class="clip scene" data-start="25" data-duration="24" data-track-index="1" data-track-kind="graphics"><div id="question-in"><div class="win"><div class="bar"><span><b>Claude Code 2.1.354</b> · MIA over MCP</span><span data-span="76">Real time 76 s, shown in 24 s</span></div><div class="view"><div id="question-body" class="body"><p id="question-l0" class="ln prompt" data-source="REC-2">Why is Saffron Ladder earning less than my other apps? Compare July with September 2026 and walk me through the evidence: revenue, installs, trials, the store release, analytics and the code.</p><p id="question-l1" class="ln tool" data-source="REC-2">project_resolve text: &quot;Saffron Ladder&quot;</p><p id="question-l2" class="ln tool" data-source="REC-2">project_overview project: &quot;prj-saffron-ladder&quot;</p><p id="question-l3" class="ln tool" data-source="REC-2">sql_query project: &quot;portfolio&quot;, sql: &quot;WITH fx AS (SELECT source…</p><p id="question-l4" class="ln answer" data-source="REC-2">Saffron runs at ~€4.2k/month vs €10–12k for the other two, and fell 21% Jul→Sep.</p><p id="question-l5" class="ln tool" data-source="REC-2">sql_query project: &quot;portfolio&quot;, sql: &quot;SELECT project_id, source…</p><p id="question-l6" class="ln answer" data-source="REC-2">The break is Android-only: Play installs are flat (2,015 → 2,169) but Play trial starts fell 141 → 44.</p><p id="question-l7" class="ln tool" data-source="REC-2">sql_query project: &quot;prj-saffron-ladder&quot;, sql: &quot;SELECT source, p…</p><p id="question-l8" class="ln tool" data-source="REC-2">repo_log project: &quot;prj-saffron-ladder&quot;, repo: &quot;demo-studio/saff…</p><p id="question-l9" class="ln answer" data-source="REC-2">Prime suspect: commit 3c5d1e40 &quot;paywall: preselect the annual trial plan (#212)&quot;, shipped in 4.12.0.</p><p id="question-l10" class="ln tool" data-source="REC-2">repo_read project: &quot;prj-saffron-ladder&quot;, repo: &quot;demo-studio/saf…</p></div></div></div></div></div>
+<div id="answer" class="clip scene" data-start="49" data-duration="8" data-track-index="1" data-track-kind="graphics"><div id="answer-in"><div class="win"><div class="bar"><span><b>Claude Code 2.1.354</b> · MIA over MCP</span><span data-span="">Agent session</span></div><div class="view"><div id="answer-body" class="body"><p id="answer-l0" class="ln answer" data-source="REC-2">Saffron Ladder has two problems, and the second one is a bug you can fix.</p><p id="answer-l1" class="ln answer" data-source="REC-2">Since mid-August, Android users can&#x27;t start the free trial. Release 4.12.0 broke the trial button on Android. That accounts for about 92% of Saffron&#x27;s drop from July to September.</p></div></div></div></div></div>
+<div id="memory" class="clip scene" data-start="57" data-duration="8" data-track-index="1" data-track-kind="graphics"><div class="still"><img id="memory-img" src="assets/panel-memory-dark.png" alt=""></div></div>
+<div id="approval" class="clip scene" data-start="65" data-duration="8" data-track-index="1" data-track-kind="graphics"><div class="still"><img id="approval-img" src="assets/panel-approvals-dark.png" alt=""></div><div id="approval-side" class="side"><p id="approval-c0" class="ln card" data-source="REC-4">tiktok_ads: set_status campaign/1675261267476625535</p><p id="approval-c1" class="ln card" data-source="REC-4">status: ENABLE → DISABLE</p><p id="approval-c2" class="ln card" data-source="REC-4">Approve (password asked again)</p><p id="approval-c3" class="ln card" data-source="REC-4">Approved · applied</p></div></div>
+<div id="end" class="clip scene" data-start="73" data-duration="7" data-track-index="1" data-track-kind="graphics"><img id="end-plate" class="plate" src="assets/mia-logo-dark.svg" alt="MIA" style="top:200px"><p id="end-url" class="url">github.com/BubiApps-LTD/mia</p><p id="end-trust" class="note" style="top:680px">Self-hosted · Open source (AGPL-3.0) · No telemetry · Any MCP client</p></div>
+<div id="open-cap0" class="clip" data-start="0.60" data-duration="5.40" data-track-index="9" data-caption="REC-2"><p id="open-cap0-t" class="cap">Release 4.12.0 broke the trial button on Android.</p></div>
+<div id="sources-cap0" class="clip" data-start="6.30" data-duration="6.70" data-track-index="9" data-caption="REC-2"><p id="sources-cap0-t" class="cap">Why is Saffron Ladder earning less than my other apps?</p></div>
+<div id="setup-cap0" class="clip" data-start="17.20" data-duration="7.80" data-track-index="9" data-caption="REC-0"><p id="setup-cap0-t" class="cap">opened MIA&#x27;s setup page: set the password, saved the key backup, allowed this agent</p></div>
+<div id="question-cap0" class="clip" data-start="25.30" data-duration="13.60" data-track-index="9" data-caption="REC-2"><p id="question-cap0-t" class="cap">Why is Saffron Ladder earning less than my other apps?</p></div>
+<div id="question-cap1" class="clip" data-start="38.90" data-duration="6.80" data-track-index="9" data-caption="REC-2"><p id="question-cap1-t" class="cap">The break is Android-only: Play installs are flat (2,015 → 2,169) but Play trial starts fell 141 → 44.</p></div>
+<div id="question-cap2" class="clip" data-start="45.70" data-duration="3.30" data-track-index="9" data-caption="REC-2"><p id="question-cap2-t" class="cap">Prime suspect: commit 3c5d1e40 &quot;paywall: preselect the annual trial plan (#212)&quot;, shipped in 4.12.0.</p></div>
+<div id="answer-cap0" class="clip" data-start="52.00" data-duration="5.00" data-track-index="9" data-caption="REC-2"><p id="answer-cap0-t" class="cap">Since mid-August, Android users can&#x27;t start the free trial.</p></div>
+<div id="memory-cap0" class="clip" data-start="57.40" data-duration="3.80" data-track-index="9" data-caption="REC-3"><p id="memory-cap0-t" class="cap">approved the decision note on MIA&#x27;s Memory page</p></div>
+<div id="memory-cap1" class="clip" data-start="61.20" data-duration="3.80" data-track-index="9" data-caption="REC-3"><p id="memory-cap1-t" class="cap">Pause both Android campaigns this week and leave the three iOS campaigns as they are.</p></div>
+<div id="approval-cap0" class="clip" data-start="65.40" data-duration="7.60" data-track-index="9" data-caption="REC-4"><p id="approval-cap0-t" class="cap">opened MIA&#x27;s review page and approved with the password again</p></div>
+</div>
+<script>
+const tl = gsap.timeline({ paused: true });
+tl.fromTo("#open-plate",{opacity:0,y:24},{opacity:1,y:0,duration:0.4,ease:"power2.out"},0.10);
+tl.fromTo("#open-note",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},0.40);
+tl.fromTo("#sources-ask",{opacity:0,y:16},{opacity:1,y:0,duration:0.3,ease:"power2.out"},6.40);
+tl.fromTo("#setup-l0",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},13.40);
+tl.fromTo("#setup-l1",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},15.48);
+tl.fromTo("#setup-l2",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},17.56);
+tl.fromTo("#setup-l3",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},19.64);
+tl.fromTo("#setup-l4",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},21.72);
+tl.fromTo("#setup-l5",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},23.80);
+tl.fromTo("#question-l0",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},25.40);
+tl.fromTo("#question-l1",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},27.64);
+tl.fromTo("#question-l2",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},29.88);
+tl.fromTo("#question-l3",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},32.12);
+tl.fromTo("#question-l4",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},34.36);
+tl.fromTo("#question-l5",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},36.60);
+tl.fromTo("#question-l6",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},38.84);
+tl.fromTo("#question-l7",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},41.08);
+tl.fromTo("#question-l8",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},43.32);
+tl.fromTo("#question-l9",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},45.56);
+tl.fromTo("#question-l10",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out"},47.80);
+tl.to("#question-body",{y:-21,duration:0.4,ease:"power2.out"},45.51);
+tl.to("#question-body",{y:-71,duration:0.4,ease:"power2.out"},47.75);
+tl.fromTo("#answer-l0",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},49.40);
+tl.fromTo("#answer-l1",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},51.90);
+tl.fromTo("#memory-img",{scale:1},{scale:1.18,duration:7.5,ease:"none",transformOrigin:"30% 30%"},57.00);
+tl.fromTo("#approval-img",{scale:1},{scale:1.18,duration:7.5,ease:"none",transformOrigin:"30% 30%"},65.00);
+tl.fromTo("#approval-c0",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},66.00);
+tl.fromTo("#approval-c1",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},67.10);
+tl.fromTo("#approval-c2",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},68.20);
+tl.fromTo("#approval-c3",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},69.30);
+tl.fromTo("#end-plate",{opacity:0,y:24},{opacity:1,y:0,duration:0.5,ease:"power2.out"},73.10);
+tl.fromTo("#end-url",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},73.80);
+tl.fromTo("#end-trust",{opacity:0},{opacity:1,duration:0.3,ease:"power2.out"},74.40);
+tl.fromTo("#open-cap0-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},0.65);
+tl.fromTo("#sources-cap0-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},6.35);
+tl.fromTo("#setup-cap0-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},17.25);
+tl.fromTo("#question-cap0-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},25.35);
+tl.fromTo("#question-cap1-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},38.95);
+tl.fromTo("#question-cap2-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},45.75);
+tl.fromTo("#answer-cap0-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},52.05);
+tl.fromTo("#memory-cap0-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},57.45);
+tl.fromTo("#memory-cap1-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},61.25);
+tl.fromTo("#approval-cap0-t",{opacity:0},{opacity:1,duration:0.24,ease:"power2.out"},65.45);
+window.__timelines["main"] = tl;
+</script>
+</body></html>

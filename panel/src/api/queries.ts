@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 
 import {
   type ActionsList,
+  type ActivityPage,
   type AuthStatus,
   type ConnectionDetail,
   type ConnectionSummary,
   type CvSchemaInfo,
+  type DoctorReport,
   type DataCatalog,
   type DataFreshness,
   type GitHubConnectionInfo,
@@ -25,8 +27,10 @@ import {
   type MemoryHistory,
   type MemoryNotes,
   type MemoryOverview,
+  type MemoryProposals,
   type MemorySearch,
   type OAuthSection,
+  type OpenRequests,
   type QueryRows,
   type SessionInfo,
   type SettingsState,
@@ -36,6 +40,13 @@ import {
   setCsrfToken,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
+import { networkRetryDelay, retryNetworkOnly } from "@/shell/reachability";
+
+/**
+ * P24.48 (GROWTH-09): the reads a page cannot show without (a project, a connection, the Data page's
+ * table, preview and freshness) retry a network rejection only; an HTTP error shows at once.
+ */
+const NETWORK_RETRY = { retry: retryNetworkOnly, retryDelay: networkRetryDelay } as const;
 
 export const AUTH_QUERY_KEY = ["auth-status"] as const;
 export const SETUP_QUERY_KEY = ["setup"] as const;
@@ -53,6 +64,7 @@ export const GITHUB_QUERY_KEY = ["github-connections"] as const;
 export const ACTIONS_QUERY_KEY = ["actions"] as const;
 export const WRITE_SETTINGS_QUERY_KEY = ["actions", "settings"] as const;
 export const SYSTEM_QUERY_KEY = ["system"] as const;
+export const SYSTEM_DOCTOR_QUERY_KEY = ["system-doctor"] as const;
 
 export function proposalQueryKey(proposalId: string) {
   return ["actions", "proposal", proposalId] as const;
@@ -102,6 +114,23 @@ export function useSystemInfo() {
   });
 }
 
+/**
+ * The installation report of the System & security page (P24.09): `mia doctor --json`, redacted, the same
+ * body the MCP tool `system_doctor` returns.
+ */
+export function useSystemDoctor() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SYSTEM_DOCTOR_QUERY_KEY,
+    queryFn: async (): Promise<DoctorReport> => {
+      const { data, error } = await client.GET("/api/system/doctor");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The installation report is not available."));
+      return data;
+    },
+  });
+}
+
 /** The setup wizard's progress; only for a signed-in browser. */
 export function useSetupState(enabled: boolean) {
   const client = useApi();
@@ -133,12 +162,19 @@ export function useProjects(enabled = true) {
 }
 
 /** One project with its apps, source bindings and the connections it may use. */
-export function useProject(projectId: string, enabled = true) {
+/** `poll`: read again on an interval (the wizard's agent progress, P24.11). */
+export interface Poll {
+  refetchInterval?: number | false;
+}
+
+export function useProject(projectId: string, enabled = true, poll: Poll = {}) {
   const client = useApi();
   return useQuery({
+    ...poll,
     queryKey: projectQueryKey(projectId),
     enabled,
-    retry: false, // a missing project is shown at once; the next mount or focus asks again
+    // P24.48: a one-off network abort is retried; a missing project (404) is shown at once
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<ProjectDetail> => {
       const { data, error } = await client.GET("/api/projects/{project_id}", {
         params: { path: { project_id: projectId } },
@@ -164,9 +200,10 @@ export function useGitHubConnections() {
 }
 
 /** The project's repositories with their role and monorepo paths (P8.01). */
-export function useProjectRepos(projectId: string, enabled = true) {
+export function useProjectRepos(projectId: string, enabled = true, poll: Poll = {}) {
   const client = useApi();
   return useQuery({
+    ...poll,
     queryKey: projectReposQueryKey(projectId),
     enabled,
     queryFn: async (): Promise<ProjectRepoInfo[]> => {
@@ -233,7 +270,83 @@ export function useMemoryHistory(projectId: string, slug: string, enabled: boole
   });
 }
 
+/** The agent writes held for the owner's review (P19.04), oldest first, each with its diff. Read again a
+ * second after every UTC midnight: the dates "Edit and approve" shows are the server's today (P19.29).
+ * After a failed read it asks again every 30 seconds, not a night later (P19.31). */
+export function useMemoryProposals(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...memoryQueryKey(projectId), "proposals"] as const,
+    refetchInterval: (query) =>
+      query.state.status === "error" ? 30_000 : 864e5 + 1000 - (Date.now() % 864e5),
+    queryFn: async (): Promise<MemoryProposals> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/memory/proposals", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The held agent writes are not available."));
+      return data;
+    },
+  });
+}
+
 /** Full-text search over the project's notes, archived included; `enabled` needs a word in `query`. */
+/** One project's held agent writes for the Approvals inbox (P24.04). */
+export interface HeldWrites {
+  projectId: string;
+  projectName: string;
+  proposals: MemoryProposals["proposals"];
+}
+
+/**
+ * The held agent writes of every project (P24.04): one `listMemoryProposals` read per project, cached under
+ * the same key as the Memory tab's review queue, so a decision in either place refreshes both. `failed`
+ * names the projects whose list could not be read; `unknown` (P24.34) says the project list itself did
+ * not load, and then `failed` holds "the project list".
+ */
+export function useHeldWrites() {
+  const client = useApi();
+  const projects = useProjects();
+  const list = projects.data ?? [];
+  const reads = useQueries({
+    queries: list.map((project) => ({
+      queryKey: [...memoryQueryKey(project.project_id), "proposals"] as const,
+      queryFn: async (): Promise<MemoryProposals> => {
+        const { data, error } = await client.GET("/api/projects/{project_id}/memory/proposals", {
+          params: { path: { project_id: project.project_id } },
+        });
+        if (data === undefined)
+          throw new Error(errorMessage(error, "The held agent writes are not available."));
+        return data;
+      },
+    })),
+  });
+  const held: HeldWrites[] = [];
+  const failed: string[] = [];
+  const failedAt: number[] = [];
+  list.forEach((project, n) => {
+    const read = reads[n];
+    if (read?.data !== undefined) {
+      held.push({
+        projectId: project.project_id,
+        projectName: project.name,
+        proposals: read.data.proposals,
+      });
+    } else if (read?.isError === true) {
+      failed.push(project.name);
+      failedAt.push(read.errorUpdatedAt);
+    }
+  });
+  // P24.34: without the project list no held read ran, so the held edits are unknown, not none
+  const unknown = projects.isError && projects.data === undefined;
+  if (unknown) {
+    failed.push("the project list");
+    failedAt.push(projects.errorUpdatedAt);
+  }
+  const loading = projects.isPending || reads.some((r) => r.isPending);
+  return { held, failed, failedAt, loading, unknown };
+}
+
 export function useMemorySearch(projectId: string, query: string) {
   const client = useApi();
   const q = query.trim();
@@ -276,11 +389,13 @@ function syncing(list: readonly Pick<ConnectionSummary, "sync">[] | undefined): 
   return list?.some((c) => c.sync.activity !== "idle") ?? false;
 }
 
-export function useConnections() {
+/** The connections; `poll` adds a steady refetch (the setup agent progress list follows the agent). */
+export function useConnections(poll: Poll = {}) {
   const client = useApi();
+  const every = poll.refetchInterval ?? false;
   return useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
-    refetchInterval: (query) => (syncing(query.state.data) ? SYNC_POLL_MS : false),
+    refetchInterval: (query) => (syncing(query.state.data) ? SYNC_POLL_MS : every),
     queryFn: async (): Promise<ConnectionSummary[]> => {
       const { data, error } = await client.GET("/api/connections");
       if (data === undefined)
@@ -296,7 +411,7 @@ export function useConnection(connectionId: string, enabled = true) {
   return useQuery({
     queryKey: connectionQueryKey(connectionId),
     enabled,
-    retry: false,
+    ...NETWORK_RETRY,
     refetchInterval: (query) =>
       syncing(query.state.data === undefined ? undefined : [query.state.data.connection])
         ? SYNC_POLL_MS
@@ -362,7 +477,7 @@ export function useDataTable(table: string | null) {
   return useQuery({
     queryKey: [...DATA_QUERY_KEY, "table", table] as const,
     enabled: table !== null,
-    retry: false,
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<TableDetail> => {
       const { data, error } = await client.GET("/api/data/tables/{table}", {
         params: { path: { table: table ?? "" } },
@@ -373,16 +488,19 @@ export function useDataTable(table: string | null) {
   });
 }
 
-/** The first rows of a table in a project or the portfolio, read through the sandbox. */
-export function useTablePreview(table: string | null, project: string) {
+/**
+ * The first `limit` rows of a table in a project or the portfolio, read through the sandbox. The limit is
+ * always sent, so the statement the page shows is the one the request ran (P20.05, J-19 a).
+ */
+export function useTablePreview(table: string | null, project: string, limit: number) {
   const client = useApi();
   return useQuery({
-    queryKey: [...DATA_QUERY_KEY, "preview", table, project] as const,
+    queryKey: [...DATA_QUERY_KEY, "preview", table, project, limit] as const,
     enabled: table !== null,
-    retry: false,
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<QueryRows> => {
       const { data, error } = await client.GET("/api/data/tables/{table}/preview", {
-        params: { path: { table: table ?? "" }, query: { project } },
+        params: { path: { table: table ?? "" }, query: { project, limit } },
       });
       if (data === undefined) throw new Error(errorMessage(error, "The preview is not available."));
       return data;
@@ -395,7 +513,7 @@ export function useDataFreshness(project: string) {
   const client = useApi();
   return useQuery({
     queryKey: [...DATA_QUERY_KEY, "freshness", project] as const,
-    retry: false,
+    ...NETWORK_RETRY,
     queryFn: async (): Promise<DataFreshness> => {
       const { data, error } = await client.GET("/api/data/freshness", {
         params: { query: { project } },
@@ -463,6 +581,79 @@ export function useMcpTab() {
   });
 }
 
+/** The Activity page's filters (P24.03): every one optional; `since`/`until` are ISO 8601 UTC times. */
+export interface ActivityFilters {
+  project?: string;
+  kind?: ActivityPage["events"][number]["kind"];
+  actor?: ActivityPage["events"][number]["actor_kind"];
+  since?: string;
+  until?: string;
+}
+
+/** The query string of the Activity filters, set values only, in a fixed order (list and export alike). */
+export function activityQuery(filters: ActivityFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const key of ["project", "kind", "actor", "since", "until"] as const) {
+    const value = filters[key];
+    if (value !== undefined && value !== "") params.set(key, value);
+  }
+  return params;
+}
+
+/**
+ * The Activity stream (`GET /api/activity`), newest first, one page per "Show older" (cursor). Home
+ * (P24.02) reads a short first page (`limit`) and, with `pollWhileEmpty`, reads it again that often (ms)
+ * while the first page is empty: it waits for the first agent call.
+ */
+export function useActivity(
+  filters: ActivityFilters,
+  options: { limit?: number; pollWhileEmpty?: number } = {},
+) {
+  const client = useApi();
+  const { limit, pollWhileEmpty } = options;
+  return useInfiniteQuery({
+    queryKey: ["activity", filters, limit ?? null] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: ActivityPage) => last.next_cursor,
+    refetchInterval: (query) =>
+      pollWhileEmpty !== undefined && query.state.data?.pages[0]?.events.length === 0
+        ? pollWhileEmpty
+        : false,
+    queryFn: async ({ pageParam }): Promise<ActivityPage> => {
+      const { data, error } = await client.GET("/api/activity", {
+        params: {
+          query: {
+            ...filters,
+            ...(limit === undefined ? {} : { limit }),
+            ...(pageParam === null ? {} : { cursor: pageParam }),
+          },
+        },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The activity is not available."));
+      return data;
+    },
+  });
+}
+
+/** How often the open requests are read again: each page lives 15 minutes (P24.10). */
+const OPEN_REQUESTS_POLL_MS = 60_000;
+
+/** The single-use key, sign-in and review pages still open (`GET /api/human-links/open`, P24.10). */
+export function useOpenRequests() {
+  const client = useApi();
+  return useQuery({
+    queryKey: ["human-links", "open"] as const,
+    refetchInterval: OPEN_REQUESTS_POLL_MS,
+    queryFn: async (): Promise<OpenRequests> => {
+      const { data, error } = await client.GET("/api/human-links/open");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The open requests are not available."));
+      return data;
+    },
+  });
+}
+
 /** The MCP tab's OAuth section: status, the DCR switch, stored clients (never a secret) and live grants. */
 export function useOAuthSection() {
   const client = useApi();
@@ -524,6 +715,39 @@ export function useActions(view: "open" | "history") {
       return data;
     },
   });
+}
+
+/**
+ * The Approvals list in pages (P24.21): the first page of 50 proposals, and each next page from the last
+ * one's `next_before`, so a proposal past the first 50 is reachable. `pending_approval` is the server's
+ * total; the proposals of every loaded page are joined in order.
+ */
+export function useActionPages(view: "open" | "history") {
+  const client = useApi();
+  const query = useInfiniteQuery({
+    queryKey: [...ACTIONS_QUERY_KEY, "pages", view] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: ActionsList) => last.next_before ?? null,
+    queryFn: async ({ pageParam }): Promise<ActionsList> => {
+      const { data, error } = await client.GET("/api/actions", {
+        params: { query: { view, ...(pageParam === null ? {} : { before: pageParam }) } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The suggested changes are not available."));
+      return data;
+    },
+  });
+  const pages = query.data?.pages;
+  const last = pages?.at(-1);
+  const data: ActionsList | undefined =
+    pages === undefined || last === undefined
+      ? undefined
+      : {
+          proposals: pages.flatMap((p) => p.proposals),
+          pending_approval: last.pending_approval,
+          next_before: last.next_before ?? null,
+        };
+  return { ...query, data };
 }
 
 /** One proposal for review: the platform diff, guardrails, rationale, evidence and audit trail. */

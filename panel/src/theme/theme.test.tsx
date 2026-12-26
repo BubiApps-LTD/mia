@@ -4,14 +4,14 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { App } from "@/app";
 import { createApiClient } from "@/api/client";
 import { createAppRouter } from "@/router";
 import { blockingFindings, expectAccessible } from "@/test/axe";
 import { contrast } from "@/test/contrast";
-import { applyTheme, THEME_STORAGE_KEY } from "@/theme/theme";
+import { applyTheme, followSystemTheme, THEME_STORAGE_KEY } from "@/theme/theme";
 
 // vitest runs from panel/ (vite root)
 const SRC = resolve(process.cwd(), "src");
@@ -69,6 +69,8 @@ const PAIRS: [string, string, number][] = [
   ["sidebar-accent-foreground", "sidebar-accent", TEXT],
   ["sidebar-accent-foreground", "sidebar", TEXT],
   ["sidebar-primary-foreground", "sidebar-primary", TEXT],
+  // P24.67: the sidebar count badge, bone on ink in both themes
+  ["sidebar", "sidebar-foreground", TEXT],
   ...["background", "card", "popover", "muted"].map((bg): [string, string, number] => [
     "input",
     bg,
@@ -141,6 +143,61 @@ function mediaStub(dark: boolean) {
   };
 }
 
+/** A media stub that answers each query on its own: the phone-width query and the dark-scheme query. */
+function phoneMedia(dark: boolean) {
+  const listeners = new Set<() => void>();
+  const scheme = {
+    matches: dark,
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+  };
+  const other = (matches: boolean) => ({
+    matches,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  });
+  window.matchMedia = vi.fn(
+    (q: string) =>
+      (q.includes("prefers-color-scheme")
+        ? scheme
+        : other(q.includes("max-width"))) as unknown as MediaQueryList,
+  );
+  return {
+    flip(next: boolean) {
+      scheme.matches = next;
+      listeners.forEach((fn) => {
+        fn();
+      });
+    },
+    listeners,
+  };
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const signedIn = createApiClient({
+  baseUrl: "http://panel.test",
+  fetch: (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = new URL(request.url).pathname;
+    if (path === "/api/auth/status") {
+      return Promise.resolve(
+        json({ setup_required: false, authenticated: true, totp_enabled: false, csrf_token: "c" }),
+      );
+    }
+    if (path === "/api/activity") return Promise.resolve(json({ events: [], next_cursor: null }));
+    if (path === "/api/setup") return Promise.resolve(json({ completed: true }));
+    if (path === "/api/projects" || path === "/api/connections") return Promise.resolve(json([]));
+    if (path === "/api/actions") return Promise.resolve(json({ actions: [] }));
+    return Promise.resolve(json({ detail: "Not Found" }, 404));
+  },
+});
+
 const client = createApiClient({
   baseUrl: "http://panel.test",
   fetch: () =>
@@ -200,15 +257,52 @@ describe("theme tokens", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("draws the filled destructive button and pill with the solid pair (R-17)", () => {
+  // P24.67 (ADR-0057): the solid pair is the destructive button's alone; a status pill is a wash
+  it("draws the filled destructive button with the solid pair and every pill as a wash (R-17)", () => {
     const controls = readFileSync(join(SRC, "theme", "controls.ts"), "utf8");
     expect(controls).toContain("bg-destructive-solid text-destructive-solid-foreground");
     const badge = readFileSync(join(SRC, "components", "ui", "badge.tsx"), "utf8");
-    expect(badge).toContain("bg-destructive-solid text-destructive-solid-foreground");
+    expect(badge).not.toContain("destructive-solid");
+    expect(badge).toContain("border-destructive/40 bg-destructive-soft text-destructive");
     // white text on the fill in both themes, never the dark theme's light red
     for (const set of Object.values(THEMES)) {
       expect(set["destructive-solid-foreground"]).toBe("oklch(1 0 0)");
     }
+  });
+
+  // P24.67 (ADR-0057): brass fills only what the owner acts on. Status, counts, selections and
+  // completed steps use neutral or status tokens; these are the only primary marks in panel/src.
+  it("solid primary marks only primary actions (ADR-0057)", () => {
+    const ALLOWED: Record<string, string[]> = {
+      // the primary button, and the checked switch track
+      "theme/controls.ts": [
+        "bg-primary",
+        "not-disabled:hover:bg-primary/90",
+        "data-[state=checked]:border-primary",
+        "data-[state=checked]:bg-primary",
+      ],
+      "components/ui/checkbox.tsx": [
+        "data-[state=checked]:border-primary",
+        "data-[state=checked]:bg-primary",
+      ],
+      // the skip link is an action
+      "routes/root.tsx": ["bg-primary"],
+      // tab underlines: the line tab, and the aria-current bottom border of the page tabs
+      "components/ui/tabs.tsx": ["after:bg-primary"],
+      "projects/project-page.tsx": ["aria-[current=page]:border-primary"],
+      "settings/settings-page.tsx": ["aria-[current=page]:border-primary"],
+    };
+    const MARK =
+      /[^\s"'`{}()]*\b(?:bg-primary|bg-sidebar-primary|border-primary|ring-primary)(?:\/\d+)?(?![\w-])/g;
+    const offenders = sourceFiles(SRC).flatMap((path) => {
+      const rel = path.slice(SRC.length + 1);
+      const allowed = ALLOWED[rel] ?? [];
+      return [...readFileSync(path, "utf8").matchAll(MARK)]
+        .map((m) => m[0])
+        .filter((mark) => !allowed.includes(mark))
+        .map((mark) => `${rel}: ${mark}`);
+    });
+    expect(offenders).toEqual([]);
   });
 
   it("defines every ADR-0035 semantic token", () => {
@@ -324,6 +418,8 @@ describe("theme choice", () => {
   it("follows the system setting until the owner picks a theme, and remembers the pick", async () => {
     const media = mediaStub(true);
     expect(applyTheme()).toBe("dark");
+    const stop = followSystemTheme();
+    onTestFinished(stop);
     await renderShell();
     // P13.22 (V-14): outside the shell the theme is a sun/moon switch, not a native select
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -341,6 +437,44 @@ describe("theme choice", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Switch to light theme" }));
     expect(document.documentElement.dataset["theme"]).toBe("light");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+  });
+
+  it("follows the system setting on a phone-width shell with the sidebar closed (P24.37)", async () => {
+    const media = phoneMedia(false);
+    applyTheme();
+    const stop = followSystemTheme();
+    try {
+      render(<App router={createAppRouter({ initialPath: "/activity" })} client={signedIn} />);
+      await screen.findByRole("heading", { level: 1, name: "Activity" });
+      // the drawer is closed: the account menu (and its theme choice) is not mounted
+      expect(screen.queryByRole("button", { name: /theme/i })).toBeNull();
+      expect(document.documentElement.dataset["theme"]).toBe("light");
+      media.flip(true);
+      expect(document.documentElement.dataset["theme"]).toBe("dark");
+      media.flip(false);
+      expect(document.documentElement.dataset["theme"]).toBe("light");
+
+      // a stored pick wins over the system setting
+      window.localStorage.setItem(THEME_STORAGE_KEY, "light");
+      media.flip(true);
+      expect(document.documentElement.dataset["theme"]).toBe("light");
+
+      // a pick made in another tab applies here too
+      window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
+      window.dispatchEvent(new StorageEvent("storage", { key: THEME_STORAGE_KEY }));
+      expect(document.documentElement.dataset["theme"]).toBe("dark");
+    } finally {
+      stop();
+    }
+    expect(media.listeners.size).toBe(0);
+  });
+
+  it("starts following the system setting once, from the entry point (P24.37)", () => {
+    const main = readFileSync(join(SRC, "main.tsx"), "utf8");
+    expect(main).toMatch(/applyTheme\(\);\s*followSystemTheme\(\);/);
+    const theme = readFileSync(join(SRC, "theme", "theme.ts"), "utf8");
+    // the hook no longer listens on its own: only followSystemTheme registers the media listener
+    expect(theme.match(/addEventListener\("change"/g)).toHaveLength(1);
   });
 
   it("restores a stored choice and ignores an unknown value", () => {

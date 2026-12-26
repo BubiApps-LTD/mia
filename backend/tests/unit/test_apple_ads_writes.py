@@ -643,3 +643,30 @@ def test_a_write_answer_is_the_platform_api_result_envelope() -> None:
     for body in bodies:
         with pytest.raises(BadResponse, match="result"):
             check_answer(Response(200, body, {}))  # type: ignore[arg-type]
+
+
+async def test_a_status_write_updates_the_serving_and_display_status(site: Site) -> None:
+    """P24.89: a status write on the fake moves the derived ``servingStatus`` and ``displayStatus`` the way
+    the seeded records hold them: PAUSED reads NOT_RUNNING / PAUSED, ENABLED reads RUNNING / RUNNING."""
+    connector = site.connector()
+    client = connector.client()
+    headers = {
+        "Authorization": await connector.tokens().bearer(client),
+        "X-AP-Context": f"adAccountId={DOCS_ACCOUNT}",
+        "Content-Type": "application/json",
+    }
+    base = "https://api.ads.apple.com/v1"
+    expected = (("PAUSED", "NOT_RUNNING", "PAUSED"), ("ENABLED", "RUNNING", "RUNNING"))
+    for kind, object_id, entity in (
+        ("campaigns", CAMPAIGN_IOS, f"campaign/{CAMPAIGN_IOS}"),
+        ("adgroups", ADGROUP_IOS, f"adgroup/{ADGROUP_IOS}"),
+    ):
+        for status, serving, display in expected:
+            content = json.dumps({"status": status}).encode()
+            url = f"{base}/{kind}/{object_id}"
+            response = await client.send_once("PUT", url, headers=headers, content=content)
+            assert response.status == 200, (kind, status)
+            obj = site.obj(kind, object_id)
+            assert (obj["status"], obj["servingStatus"], obj["displayStatus"]) == (status, serving, display)
+            fields = await site.fields(entity)
+            assert (fields["status"], fields["serving_status"]) == (status, serving)

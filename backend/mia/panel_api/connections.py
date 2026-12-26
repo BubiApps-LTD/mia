@@ -82,6 +82,7 @@ from mia.scheduler.manual import (
     request_pulls,
 )
 from mia.state import SqliteRecordStore
+from mia.state.demo import DemoConnectionError, refuse_demo_credential
 from mia.state.projects import (
     Connection,
     ProjectNotFoundError,
@@ -230,6 +231,10 @@ async def replace_credential(
     store = ProjectStore(state_engine(request))
     snapshot = store.snapshot()
     c = _connection(snapshot, connection_id)
+    try:
+        refuse_demo_credential(store.engine, connection_id)  # P22.06: a demo one runs on the demo sandbox
+    except DemoConnectionError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     spec = connector_specs(request).get(c.source)
     if spec is None:
         raise HTTPException(
@@ -242,6 +247,8 @@ async def replace_credential(
         manage_replace_credential(store.engine, vault_of(request), connection_id, values)
     except ProjectNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    except DemoConnectionError as exc:  # P22.06: marked as demo in between
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     return connection_detail(request, connection_id)
 
 

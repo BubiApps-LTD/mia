@@ -30,6 +30,8 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(buttonVariants({ variant, size }), className)}
+      // P24.01 (J-13): a disabled button also says so to assistive technology
+      aria-disabled={props.disabled === true ? true : undefined}
       {...props}
     />
   );

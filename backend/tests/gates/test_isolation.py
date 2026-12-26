@@ -22,6 +22,8 @@ from typing import Protocol
 
 import pytest
 
+from mia.demo.identity import ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID
+from tests._admin_setup import setup_code
 from tests.gates._real import real_impl
 
 
@@ -670,6 +672,95 @@ def test_audit_tools_keep_a_restricted_token_to_its_own_calls(tmp_path: Path) ->
     engine.dispose()
 
 
+def test_activity_keeps_a_restricted_token_to_its_projects_and_access_events_to_admin(tmp_path: Path) -> None:
+    """P24.03 (U-09, X-23): ``activity_list`` gives a token restricted to project A no event of project B and
+    no "project unknown" call (recorded before the audit kept projects); a ``read`` token sees no sign-in,
+    token, write-setting or human-link event and no argument of another token's call, an ``admin`` token all
+    of them.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import insert
+
+    from mia.mcp.admin_tools import ActivityToolService
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.reader import Caller, ReadError
+    from mia.mcp.tokens import TokenStore
+    from mia.state.migrations import open_state
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import human_links, mcp_calls, panel_sessions, write_setting_events
+
+    engine = open_state(tmp_path / "state.sqlite")
+    store = ProjectStore(engine)
+    store.create_project("One", project_id="p1")
+    store.create_project("Two", project_id="p2")
+    audit = AuditLog(engine)
+    t0 = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
+    for minute, (token, project, secret) in enumerate(
+        (("tok-a", "p1", "SELECT a_only"), ("tok-b", "p2", "SELECT b_only"), ("tok-c", "p1", "SELECT c_only"))
+    ):
+        audit.record(
+            tool="sql_query",
+            arguments={"project": project, "sql": secret},
+            token_id=token,
+            duration_ms=1,
+            called_at=t0 + timedelta(minutes=20 * minute),
+            project=project,
+        )
+    at = "2026-12-21T12:00:00Z"
+    with engine.begin() as conn:  # a call recorded before revision 0044: project unknown
+        conn.execute(
+            insert(mcp_calls).values(
+                called_at=at,
+                token_id="tok-a",  # noqa: S106 - a token ID
+                tool="sql_query",
+                arguments='{"project": "p2"}',
+                duration_ms=1,
+            )
+        )
+        conn.execute(
+            insert(write_setting_events).values(at=at, actor="panel:s1", setting="writes", value="1")
+        )
+        conn.execute(
+            insert(panel_sessions).values(
+                session_id="s1", token_hash="h" * 64, created_at=at, last_seen_at=at, expires_at=at
+            )
+        )
+        conn.execute(
+            insert(human_links).values(
+                link_hash="f" * 64, purpose="credential", principal="tok-a", project_id="p1", created_at=at,
+                expires_at=at, used_at=at, outcome="saved_and_tested",
+            )
+        )  # fmt: skip
+    TokenStore(engine).create("laptop", scopes=["read"], projects=["p1"])
+    service = ActivityToolService(lambda: engine)
+
+    a_read = service.list(Caller("tok-a", ("read",), ("p1",)), limit=100)
+    assert {p.project_id for e in a_read.events for p in e.projects} == {"p1"}
+    assert all(e.projects for e in a_read.events)  # no "project unknown" or installation-wide event
+    assert not {e.kind for e in a_read.events} & {"sign_in", "token", "write_setting", "human_link"}
+    dumped = a_read.model_dump_json()
+    assert "b_only" not in dumped
+    assert "c_only" not in dumped  # another token's call: tool name and time only
+    assert "a_only" in dumped  # its own arguments
+    with pytest.raises(ReadError, match="project"):
+        service.list(Caller("tok-a", ("read",), ("p1",)), project="p2")
+
+    a_admin = service.list(Caller("tok-a", ("read", "admin"), ("p1",)), limit=100)
+    assert {p.project_id for e in a_admin.events for p in e.projects} == {"p1"}
+    assert "b_only" not in a_admin.model_dump_json()
+    assert {"token", "human_link"} <= {e.kind for e in a_admin.events}  # its project's access events
+
+    every_read = service.list(Caller("tok-x", ("read",), None), limit=100)
+    assert not {e.kind for e in every_read.events} & {"sign_in", "token", "write_setting", "human_link"}
+    assert not [w for w in ("a_only", "b_only", "c_only") if w in every_read.model_dump_json()]
+    every = service.list(Caller("tok-x", ("read", "admin"), None), limit=100)
+    assert {"sign_in", "token", "write_setting", "human_link", "agent"} <= {e.kind for e in every.events}
+    assert all(w in every.model_dump_json() for w in ("a_only", "b_only", "c_only"))
+    assert any(not e.projects for e in every.events if e.kind == "agent")  # project unknown, admin only
+    engine.dispose()
+
+
 def test_token_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
     """P17.20 (U-09): agent tokens serve every project, so ``tokens_list`` and ``token_revoke`` refuse a token
     restricted to projects before reading or changing ``mcp_tokens``: it would see or revoke another
@@ -851,7 +942,10 @@ async def test_project_memory_never_crosses_a_project(data_dir: Path, tmp_path: 
     shared = ("Paywall price test", "The weekly paywall price test on the onboarding screen")
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "correct horse battery staple"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "correct horse battery staple", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         engine = client.app.state.state_engine  # type: ignore[attr-defined]
@@ -987,3 +1081,171 @@ async def test_project_memory_never_crosses_a_project(data_dir: Path, tmp_path: 
             assert b_word not in answer, answer
             assert b not in answer.replace("b-only", ""), answer
             assert "Beta" not in answer, answer
+
+
+async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Path) -> None:
+    """P21.04 (U-09, ADR-0058 M33b): the setup principal reads the demo projects while the install holds only
+    the demo (its own connections, sandbox write records included), and is refused once a credential was
+    sealed for a non-demo connection, also after that credential and connection are gone."""
+    from datetime import date
+    from typing import Any
+
+    from fastapi.testclient import TestClient
+    from mcp.server.auth.middleware.auth_context import auth_context_var
+    from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+    from mcp.server.mcpserver.exceptions import ToolError
+    from sqlalchemy import delete
+
+    from mia.app import create_app
+    from mia.demo.generator import write_demo
+    from mia.mcp.tokens import SetupTokenStore, StateTokenVerifier
+    from mia.state import open_state, state_path
+    from mia.state.connections import write_credential_record_id
+    from mia.state.demo import demo_connections
+    from mia.state.projects import ProjectStore
+    from mia.state.records import SqliteRecordStore, credential_record_id
+    from mia.state.schema import connections
+    from mia.state.setup import set_demo_status, set_mode
+    from mia.vault import MasterKey, Vault
+
+    engine = open_state(state_path(data_dir))
+    try:
+        set_mode(engine, "demo")
+        write_demo(data_dir, ProjectStore(engine), end=date(2025, 11, 30), months=1)
+        set_demo_status(engine, "done")
+        token = SetupTokenStore(engine).issue().token
+    finally:
+        engine.dispose()
+
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await StateTokenVerifier(lambda: engine).verify_token(token)
+        assert access is not None
+
+        async def call(name: str, args: dict[str, Any]) -> Any:
+            marker = auth_context_var.set(AuthenticatedUser(access))
+            try:
+                return await client.app.state.mcp_server.call_tool(name, args)  # type: ignore[attr-defined]
+            finally:
+                auth_context_var.reset(marker)
+
+        demo = demo_connections(engine)
+        vault = Vault(MasterKey.generate(), SqliteRecordStore(engine))
+        vault.put(write_credential_record_id(sorted(demo)[0]), "{}")  # a sandbox write record (P22.06)
+        listed = await call("projects_list", {})
+        assert not listed.is_error, listed.content
+        demo_projects = {p["project_id"] for p in listed.structured_content["projects"]}
+        assert demo_projects == {ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID}
+
+        # P21.11: every project is a demo project, so the portfolio answers; a fourth project the owner adds
+        # (no connector, no credential: demo_only still holds) closes the portfolio, never the demo projects
+        # (no warehouse is published here, so sync_status stands for the reads: it takes 'portfolio' too)
+        assert not (await call("sync_status", {"project": "portfolio"})).is_error
+        store = ProjectStore(engine)
+        store.create_project("Own app", project_id="prj-own")
+        with pytest.raises(ToolError, match="portfolio scope needs a token for all projects"):
+            await call("sync_status", {"project": "portfolio"})
+        for name, args in (
+            ("sync_status", {"project": "prj-own"}),
+            ("memory_read", {"project": "prj-own", "slugs": ["overview"]}),
+        ):
+            with pytest.raises(ToolError):
+                await call(name, args)
+        listed = await call("projects_list", {})
+        assert {p["project_id"] for p in listed.structured_content["projects"]} == demo_projects
+        assert not (await call("sync_status", {"project": ADS_PROJECT_ID})).is_error
+
+        store.add_connection(
+            "conn-own", source="revenuecat", level="project", display_name="Own", owner_project_id="prj-own"
+        )
+        vault.put(credential_record_id("conn-own"), '{"api_key": "fake"}')
+        SqliteRecordStore(engine).delete(credential_record_id("conn-own"))
+        with engine.begin() as conn:
+            conn.execute(delete(connections).where(connections.c.connection_id == "conn-own"))
+        for name, args in (
+            ("projects_list", {}),
+            ("sync_status", {"project": "prj-own"}),
+            ("sync_status", {"project": ADS_PROJECT_ID}),
+            ("sql_query", {"project": "portfolio", "sql": "SELECT 1"}),
+        ):
+            with pytest.raises(ToolError, match="reads only the demo data"):
+                await call(name, args)
+
+
+async def test_a_moved_campaigns_later_change_stays_inside_the_project_that_made_it(tmp_path: Path) -> None:
+    """U-09 (P24.88 pre-merge review): p1 and p2 share one ad connection. A campaign moves from p1 to p2
+    while p1's suggestion is pending, and p2's change is applied. Through ``actions_list`` and
+    ``actions_get`` a token limited to p1 sees a bare flag, never the other project's action."""
+    import json
+    from collections.abc import Mapping
+    from datetime import UTC, datetime, timedelta
+    from typing import Any, cast
+
+    from mia.actions.proposals import ActionInput, ProposalService, Proposer
+    from mia.actions.spec import Change, WriteSpec
+    from mia.actions.store import ProposalStore
+    from mia.connectors.base.live import LiveEntity
+    from mia.mcp.action_tools import ActionToolService, GetResult, ListResult
+    from mia.mcp.reader import Caller, ReadService
+    from mia.state import SqliteRecordStore, open_state, state_path
+    from mia.state.connections import write_credential_record_id
+    from mia.state.projects import ProjectStore
+    from mia.vault import MasterKey, Vault
+
+    start = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
+
+    class Pause:
+        source = "meta_ads"
+        action_type = "set_status"
+        params = frozenset({"status"})
+
+        def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
+            return Change(("status",), {"status": "PAUSED"}, "set_status", {"status": "active"})
+
+    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+        return LiveEntity(entity, {"campaign_id": "c1", "name": "Shared", "status": "ACTIVE"}, start)
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        projects = ProjectStore(engine)
+        projects.create_project("Alpha", project_id="p1")
+        projects.create_project("Bravo", project_id="p2")
+        projects.add_connection("conn-meta", source="meta_ads", level="account", display_name="Shared Meta")
+        projects.bind("p1", "conn-meta", "campaign", "c1")
+        Vault(MasterKey.generate(), SqliteRecordStore(engine)).put(
+            write_credential_record_id("conn-meta"), '{"token": "write-token"}'
+        )
+        specs: dict[tuple[str, str], WriteSpec] = {("meta_ads", "set_status"): Pause()}
+        service = ProposalService(
+            lambda: engine, live_read, lambda _s, _c: None, specs=specs, clock=lambda: start
+        )
+        rules = service.guardrails()
+        rules.set_master_switch(True, actor="test")
+        rules.set_enabled("meta_ads", "set_status", True, actor="test")
+        tools = ActionToolService(service, cast(ReadService, object()))  # no evidence to authorize
+        p1 = Caller("tok-p1", ("read", "propose"), ("p1",))
+        pause = [ActionInput("meta_ads", "campaign/c1", "set_status", {"status": "paused"})]
+        mine = await service.propose(Proposer("tok-p1", ("p1",)), "p1", pause, "Alpha suggests")
+        assert projects.unbind("p1", "conn-meta", "campaign", "c1")
+        projects.bind("p2", "conn-meta", "campaign", "c1")
+        theirs = await service.propose(Proposer("tok-p2", ("p2",)), "p2", pause, "Bravo suggests")
+        their_id = theirs["actions"][0]["action_id"]
+        for minute, status in enumerate(("approved", "dispatching", "applied"), start=1):
+            ProposalStore(engine).transition(
+                their_id, status, actor="system", now=start + timedelta(minutes=minute)
+            )
+
+        listed = tools.list_actions(p1, "p1", None, None)
+        got = await tools.get(p1, "p1", mine["proposal_id"])
+        for answer in (listed, got):
+            text = json.dumps(answer, default=str)
+            assert their_id not in text
+            assert "2026-10-31T09:03" not in text
+            assert "p2" not in text
+            assert "Bravo" not in text
+        (proposal,) = ListResult.model_validate(listed).proposals
+        for action in (proposal.actions[0], GetResult.model_validate(got).actions[0]):
+            assert action.entity_changed_since is None
+            assert action.entity_may_have_changed is True
+    finally:
+        engine.dispose()

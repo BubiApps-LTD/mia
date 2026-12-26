@@ -35,11 +35,14 @@
   HTTP 403 ``WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`` when the token lacks
   the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
-  body: the tool's own ``Caller.require`` answers with the same text as a tool error.
+  body: the tool's own ``Caller.require`` answers with the same text as a tool error. A token without
+  ``propose`` gets the propose tools' human-page refusal (``no_propose_refusal``, P24.79) both ways. A demo
+  read of the setup principal (``BOOTSTRAP_DEMO_READS``, P21.04) passes through: ``call_tool`` decides it
+  on every call.
 - The guide resources ``mia://guide/setup``, ``mia://guide/tools``, ``mia://guide/source/{source_id}`` and
-  the setup prompts ``connect_source`` and ``first_question`` (P16.16, ``mia.mcp.guide``) are always
-  registered; their text is generated from the live tool registry, ``TOOL_SCOPES``, the setup wizard and
-  each ``connector.yaml`` when read.
+  the setup prompts ``setup`` (P21.05), ``connect_source`` and ``first_question`` (P16.16,
+  ``mia.mcp.guide``) are always registered; their text is generated from the live tool registry,
+  ``TOOL_SCOPES``, the setup wizard and each ``connector.yaml`` when read.
 - ``setup_status`` and ``setup_step`` (P16.13, ``mia.mcp.setup_tools``) are registered when a
   ``SetupToolService`` is given; ``mia.app.create_app`` always gives one. They run the wizard's shared steps
   (``mia.manage.setup``).
@@ -60,6 +63,10 @@
   (the tool never runs), audits each holding argument as ``[redacted]`` and registers the value with the
   log redactor. A person's key given to an erasure tool (``person_purge``, P17.30) is audited only as its
   hash prefix and registered with the log redactor (``mask_personal``).
+- Arguments (P24.86, ``mia.mcp.arguments``): after the secret-paste refusal and the setup-token gate, an
+  argument the tool's ``inputSchema`` does not declare is refused by name (closest name, missing required
+  ones, everything the tool takes); an argument validation error is rewritten to one sentence per error that
+  names the argument and its type, never the raw pydantic text. The published ``inputSchema`` is unchanged.
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
   ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
   the event loop after the call; a failing audit write is logged and never changes the agent's result.
@@ -72,67 +79,86 @@ import time
 from collections.abc import Callable
 from functools import cache, partial
 from importlib.resources import files
-from typing import Any
+from typing import Any, Final
 
 import anyio.to_thread
-from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.middleware.auth_context import auth_context_var, get_access_token
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
+from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.types import (
     CallToolResult,
     InputRequiredResult,
+    ListToolsResult,
+    PaginatedRequestParams,
     Prompt,
     Resource,
     ResourceTemplate,
     TextContent,
     Tool,
 )
-from pydantic import AnyHttpUrl
+from pydantic import AnyHttpUrl, ValidationError
+from sqlalchemy import Engine
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mia import __version__
-from mia.mcp.action_tools import ActionToolService, register_action_tools
+from mia.mcp.action_tools import PROPOSE_SCOPE, ActionToolService, register_action_tools
 from mia.mcp.admin_tools import (
+    ActivityToolService,
     AuditToolService,
     OAuthToolService,
     OpsToolService,
     SettingsToolService,
     TokenToolService,
+    register_activity_tools,
     register_admin_tools,
     register_audit_tools,
     register_oauth_tools,
     register_ops_tools,
     register_token_tools,
 )
+from mia.mcp.arguments import explain, refuse_unknown
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
 from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.guide import register_guide
-from mia.mcp.human_tools import HumanStepService, register_human_tools
+from mia.mcp.human_tools import HumanStepService, no_propose_refusal, page_origin, register_human_tools
 from mia.mcp.memory_tools import MemoryToolService, register_memory_tools
 from mia.mcp.memory_write_tools import MemoryWriteToolService, register_memory_write_tools
 from mia.mcp.project_tools import ProjectToolService, register_project_tools
 from mia.mcp.read_tools import register_read_tools
-from mia.mcp.reader import Caller, ReadError, ReadService
+from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
 from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
 from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
-from mia.mcp.tokens import LOCAL_ENDPOINT, SCOPES, endpoint_url
+from mia.mcp.tokens import (
+    BOOTSTRAP_DEMO_READS,
+    BOOTSTRAP_REFUSAL,
+    BOOTSTRAP_TOOLS,
+    DEMO_READ_SCOPES,
+    DEMO_REFUSAL,
+    MiaAccessToken,
+    endpoint_url,
+    local_endpoint,
+)
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
+from mia.state.demo import demo_only, demo_projects, holds_non_demo_data, only_demo_projects
 
 MCP_PATH = "/mcp"
+DEMO_PORTFOLIO_REFUSAL: Final = "the portfolio scope needs a token for all projects"
 SERVER_NAME = "mia"
 LOCAL_ISSUER_URL = "http://127.0.0.1"
 LOCAL_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
@@ -149,28 +175,18 @@ LIST_CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
 
 INSTRUCTIONS_FILE = "instructions.md"
 INSTRUCTIONS_TEMPLATE = "instructions.md.j2"
-TOOLS_BY_SCOPE = "{{ tools_by_scope }}"
-"""The one placeholder of the template (P16.17): the registered tool names, one line per scope."""
-
-
-def tools_by_scope() -> str:
-    """One Markdown line per scope that has tools (``- <scope>: `tool`, ...``), in ``SCOPES`` order."""
-    lines = []
-    for scope in SCOPES:
-        names = [name for name, needed in TOOL_SCOPES.items() if needed == scope]
-        if names:
-            lines.append(f"- {scope}: " + ", ".join(f"`{name}`" for name in names))
-    return "\n".join(lines)
 
 
 def render_instructions() -> str:
-    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` with the live tool names (P16.17).
+    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` (P16.17).
 
-    ``mia dev instructions --write`` writes the result to the committed ``instructions.md`` snapshot that
-    ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that the two are equal.
+    Since P21.05 the template has no placeholder: the per-scope tool list left it for the pointer to
+    ``mia://guide/tools``, which lists every live tool with its scope (P16.16), so the text stays under the
+    4,000-character cap. ``mia dev instructions --write`` writes the result to the committed
+    ``instructions.md`` snapshot that ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that
+    the two are equal.
     """
-    template = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
-    text = template.replace(TOOLS_BY_SCOPE, tools_by_scope())
+    text = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
     if "{{" in text or "}}" in text:
         raise ValueError(f"{INSTRUCTIONS_TEMPLATE}: unknown placeholder left after rendering")
     return text
@@ -193,11 +209,16 @@ logger = logging.getLogger(__name__)
 
 AuditSource = Callable[[], AuditLog | None]
 """Gives the audit log, or ``None`` while the state is not open (the call is then not recorded)."""
+EngineSource = Callable[[], Engine | None]
+"""Gives the ``state.sqlite`` engine, or ``None`` while the state is not open (then no demo read)."""
 
 
 def _token_id() -> str | None:
+    """The ID the audit records: a setup-principal helper token's own ID (P24.96), else the token ID."""
     token = get_access_token()
-    return getattr(token, "token_id", None) if token is not None else None
+    if token is None:
+        return None
+    return getattr(token, "audit_id", None) or getattr(token, "token_id", None)
 
 
 def _row_count(result: CallToolResult | InputRequiredResult) -> int | None:
@@ -216,10 +237,26 @@ def _error_text(result: CallToolResult | InputRequiredResult) -> str | None:
     return text or "error"
 
 
+def _audited_project(arguments: dict[str, Any]) -> str | None:
+    """The call's ``project`` argument for the audit row (P24.03, X-23), only when the token may read it.
+
+    ``AuditLog.record`` then keeps it only if it names an existing project; ``portfolio`` is no project.
+    """
+    project = arguments.get("project")
+    if not isinstance(project, str) or not project or project == PORTFOLIO:
+        return None
+    token = get_access_token()
+    allowed = getattr(token, "projects", ()) if isinstance(token, MiaAccessToken) else ()
+    if allowed is not None and project not in allowed:
+        return None
+    return project
+
+
 class MiaMCPServer(MCPServer):
     """``MCPServer`` with deterministic list methods (ordered by name) and audited tool calls."""
 
     audit: AuditSource | None = None
+    state_engine: EngineSource | None = None
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
@@ -233,13 +270,104 @@ class MiaMCPServer(MCPServer):
             return refusal
         # P17.30: a person's key is audited only as its hash prefix (and kept out of the logs)
         audited = mask_personal(name, arguments) or arguments
+        token = get_access_token()
+        demo_read: MiaAccessToken | None = None
+        if getattr(token, "bootstrap", False) and name not in BOOTSTRAP_TOOLS:
+            # P16.14: the setup token reaches only the setup tools, refused before dispatch; P21.04: plus the
+            # demo reads while the install holds only demo data, checked on every call
+            demo_read, denied = await self._demo_read(name, token, arguments)
+            if demo_read is None:
+                await self._audit(name, audited, token_id, started, None, denied)
+                raise ToolError(denied)
+        elif token is not None and name in TOOL_SCOPES and not Caller.of(token).may_call(name):
+            # P25.22: a tool the token is not listed answers the scope refusal before its arguments are read,
+            # the same text as the step-up 403 (ScopeStepUp) and the tool's own check
+            denied = await anyio.to_thread.run_sync(scope_refusal, self, Caller.of(token), name)
+            await self._audit(name, audited, token_id, started, None, denied)
+            raise ToolError(denied)
+        tool = self._tool_manager.get_tool(name)
+        schema: dict[str, Any] = tool.parameters if tool is not None else {}
+        unknown = refuse_unknown(name, schema, arguments) if tool is not None else None
+        if unknown is not None:  # P24.86: an unknown argument is refused by name, never dropped
+            await self._audit(name, audited, token_id, started, None, unknown)
+            raise ToolError(unknown)
+        marker = auth_context_var.set(AuthenticatedUser(demo_read)) if demo_read is not None else None
         try:
             result = await super().call_tool(name, arguments, context)
+        except ToolError as exc:
+            if isinstance(exc.__cause__, ValidationError) and str(exc).startswith(
+                f"Error executing tool {name}: "
+            ):
+                # P24.86: argument validation, named in plain words instead of the raw pydantic text
+                explained = explain(name, exc.__cause__, schema, arguments)
+                await self._audit(name, audited, token_id, started, None, explained)
+                raise ToolError(explained) from exc.__cause__
+            await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
+            raise
         except Exception as exc:
             await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
             raise
+        finally:
+            if marker is not None:
+                auth_context_var.reset(marker)
+        if demo_read is not None and demo_read.projects is None and not await self._still_demo_portfolio():
+            # P21 review r1 (P21-R2-1): a project the owner created while the portfolio read ran may be in
+            # the result; drop it, refuse as for any token restricted to projects (U-09)
+            await self._audit(name, audited, token_id, started, None, DEMO_PORTFOLIO_REFUSAL)
+            raise ToolError(DEMO_PORTFOLIO_REFUSAL)
         await self._audit(name, audited, token_id, started, _row_count(result), _error_text(result))
         return result
+
+    async def _still_demo_portfolio(self) -> bool:
+        """After a setup-principal ``portfolio`` read: the install still holds only demo data and projects."""
+        engine = self.state_engine() if self.state_engine is not None else None
+        if engine is None:
+            return False
+        if not await anyio.to_thread.run_sync(demo_only, engine):
+            return False
+        return bool(await anyio.to_thread.run_sync(only_demo_projects, engine))
+
+    async def _demo_read(
+        self, name: str, token: AccessToken | None, arguments: dict[str, Any]
+    ) -> tuple[MiaAccessToken | None, str]:
+        """The setup principal's token for one demo read (P21.04), or ``None`` and the refusal text.
+
+        Admitted only for a ``BOOTSTRAP_DEMO_READS`` tool while ``demo_only`` holds; the copy carries the
+        ``read`` and ``memory`` scopes and ``demo_reads`` for this call only, restricted to the projects in
+        ``demo.projects``, or for all projects (``portfolio`` included) while every project is a demo
+        project (P21.11, ``only_demo_projects``) and the call asks for ``project="portfolio"``; ``call_tool``
+        re-checks that after such a call and drops its result when a project appeared meanwhile (P21 review
+        r1). Every other call keeps the explicit demo allowlist, so a project created while it runs is never
+        listed. A demo read refused once real data could exist names the way on (``DEMO_REFUSAL``); any other
+        refusal is the setup token's usual.
+        """
+        engine = self.state_engine() if self.state_engine is not None else None
+        if engine is None or not isinstance(token, MiaAccessToken):
+            return None, BOOTSTRAP_REFUSAL
+        if name not in BOOTSTRAP_DEMO_READS:
+            return None, BOOTSTRAP_REFUSAL
+        if await anyio.to_thread.run_sync(demo_only, engine):
+            # P21 review r1: only the projects mia demo created; a project the owner added (a private note,
+            # no connector) stays out of reach (U-09). P21.11: while every project is a demo project the copy
+            # keeps all-projects access, so ``portfolio`` reads the demo; one more project lists it again
+            # P21 review r1 (P21-R2-1): only a portfolio read drops the allowlist, and call_tool re-checks it
+            allowed: list[str] | None = None
+            portfolio = arguments.get("project") == PORTFOLIO and token.projects is None
+            # P24.95: whether a portfolio read is admitted now, so projects_list reports what the path allows
+            reachable = token.projects is None and await anyio.to_thread.run_sync(only_demo_projects, engine)
+            if not portfolio or not reachable:
+                demo = await anyio.to_thread.run_sync(demo_projects, engine)
+                allowed = sorted(demo if token.projects is None else demo & set(token.projects))
+            update = {
+                "scopes": list(DEMO_READ_SCOPES),
+                "demo_reads": True,
+                "projects": allowed,
+                "demo_portfolio": reachable,
+            }
+            return token.model_copy(update=update), ""
+        if await anyio.to_thread.run_sync(holds_non_demo_data, engine):
+            return None, DEMO_REFUSAL
+        return None, BOOTSTRAP_REFUSAL
 
     async def _audit(
         self,
@@ -253,6 +381,7 @@ class MiaMCPServer(MCPServer):
         log = self.audit() if self.audit is not None else None
         if log is None:
             return
+        project = _audited_project(arguments)
         duration_ms = round((time.perf_counter() - started) * 1000)
         try:
             await anyio.to_thread.run_sync(
@@ -264,13 +393,33 @@ class MiaMCPServer(MCPServer):
                     duration_ms=duration_ms,
                     row_count=row_count,
                     error=error,
+                    project=project,
                 )
             )
         except Exception:
             logger.exception("could not write the MCP audit row for tool %r", name)
 
     async def list_tools(self) -> list[Tool]:
+        """The whole registry, ordered by name: what the docs, the guide and ``mcp:parity`` read."""
         return sorted(await super().list_tools(), key=lambda tool: tool.name)
+
+    async def tools_for(self, token: AccessToken | None) -> list[Tool]:
+        """The ``tools/list`` a token is served (P25.22, ADR-0065): the registry's tools ``Caller.may_call``
+        admits, the same decision the call-time scope check makes. No token lists nothing (S-03); the setup
+        principal sees the demo reads only while the install holds only demo data (P21.04)."""
+        if token is None:
+            return []
+        caller = Caller.of(token)
+        demo_open = False
+        if caller.bootstrap:
+            engine = self.state_engine() if self.state_engine is not None else None
+            demo_open = engine is not None and bool(await anyio.to_thread.run_sync(demo_only, engine))
+        return [t for t in await self.list_tools() if caller.may_call(t.name, demo_open=demo_open)]
+
+    async def _handle_list_tools(
+        self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        return ListToolsResult(tools=await self.tools_for(get_access_token()))
 
     async def list_prompts(self) -> list[Prompt]:
         return sorted(await super().list_prompts(), key=lambda prompt: prompt.name)
@@ -298,12 +447,14 @@ def build_server(
     unassigned: UnassignedToolService | None = None,
     settings: SettingsToolService | None = None,
     audit_tools: AuditToolService | None = None,
+    activity_tools: ActivityToolService | None = None,
     token_tools: TokenToolService | None = None,
     oauth_tools: OAuthToolService | None = None,
     ops_tools: OpsToolService | None = None,
     memory: MemoryToolService | None = None,
     memory_writes: MemoryWriteToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
+    state_engine: EngineSource | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
@@ -323,6 +474,7 @@ def build_server(
         request_state_security=state_security(state_key) if state_key is not None else None,
     )
     server.audit = audit
+    server.state_engine = state_engine  # P21.04: the demo reads of the setup principal
     register_prompts(server)
     register_guide(server, setup)  # P16.16: with or without a ReadService, scope read
     if reader is not None:
@@ -352,6 +504,8 @@ def build_server(
         register_admin_tools(server, settings)
     if audit_tools is not None:
         register_audit_tools(server, audit_tools)
+    if activity_tools is not None:
+        register_activity_tools(server, activity_tools)
     if token_tools is not None:
         register_token_tools(server, token_tools)
     if oauth_tools is not None:
@@ -408,7 +562,7 @@ def host_refusal_text(host: str, public_url: str | None) -> str:
     return (
         "MIA refused this host name: no public URL is set, so /mcp answers only on this server's loopback "
         f"address. To connect from another machine, set the public URL in the panel's Settings to the "
-        f"https:// address you use{here}; on the server itself call {LOCAL_ENDPOINT}.\n"
+        f"https:// address you use{here}; on the server itself call {local_endpoint()}.\n"
     )
 
 
@@ -462,6 +616,42 @@ def insufficient_scope_challenge(needed: str) -> str:
     return f'Bearer error="insufficient_scope", scope="{needed}"'
 
 
+STEP_UP_ERROR_CODE: Final = -32001
+"""The JSON-RPC error code of a step-up 403's body (implementation-defined server error range)."""
+
+
+def step_up_body(needed: str, message: str) -> dict[str, Any]:
+    """The body of a step-up 403 (P24.96): a JSON-RPC error with ``id: null`` (the body is not read before
+    the refusal), so a client that surfaces a non-2xx JSON-RPC error (the MCP Python SDK does) shows the
+    refusal's text, the ``propose_access`` page included, instead of a bare status. ``error_description``
+    repeats the text for an OAuth-style reader; the challenge stays in ``WWW-Authenticate``."""
+    return {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {
+            "code": STEP_UP_ERROR_CODE,
+            "message": message,
+            "data": {"error": "insufficient_scope", "scope": needed},
+        },
+        "error_description": message,
+    }
+
+
+def scope_refusal(server: MCPServer, caller: Caller, tool: str) -> str:
+    """The refusal text of a call ``caller`` may not make (P25.22): the propose tools' human-page refusal
+    for a token without propose (P24.79), else ``Caller.require``'s text naming the missing scope. It reads
+    the public URL from ``state.sqlite`` (``page_origin``), so an async caller runs it in a thread."""
+    needed = TOOL_SCOPES[tool]
+    if needed == PROPOSE_SCOPE and not caller.bootstrap and not caller.has(needed):
+        source = server.state_engine if isinstance(server, MiaMCPServer) else None
+        return no_propose_refusal(tool, page_origin(source() if source is not None else None))
+    try:
+        caller.require(needed, tool=tool)
+    except ReadError as exc:
+        return str(exc)
+    return ""
+
+
 class ScopeStepUp:
     """Pre-dispatch scope check of a 2026-07-28 ``tools/call`` (P16.07, ADR-0045).
 
@@ -481,7 +671,7 @@ class ScopeStepUp:
             return
         tool, needed, message, user = refusal
         started = time.perf_counter()
-        body = json.dumps({"error": "insufficient_scope", "error_description": message}).encode("utf-8")
+        body = json.dumps(step_up_body(needed, message)).encode("utf-8")
         await send(
             {
                 "type": "http.response.start",
@@ -495,7 +685,8 @@ class ScopeStepUp:
         )
         await send({"type": "http.response.body", "body": body, "more_body": False})
         if isinstance(self._server, MiaMCPServer):  # the refused call is audited like any other (P3.12)
-            token_id = getattr(user.access_token, "token_id", None)
+            access = user.access_token
+            token_id = getattr(access, "audit_id", None) or getattr(access, "token_id", None)
             await self._server._audit(tool, {}, token_id, started, None, message)
 
     async def _refusal(self, scope: Scope) -> tuple[str, str, str, AuthenticatedUser] | None:
@@ -506,14 +697,18 @@ class ScopeStepUp:
         user = scope.get("user")
         if tool is None or needed is None or not isinstance(user, AuthenticatedUser):
             return None
+        if getattr(user.access_token, "bootstrap", False) and tool in BOOTSTRAP_DEMO_READS:
+            return None  # P21.06: a demo read of the setup principal is decided per call (P21.04, call_tool)
         settings = self._server.session_manager.security_settings
         if await TransportSecurityMiddleware(settings).validate_request(Request(scope), is_post=True):
             return None  # the transport answers it (421/403/400) as before
-        try:
-            Caller.of(user.access_token).require(needed, tool=tool)
-        except ReadError as exc:
-            return tool, needed, str(exc), user
-        return None
+        caller = Caller.of(user.access_token)
+        if caller.may_call(tool):
+            return None
+        # P24.79: a token without propose gets the human-page refusal the tool gives (public URL, else
+        # loopback); any other the text naming the missing scope (P25.22: the same decision as tools/list)
+        message = await anyio.to_thread.run_sync(scope_refusal, self._server, caller, tool)
+        return tool, needed, message, user
 
 
 def mount_app(server: MCPServer, public_url: str | None = None) -> ASGIApp:

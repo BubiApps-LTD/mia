@@ -1,0 +1,261 @@
+{
+ "format": "mia-video-captions",
+ "version": 1,
+ "film": [
+  {
+   "scene": "open",
+   "start": 0.6,
+   "source": "REC-2",
+   "text": "Release 4.12.0 broke the trial button on Android."
+  },
+  {
+   "scene": "sources",
+   "start": 6.3,
+   "source": "REC-2",
+   "text": "Why is Saffron Ladder earning less than my other apps?"
+  },
+  {
+   "scene": "setup",
+   "start": 17.2,
+   "source": "REC-0",
+   "text": "opened MIA's setup page: set the password, saved the key backup, allowed this agent"
+  },
+  {
+   "scene": "question",
+   "start": 25.3,
+   "source": "REC-2",
+   "text": "Why is Saffron Ladder earning less than my other apps?"
+  },
+  {
+   "scene": "question",
+   "start": 38.9,
+   "source": "REC-2",
+   "text": "The break is Android-only: Play installs are flat (2,015 → 2,169) but Play trial starts fell 141 → 44."
+  },
+  {
+   "scene": "question",
+   "start": 45.7,
+   "source": "REC-2",
+   "text": "Prime suspect: commit 3c5d1e40 \"paywall: preselect the annual trial plan (#212)\", shipped in 4.12.0."
+  },
+  {
+   "scene": "answer",
+   "start": 52.0,
+   "source": "REC-2",
+   "text": "Since mid-August, Android users can't start the free trial."
+  },
+  {
+   "scene": "memory",
+   "start": 57.4,
+   "source": "REC-3",
+   "text": "approved the decision note on MIA's Memory page"
+  },
+  {
+   "scene": "memory",
+   "start": 61.2,
+   "source": "REC-3",
+   "text": "Pause both Android campaigns this week and leave the three iOS campaigns as they are."
+  },
+  {
+   "scene": "approval",
+   "start": 65.4,
+   "source": "REC-4",
+   "text": "opened MIA's review page and approved with the password again"
+  }
+ ],
+ "loop": [
+  {
+   "scene": "loop",
+   "start": 0,
+   "source": "REC-1",
+   "text": "The cause is PR #212, \"paywall: preselect the annual trial plan\""
+  },
+  {
+   "scene": "loop",
+   "start": 0,
+   "source": "REC-1",
+   "text": "Events in currencies the ECB doesn't publish are left out."
+  }
+ ],
+ "lines": [
+  {
+   "scene": "sources",
+   "source": "REC-2",
+   "text": "walk me through the evidence: revenue, installs, trials, the store release, analytics and the code."
+  },
+  {
+   "scene": "setup",
+   "source": "REC-0",
+   "text": "Set up MIA with the demo data, with the demo window pinned to end on 2026-09-30."
+  },
+  {
+   "scene": "setup",
+   "source": "REC-0",
+   "text": "setup_step step: \"mode\", mode: \"demo\", end: \"2026-09-30\""
+  },
+  {
+   "scene": "setup",
+   "source": "REC-0",
+   "text": "setup_admin_link"
+  },
+  {
+   "scene": "setup",
+   "source": "REC-0",
+   "text": "opened MIA's setup page: set the password, saved the key backup, allowed this agent"
+  },
+  {
+   "scene": "setup",
+   "source": "REC-0",
+   "text": "setup_status"
+  },
+  {
+   "scene": "setup",
+   "source": "REC-0",
+   "text": "The demo load is running, and MIA shows nothing left for you to do on its page."
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "Why is Saffron Ladder earning less than my other apps? Compare July with September 2026 and walk me through the evidence: revenue, installs, trials, the store release, analytics and the code."
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "project_resolve text: \"Saffron Ladder\""
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "project_overview project: \"prj-saffron-ladder\""
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "sql_query project: \"portfolio\", sql: \"WITH fx AS (SELECT source…"
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "Saffron runs at ~€4.2k/month vs €10–12k for the other two, and fell 21% Jul→Sep."
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "sql_query project: \"portfolio\", sql: \"SELECT project_id, source…"
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "The break is Android-only: Play installs are flat (2,015 → 2,169) but Play trial starts fell 141 → 44."
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "sql_query project: \"prj-saffron-ladder\", sql: \"SELECT source, p…"
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "repo_log project: \"prj-saffron-ladder\", repo: \"demo-studio/saff…"
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "Prime suspect: commit 3c5d1e40 \"paywall: preselect the annual trial plan (#212)\", shipped in 4.12.0."
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "text": "repo_read project: \"prj-saffron-ladder\", repo: \"demo-studio/saf…"
+  },
+  {
+   "scene": "answer",
+   "source": "REC-2",
+   "text": "Saffron Ladder has two problems, and the second one is a bug you can fix."
+  },
+  {
+   "scene": "answer",
+   "source": "REC-2",
+   "text": "Since mid-August, Android users can't start the free trial. Release 4.12.0 broke the trial button on Android. That accounts for about 92% of Saffron's drop from July to September."
+  },
+  {
+   "scene": "approval",
+   "source": "REC-4",
+   "text": "tiktok_ads: set_status campaign/1675261267476625535"
+  },
+  {
+   "scene": "approval",
+   "source": "REC-4",
+   "text": "status: ENABLE → DISABLE"
+  },
+  {
+   "scene": "approval",
+   "source": "REC-4",
+   "text": "Approve (password asked again)"
+  },
+  {
+   "scene": "approval",
+   "source": "REC-4",
+   "text": "Approved · applied"
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "Why is Saffron Ladder earning less than my other apps? Compare July with September 2026."
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "project_overview project: \"prj-saffron-ladder\""
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "sql_query project: \"portfolio\", sql: \"SELECT e.project_…"
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "repo_log project: \"prj-saffron-ladder\", repo: \"demo-stu…"
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "sql_query project: \"prj-saffron-ladder\", sql: \"SELECT p…"
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "repo_read project: \"prj-saffron-ladder\", repo: \"demo-st…"
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44)."
+  },
+  {
+   "scene": "loop",
+   "source": "REC-1",
+   "text": "The cause is PR #212, \"paywall: preselect the annual trial plan\""
+  }
+ ],
+ "cards": [
+  "Recorded on MIA's demo data: three fictional apps.",
+  "github.com/BubiApps-LTD/mia",
+  "Self-hosted · Open source (AGPL-3.0) · No telemetry · Any MCP client"
+ ],
+ "spans": [
+  {
+   "scene": "setup",
+   "source": "REC-0",
+   "real_seconds": 74,
+   "shown_seconds": 12
+  },
+  {
+   "scene": "question",
+   "source": "REC-2",
+   "real_seconds": 76,
+   "shown_seconds": 24
+  }
+ ]
+}

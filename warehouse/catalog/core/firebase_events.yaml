@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.firebase_events
+title: Firebase events from the BigQuery export
 description: >-
   Firebase / GA4 events of the BigQuery export (C-07 deep mode): every event of the export's daily tables
   events_YYYYMMDD, one row per event, with its parameters and the user's properties as MAPs. Event-level

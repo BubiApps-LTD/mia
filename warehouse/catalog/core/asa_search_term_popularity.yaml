@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.asa_search_term_popularity
+title: Apple Ads search term popularity
 description: >-
   Apple Ads search term popularity (C-10): Apple's rank and popularity of App Store search terms per country
   or region, genre and week, read for the countries the ad account's campaigns target. For seeing keyword

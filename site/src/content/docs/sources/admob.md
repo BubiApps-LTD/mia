@@ -35,7 +35,7 @@ Connect it on the AdMob card of the project's **Sources** tab (or the setup wiza
 3. Create an OAuth client ID (Desktop app for a local MIA; Web application with &lt;public URL&gt;/oauth/callback as redirect URI for a remote one). ([open](https://console.cloud.google.com/auth/clients))
 4. Enter the client ID and the client secret here and save, then use "Sign in with Google" with a Google user that can see the AdMob account's reports.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [AdMob API docs: get started](https://developers.google.com/admob/api/v1/getting-started)
 - [AdMob API docs: authorize requests](https://developers.google.com/admob/api/v1/how-tos/authorizing)

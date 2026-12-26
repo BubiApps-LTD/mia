@@ -2,7 +2,7 @@
 
 """scn_agent_troas_data_path (J-04, P7.08): an MCP client finds, queries and cites the data Q-01 needs.
 
-"What is the tROAS in my Habit Harbor project?" On a clean data folder the owner's path runs (``mia init``
+"What is the tROAS in my <habit app> project?" On a clean data folder the owner's path runs (``mia init``
 → ``mia demo`` → ``mia rebuild-warehouse`` → ``mia mcp-token create --project``) and the service answers
 MCP over a real socket with the project-restricted token. The client walks J-04 with MCP tools only:
 
@@ -40,10 +40,11 @@ from mcp.types import CallToolResult
 
 from mia.app import create_app
 from mia.cli import main
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, REFUND_PROJECT_ID
 from mia.mcp.server import MCP_PATH
 
-PROJECT, OTHER = "prj-habit-harbor", "prj-puzzle-pals"
-QUESTION_TEXT = "habit harbor"
+PROJECT, OTHER = REFUND_PROJECT_ID, ADS_PROJECT_ID
+QUESTION_TEXT = PROJECT_NAMES[1].lower()
 TOKEN_HEADER = "token (shown once, only its hash is stored):"  # noqa: S105 - a CLI label
 CORE_QUESTIONS = Path(__file__).resolve().parents[3] / "docs" / "product" / "core-questions.md"
 PERF, REVENUE, CLAIMS, FX = (
@@ -171,7 +172,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
     folder, key = root / "data", root / "secrets" / "mia_master_key"
     key.parent.mkdir()
     _cli("init", "--data-dir", str(folder), "--key-file", str(key))
-    _cli("demo", "--data-dir", str(folder))
+    _cli("demo", "--data-dir", str(folder), "--end", "2026-09-30")
     assert "generation published" in _cli("rebuild-warehouse", "--data-dir", str(folder))
     agent, foreign = _token(folder, "troas-agent", PROJECT), _token(folder, "other-agent", OTHER)
     app = create_app(master_key_path=key, data_dir=folder)

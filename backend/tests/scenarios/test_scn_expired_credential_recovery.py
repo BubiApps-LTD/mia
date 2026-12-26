@@ -43,6 +43,7 @@ from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
 from mia.vault import Vault
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 OLD_TOKEN = "EAAGoldSystemUserToken1234567890"  # noqa: S105 - fake system user tokens for the fake API
@@ -103,7 +104,9 @@ def panel(api: FakeMetaApi) -> Iterator[TestClient]:
     meta.schedulable = True
     app.state.source_connectors = {"meta_ads": meta}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 

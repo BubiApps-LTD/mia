@@ -49,7 +49,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import anyio.to_thread
 from sqlalchemy import Connection as SAConnection
@@ -68,11 +68,25 @@ from mia.actions.guardrails import (
     evaluate,
     reservation,
 )
-from mia.actions.manual import MANUAL, ManualLink, ManualSteps, Outcome, reason_detail
+from mia.actions.manual import (
+    ENGINE_ACTOR,
+    GUARDRAIL_PREFIX,
+    GUARDRAIL_STATUS,
+    MANUAL,
+    NOT_CONFIRMED_FIELD,
+    READ_BACK_CHECK,
+    ManualLink,
+    ManualSteps,
+    Outcome,
+    field_outcomes,
+    reason_detail,
+)
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.spec import ActionRejectedError, Impact, PartialInverse, WriteSpecs
 from mia.actions.store import (
     ActionRecord,
+    EntityChange,
+    EventRecord,
     NewAction,
     NewProposal,
     ProposalRecord,
@@ -130,8 +144,38 @@ def approve_all_eligible(action: ActionRecord) -> bool:
     )
 
 
+WHY_WRITES_OFF: Final = (
+    'writes are off: the human turns on "Allow ad account changes" on MIA\'s Guardrails page '
+    "/actions/guardrails"
+)
+WHY_TYPE_OFF: Final = (
+    "not enabled for this platform: the human turns it on on MIA's Guardrails page /actions/guardrails"
+)
+"""``actions_capabilities``' ``why_not_enabled`` names the page where the human turns writes on (P24.79)."""
+
+
 class ProposalError(ValueError):
     """A refused request; the message is safe to show the agent."""
+
+
+class GuardrailOffError(ProposalError):
+    """A proposal refused because the human has not turned writes or its action type on (P24.79).
+
+    The message is the guardrail's own text (``writes:guard`` checks it); ``source`` and ``action_type`` let
+    the MCP layer name the Guardrails page where the human turns them on."""
+
+    def __init__(self, message: str, source: str, action_type: str) -> None:
+        super().__init__(message)
+        self.source = source
+        self.action_type = action_type
+
+
+class WritesOffError(GuardrailOffError):
+    """The write master switch is off."""
+
+
+class ActionTypeOffError(GuardrailOffError):
+    """The master switch is on but this action type is not enabled for the platform."""
 
 
 @dataclass(frozen=True)
@@ -162,6 +206,83 @@ class ActionInput:
 class EvidenceInput:
     sql: str
     label: str | None = None
+
+
+NO_REJECTION: Final[dict[str, str | None]] = {"reject_reason_code": None, "reject_reason": None}
+
+
+def _rejections(trail: Sequence[EventRecord]) -> dict[str, dict[str, str | None]]:
+    """Per rejected action: the human's reason code and text from its rejection event (P24.12). A rejection
+    recorded before the codes existed reads ``None`` for the code; the default detail is no text."""
+    out: dict[str, dict[str, str | None]] = {}
+    for event in trail:
+        if event.to_status == "rejected":
+            text = event.detail if event.detail != catalog.REJECT_DEFAULT_DETAIL else None
+            out[event.action_id] = {"reject_reason_code": event.reason_code, "reject_reason": text}
+    return out
+
+
+OutcomeKind = Literal["not_confirmed", "guardrail"]
+"""``outcome_kind`` (P24.49): what the newest event says beyond the status."""
+OUTCOME_NOT_CONFIRMED: Final = "not_confirmed"
+"""``outcome_kind`` (P24.49): the newest read-back confirmed no field because a dependency moved."""
+OUTCOME_GUARDRAIL: Final = "guardrail"
+"""``outcome_kind`` (P24.49): a guardrail refused the action before anything was sent."""
+
+
+def serialized_read_back(action: ActionRecord, kept: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A kept read-back as the views serve it (P24.49): its ``check`` (``read_back`` for events written
+    before it existed) and, per field, the engine's ``outcome`` (:func:`field_outcomes`)."""
+    if kept is None:
+        return None
+    outcomes = field_outcomes(action, kept)
+    return {
+        **kept,
+        "check": kept.get("check", READ_BACK_CHECK),
+        "fields": [{**f, "outcome": outcomes.get(str(f.get("field")))} for f in kept.get("fields") or []],
+    }
+
+
+def outcome_kind(action: ActionRecord, newest: EventRecord | None) -> OutcomeKind | None:
+    """What the newest event says beyond the status (P24.49): ``guardrail`` for a guardrail refusal,
+    ``not_confirmed`` for a read-back whose changed fields held only through a moved dependency, else
+    ``None``. Engine verdicts only (U-01): the prefix counts only on an event the engine wrote as a refusal
+    (status ``failed``, actor ``system``), never on a person's reject note that happens to start with it
+    (P24.73)."""
+    if newest is None:
+        return None
+    if (
+        newest.to_status == GUARDRAIL_STATUS
+        and newest.actor == ENGINE_ACTOR
+        and (newest.detail or "").startswith(GUARDRAIL_PREFIX)
+    ):
+        return OUTCOME_GUARDRAIL
+    if (
+        newest.read_back is not None
+        and NOT_CONFIRMED_FIELD in field_outcomes(action, newest.read_back).values()
+    ):
+        return OUTCOME_NOT_CONFIRMED
+    return None
+
+
+def outcome_kinds(
+    actions: Sequence[ActionRecord], trail: Sequence[EventRecord]
+) -> dict[str, OutcomeKind | None]:
+    """:func:`outcome_kind` of every action from its newest event in ``trail`` (oldest first)."""
+    newest: dict[str, EventRecord] = {}
+    for event in trail:
+        newest[event.action_id] = event
+    return {a.action_id: outcome_kind(a, newest.get(a.action_id)) for a in actions}
+
+
+def latest_outcome(
+    store: ProposalStore, action: ActionRecord
+) -> tuple[dict[str, Any] | None, OutcomeKind | None]:
+    """(the newest event's read-back as served, the action's ``outcome_kind``) for the review page."""
+    trail = store.events([action.action_id])
+    newest = trail[-1] if trail else None
+    kept = None if newest is None else serialized_read_back(action, newest.read_back)
+    return kept, outcome_kind(action, newest)
 
 
 def _new_id(prefix: str) -> str:
@@ -307,13 +428,19 @@ class ProposalService:
         rules = await anyio.to_thread.run_sync(self.guardrails().settings)
         planned: list[tuple[NewAction, Impact]] = []
         errors: list[str] = []
+        off: GuardrailOffError | None = None
         for n, action in enumerate(actions, start=1):
             try:
                 planned.append(await self._plan(snapshot, project, action, rules))
             except ProposalError as exc:
                 errors.append(f"action {n}: {exc}")
+                if off is None and isinstance(exc, GuardrailOffError):
+                    off = exc
         if errors:
-            raise ProposalError("proposal refused, nothing recorded: " + "; ".join(errors))
+            message = "proposal refused, nothing recorded: " + "; ".join(errors)
+            if off is not None:  # P24.79: the MCP layer names the Guardrails page for the first one
+                raise type(off)(message, off.source, off.action_type)
+            raise ProposalError(message)
         await anyio.to_thread.run_sync(self._guarded, planned, None)
         snapshots = await anyio.to_thread.run_sync(self._evidence, evidence, evidence_run)
         now = self._clock()
@@ -459,10 +586,17 @@ class ProposalService:
         spec = self._specs.get((source, action_type))
         if spec is None:
             raise ProposalError(f"{action_type} on {source} is not supported by this version yet")
+        extra = sorted(str(k) for k in set(action.params) - spec.params)
+        if extra:  # P24.87: a pending record holds only the keys its action type defines (U-02 hygiene)
+            raise ProposalError(
+                f"params of {action_type} on {source} take only: {', '.join(sorted(spec.params))}; "
+                f"not taken: {', '.join(extra)}"
+            )
         try:
             rules.check_enabled(source, action_type)
         except GuardrailViolation as exc:
-            raise ProposalError(str(exc)) from None
+            off = WritesOffError if not rules.master_switch else ActionTypeOffError
+            raise off(str(exc), source, action_type) from None
         connection = self._connection(snapshot, project, action)
         entity = f"{kind}/{entity_id}"
         if kind == "campaign" and not await anyio.to_thread.run_sync(
@@ -769,8 +903,13 @@ class ProposalService:
         project: str | None,
         statuses: Sequence[str] | None = None,
         limit: int = LIST_DEFAULT,
+        before: str | None = None,
     ) -> dict[str, Any]:
-        """Proposals of one project, or of every project the proposer may use (``project=None``)."""
+        """Proposals of one project, or of every project the proposer may use (``project=None``).
+
+        One page of ``limit``: ``next_before`` is the cursor of the next page (pass it as ``before``), or
+        ``None`` on the last page (P24.21).
+        """
         if project is not None:
             self._project(proposer, project)
         if statuses is not None:
@@ -781,16 +920,50 @@ class ProposalService:
             raise ProposalError(f"limit must be between 1 and {LIST_MAX}")
         self.expire_due()
         projects = [project] if project is not None else proposer.projects
-        records = self._store().recent(projects, statuses, limit)
+        if before is not None and (not isinstance(before, str) or len(before) > MAX_KEY):
+            raise ProposalError("before must be a proposal ID from next_before")
+        records = self._store().recent(projects, statuses, limit + 1, before)
+        if records is None:
+            raise ProposalError("unknown proposal in before")
+        page = records[:limit]
+        kinds = outcome_kinds(
+            [a for r in page for a in r.actions],
+            self._store().events([a.action_id for r in page for a in r.actions]),
+        )
         return {
-            "proposals": [self._summary(r) for r in records],
+            "proposals": [self._summary(r, kinds) for r in page],
             "pending_approval": sum(pending_counts(self._engine(), projects, self._clock()).values()),
+            "next_before": page[-1].proposal_id if len(records) > limit else None,
         }
 
-    def _summary(self, record: ProposalRecord) -> dict[str, Any]:
+    def _changed_since(self, record: ProposalRecord) -> dict[str, EntityChange]:
+        """Per action ID: for an action still pending approval, whether MIA applied another action on the
+        same connection and entity after its live read (P24.88). Only an action of the proposal's own
+        project is named; one of another project is a bare flag (U-09). Read from MIA's store only; the
+        full review's live re-check stays the guard against any change."""
+        store = self._store()
+        out = {a.action_id: EntityChange() for a in record.actions}
+        pending = [a for a in record.actions if a.status == state_machine.PENDING]
+        if not pending:
+            return out
+        with self._engine().connect() as conn:
+            for a in pending:
+                out[a.action_id] = store.changed_since(
+                    a.connection_id, a.entity, a.live_read_at, a.action_id, record.project_id, conn
+                )
+        return out
+
+    def _summary(
+        self,
+        record: ProposalRecord,
+        kinds: Mapping[str, str | None],
+        changed: Mapping[str, EntityChange] | None = None,
+    ) -> dict[str, Any]:
         counts: dict[str, int] = {}
         for a in record.actions:
             counts[a.status] = counts.get(a.status, 0) + 1
+        if changed is None:
+            changed = self._changed_since(record)
         return {
             "proposal_id": record.proposal_id,
             "project_id": record.project_id,
@@ -801,9 +974,13 @@ class ProposalService:
                 {
                     "action_id": a.action_id,
                     "source": a.source,
+                    "connection_id": a.connection_id,
                     "entity": a.entity,
+                    "campaign_id": a.campaign_id,
                     "action_type": a.action_type,
                     "status": a.status,
+                    "outcome_kind": kinds.get(a.action_id),
+                    **changed[a.action_id].as_dict(),
                 }
                 for a in record.actions
             ],
@@ -815,8 +992,13 @@ class ProposalService:
         record = store.get(proposal_id)
         if record is None:  # pragma: no cover - callers pass an existing ID
             raise ProposalError("unknown proposal")
+        trail = store.events([a.action_id for a in record.actions])
+        rejections = _rejections(trail)
+        kinds = outcome_kinds(record.actions, trail)
+        by_id = {a.action_id: a for a in record.actions}
+        changed = self._changed_since(record)
         view: dict[str, Any] = {
-            **self._summary(record),
+            **self._summary(record, kinds, changed),
             "rationale": record.rationale,
             "evidence": record.evidence,
             "actions": [
@@ -846,6 +1028,9 @@ class ProposalService:
                     "reauthentication_required": a.reauth_required,
                     "approve_all_eligible": approve_all_eligible(a),
                     "undo_available": a.status in APPLIED and bool(a.inverse),
+                    "outcome_kind": kinds.get(a.action_id),
+                    **changed[a.action_id].as_dict(),
+                    **rejections.get(a.action_id, NO_REJECTION),
                 }
                 for a in record.actions
             ],
@@ -860,8 +1045,10 @@ class ProposalService:
                     "to_status": e.to_status,
                     "actor": e.actor,
                     "detail": e.detail,
+                    "reason_code": e.reason_code,
+                    "read_back": serialized_read_back(by_id[e.action_id], e.read_back),
                 }
-                for e in store.events([a.action_id for a in record.actions])
+                for e in trail
             ]
         return view
 
@@ -889,9 +1076,9 @@ class ProposalService:
                 elif not supported:
                     why = "not supported by this version yet"
                 elif not rules.master_switch:
-                    why = "writes are off: the write master switch is off (set in the panel)"
+                    why = WHY_WRITES_OFF
                 else:
-                    why = "not enabled for this platform (enabled one by one in the panel)"
+                    why = WHY_TYPE_OFF
                 actions.append(
                     {
                         "action_type": action_type,

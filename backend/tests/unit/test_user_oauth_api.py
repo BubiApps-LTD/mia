@@ -24,6 +24,7 @@ from mia.connectors.google_ads.fake import FakeGoogleAdsApi, docs_credential, do
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.user_oauth import PENDING_TTL
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 CALLBACK = "http://127.0.0.1:8484/oauth/callback"
@@ -53,7 +54,9 @@ def client(data_dir: Path, api: FakeGoogleAdsApi, clock: Clock) -> Iterator[Test
     app.state.source_connectors = {"google_ads": GoogleAdsConnector(transport=api)}
     app.state.clock = clock  # the panel's clock (P17.08: the pending sign-in is a human_links row)
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
@@ -80,7 +83,9 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
     with TestClient(create_app()) as c:
         assert c.post("/api/connections/c/oauth/start", json={"redirect_uri": CALLBACK}).status_code == 401
         assert c.post("/api/oauth/complete", json={"state": "s", "code": "c"}).status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.post("/api/oauth/complete", json={"state": "s", "code": "c"}).status_code == 403
 
 
@@ -150,7 +155,9 @@ def test_a_started_sign_in_survives_a_restart_and_keeps_only_hashes(
     app = create_app()
     app.state.source_connectors = {"google_ads": GoogleAdsConnector(transport=api)}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         connection_id = _connect(c)
         query = {
             k: v[0]
@@ -234,7 +241,9 @@ def test_tiktok_sign_in_trades_the_auth_code_for_the_permanent_token(data_dir: P
     tiktok.schedulable = True  # P14.08: the shipped card saves no key yet; this test covers the sign-in only
     app.state.source_connectors = {"tiktok_ads": tiktok}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         values = {k: v for k, v in tiktok_credential().items() if k != "access_token"}
         created = _post(
             c, "/api/sources/tiktok_ads/connections", {"display_name": "TikTok", "values": values}

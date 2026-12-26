@@ -6,6 +6,7 @@ import { type SyntheticEvent, useId, useState } from "react";
 import type { AppCreate, AppInfo, AppUpdate, ConnectionInfo, ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { ErrorText, Field } from "@/components/form";
+import { EmptyState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -98,7 +99,14 @@ export function AppsEditor({
   return (
     <div className="space-y-4">
       {apps.length === 0 ? (
-        <p className="text-muted-foreground">No apps yet.</p>
+        <EmptyState
+          compact
+          title="No apps yet"
+          ask="Ask your agent to find this project's apps in your store accounts and add them."
+          steps={["Or add one yourself with Add app below."]}
+        >
+          Add the iOS and Android apps of this project so its data can be matched to them.
+        </EmptyState>
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border" aria-label="Apps">
           {apps.map((app) => (
@@ -364,7 +372,7 @@ function AppForm({
               <label
                 key={value}
                 className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-lg border-2 border-input bg-card p-3 has-checked:border-primary has-focus-visible:ring-2 has-focus-visible:ring-ring",
+                  "flex cursor-pointer items-start gap-3 rounded-lg border-2 border-input bg-card p-3 has-checked:border-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring",
                 )}
               >
                 <input

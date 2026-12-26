@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Saffron Ladder",
+    "slug": "saffron-ladder",
+    "version": "4.12.1",
+    "orientation": "portrait",
+    "scheme": "saffronladder",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.demostudio.saffronladder",
+      "buildNumber": "59",
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "com.demostudio.saffronladder",
+      "versionCode": 41201
+    },
+    "plugins": ["expo-localization"]
+  }
+}

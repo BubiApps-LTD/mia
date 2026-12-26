@@ -75,7 +75,7 @@ export function ProjectsList() {
         <h1 className="text-2xl font-semibold">Projects</h1>
         {list === undefined || list.length === 0 ? null : (
           <Button asChild variant="outline">
-            <Link to="/" hash="new-project">
+            <Link to="/projects" hash="new-project">
               <PlusIcon aria-hidden="true" />
               New project
             </Link>
@@ -85,7 +85,8 @@ export function ProjectsList() {
       {projects.isError && list === undefined ? (
         <ErrorState
           title="Couldn't load projects"
-          message={projects.error.message}
+          error={projects.error}
+          failedAt={projects.errorUpdatedAt}
           onRetry={() => {
             void projects.refetch();
           }}
@@ -94,7 +95,8 @@ export function ProjectsList() {
       {connections.isError && connected === undefined ? (
         <ErrorState
           title="Couldn't load connections"
-          message={connections.error.message}
+          error={connections.error}
+          failedAt={connections.errorUpdatedAt}
           onRetry={() => {
             void connections.refetch();
           }}
@@ -109,6 +111,12 @@ export function ProjectsList() {
             unassigned: unassigned.data,
           })}
           waiting={waitingSyncs(connected)}
+          unchecked={[
+            ...(projects.isError ? ["projects"] : []),
+            ...(actions.isError ? ["approvals"] : []),
+            ...(unassigned.isError ? ["unassigned items"] : []),
+          ]}
+          pending={projects.isPending || actions.isPending || unassigned.isPending}
         />
       )}
       {projects.data === undefined ? (
@@ -119,13 +127,17 @@ export function ProjectsList() {
         <EmptyState
           icon={BoxesIcon}
           title="Create your first project"
-          action={
-            <Button asChild>
-              <Link to="/" hash="new-project">
+          ask="Ask your agent to set up MIA for your apps; it creates the projects."
+          steps={[
+            <Button key="new" asChild>
+              <Link to="/projects" hash="new-project">
                 New project
               </Link>
-            </Button>
-          }
+            </Button>,
+            <Link key="agent" to="/agents" className="font-medium text-primary underline">
+              Connect your agent
+            </Link>,
+          ]}
         >
           A project groups the apps whose data your agent should see together.
         </EmptyState>
@@ -270,7 +282,7 @@ function NewProjectDialog() {
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) void navigate({ to: "/", hash: "" });
+        if (!next) void navigate({ to: "/projects", hash: "" });
       }}
     >
       <DialogContent>{open ? <NewProjectForm /> : null}</DialogContent>

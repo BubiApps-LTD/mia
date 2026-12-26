@@ -73,7 +73,7 @@ The product owner's decisions:
 
 | Topic | Decision |
 |---|---|
-| Name | MIA (Mobile Intelligence Agent). the initials of a national intelligence service are not used (US 50 U.S.C. §3513, trademark registration, platform reviews, trust message). |
+| Name | MIA (Mobile Intelligence Agent). The initials of a national intelligence service are not used (US 50 U.S.C. §3513, trademark registration, platform reviews, trust message). |
 | Publishing | Open source, under `BubiApps-LTD`. Private repo first; it becomes public once v1 runs on our own apps. |
 | License | AGPL-3.0 + CLA (the door to a future paid hosted/enterprise edition stays open) |
 | Data location | A local database in the user's own installation. BigQuery is not required; it is only an optional bridge. |
@@ -1597,7 +1597,7 @@ When each gate is created, it is proven **once** that it turns red on a delibera
 
 | # | Decision | Rationale | Alternative (rejected) |
 |---|---|---|---|
-| D-01 | Product name MIA (Mobile Intelligence Agent); the initials of a national intelligence service are not used | 50 U.S.C. §3513, trademark registration, OAuth/App Review impersonation risk, conflict with the "your data stays with you" trust message, searchability | an earlier three-letter working name, AppSigint, AppDossier |
+| D-01 | Product name MIA (Mobile Intelligence Agent); the initials of a national intelligence service are not used | 50 U.S.C. §3513, trademark registration, OAuth/App Review impersonation risk, conflict with the "your data stays with you" trust message, searchability | An earlier three-letter working name, AppSigint, AppDossier |
 | D-02 | MIA does not compute; it is a data warehouse and an entry and exit point | Product owner decision; consistency lives in the agent; the scope stays small; the product does not become outdated as agents improve | Metric + signal layer, LTV projection |
 | D-03 | Storage: DuckDB + hive Parquet lake + SQLite | §8.1 | Postgres, ClickHouse, NoSQL, mandatory BigQuery, DuckLake (v1) |
 | D-04 | In-process scheduler; no external queue | U-06 | Celery/Redis, Temporal |

@@ -28,6 +28,7 @@ from mia.mcp.tokens import hash_token
 from mia.mcp.tools import TOOL_SCOPES
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
@@ -62,7 +63,12 @@ def _mcp_status(client: TestClient, token: str) -> int:
 @pytest.fixture
 def site(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         ProjectStore(client.app.state.state_engine).create_project("Run Club", project_id="p-run")  # type: ignore[attr-defined]
         yield client
 
@@ -164,3 +170,81 @@ async def test_token_list_revoke_and_bundle_over_mcp(site: TestClient) -> None:
         assert "all-projects token" in await _refused(site, ADMIN_ONE, tool, args)
         assert "no admin scope" in await _refused(site, CONFIGURE_ALL, tool, args)
     assert "no read scope" in await _refused(site, Caller("tok-sync", ("sync",), None), "mcp_bundle_get", {})
+
+
+async def test_token_info_has_expiry_and_last_call(site: TestClient) -> None:
+    """P24.06 (J-11, X-24): each token carries ``expires_at`` and ``last_call_at``, the newest
+    ``mcp_calls.called_at`` of the token, read in one grouped query and never stored twice."""
+    from datetime import UTC, datetime, timedelta
+
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.tokens import TokenStore
+
+    engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    created = datetime.now(UTC) - timedelta(days=2)
+    store = TokenStore(engine, clock=lambda: created)
+    unused = store.create("never used", scopes=["read"]).info.token_id
+    used = store.create("Агент 東京 build", scopes=["read"]).info.token_id
+    expired = store.create("short lived", scopes=["read"], ttl=timedelta(hours=1)).info.token_id
+    revoked = store.create("old laptop", scopes=["read"]).info.token_id
+    audit = AuditLog(engine)
+    first = datetime(2026, 12, 20, 9, 30, tzinfo=UTC)
+    later = datetime(2026, 12, 21, 14, 5, tzinfo=UTC)
+    # written out of order: the later call wins, not the newest row
+    audit.record(tool="sql_query", arguments={}, token_id=used, duration_ms=3, called_at=later)
+    audit.record(tool="catalog_list", arguments={}, token_id=used, duration_ms=1, called_at=first)
+    audit.record(tool="catalog_list", arguments={}, token_id=revoked, duration_ms=1, called_at=first)
+    audit.record(tool="catalog_list", arguments={}, token_id=None, duration_ms=1, called_at=later)
+    assert TokenStore(engine).revoke(revoked) is True
+
+    _, listed = await _data(site, ADMIN_ALL, "tokens_list", {})
+    by_id = {t["token_id"]: t for t in listed["tokens"]}
+    assert by_id[unused]["last_call_at"] is None
+    assert by_id[unused]["expires_at"] is None
+    assert by_id[used]["last_call_at"] == "2026-12-21T14:05:00Z"
+    assert by_id[used]["name"] == "Агент 東京 build"
+    # an expired token is listed as expired, not active, with its expiry
+    assert by_id[expired]["active"] is False
+    assert by_id[expired]["revoked_at"] is None
+    assert by_id[expired]["expires_at"] is not None
+    assert by_id[expired]["last_call_at"] is None
+    # a revoked token keeps its last call
+    assert by_id[revoked]["active"] is False
+    assert by_id[revoked]["last_call_at"] == "2026-12-20T09:30:00Z"
+    # the panel route is the same body
+    panel = {t["token_id"]: t for t in site.get("/api/mcp").json()["tokens"]}
+    assert panel[used]["last_call_at"] == by_id[used]["last_call_at"]
+    assert panel[unused]["last_call_at"] is None
+
+
+async def test_the_grant_carries_the_newest_helper_call(site: TestClient) -> None:
+    """P24.80: helper tokens are the local agent's sessions, so the live grant's ``last_call_at`` is the
+    newest call of any helper token, swept ones included; ``tokens_list`` and the panel agree."""
+    from datetime import UTC, datetime
+
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.tokens import grant_local_agent, issue_helper_token
+
+    engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    grant = grant_local_agent(engine, scopes=["read"], projects=None, session_id="sess")
+    first = issue_helper_token(engine).info.token_id
+    second = issue_helper_token(engine).info.token_id
+    audit = AuditLog(engine)
+    audit.record(tool="catalog_list", arguments={}, token_id=first,
+                 duration_ms=1, called_at=datetime(2026, 12, 21, 9, 0, tzinfo=UTC))  # fmt: skip
+    audit.record(tool="catalog_list", arguments={}, token_id=second,
+                 duration_ms=1, called_at=datetime(2026, 12, 21, 14, 5, tzinfo=UTC))  # fmt: skip
+    audit.record(tool="catalog_list", arguments={}, token_id="hlp_0000000000000000",  # noqa: S106 - swept
+                 duration_ms=1, called_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC))  # fmt: skip
+    _, listed = await _data(site, ADMIN_ALL, "tokens_list", {})
+    by_id = {t["token_id"]: t for t in listed["tokens"]}
+    assert by_id[grant.grant_id]["last_call_at"] == "2026-12-21T14:05:00Z"
+    panel = {t["token_id"]: t for t in site.get("/api/mcp").json()["tokens"]}
+    assert panel[grant.grant_id]["last_call_at"] == "2026-12-21T14:05:00Z"
+    # P24.96: like the panel's Local agent section, the session tokens fold under the grant: one row for the
+    # local agent and a count, never one row per agent-header run
+    assert [t["kind"] for t in listed["tokens"]] == ["grant"]
+    assert first not in by_id
+    assert second not in by_id
+    assert listed["local_agent_sessions"] == {"live": 2, "total": 2}
+    assert {first, second} <= set(panel)  # the panel still has them behind "Show the session tokens"

@@ -6,12 +6,14 @@ import { Navigate, useNavigate } from "@tanstack/react-router";
 import { QueryFallback } from "@/components/states";
 import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
+import { CopySnippet } from "@/components/copy-snippet";
 import { LoginForm } from "@/components/login-form";
 import { useResolvedTheme } from "@/theme/theme";
 
 /** What to do about a forgotten password (R-22, P12.16), shown under the sign-in button. */
 const PASSWORD_HELP = "Forgot your password? Reset it on the server:";
-/** The real command (`backend/mia/cli.py`, P12.16); the shell test checks the CLI still has it. */
+/** The real command (`backend/mia/cli.py`, P12.16) in the container compose names `mia` (P20.03); the shell
+ * test checks both. */
 const RESET_PASSWORD_COMMAND = "docker exec -it mia mia reset-password";
 
 /** The sign-in page (P13.22, V-14): a centered card with the MIA logo, every return visit starts here. */
@@ -31,7 +33,7 @@ export function LoginPage() {
       data-sign-in-card=""
     >
       <div className="flex flex-col items-center gap-4">
-        <BrandLogo variant="lockup" ground={theme} decorative className="h-10" />
+        <BrandLogo variant="plate" ground={theme} decorative className="h-[100px]" />
         <h1 id="sign-in-heading" className="text-xl font-semibold">
           Sign in to MIA
         </h1>
@@ -45,10 +47,10 @@ export function LoginPage() {
         }}
       />
       {/* P13.28 (R-22), P12.16: recovery guidance names the real CLI command. */}
-      <p className="text-center text-sm text-muted-foreground" data-password-help="">
-        {PASSWORD_HELP}{" "}
-        <code className="font-mono text-xs break-all">{RESET_PASSWORD_COMMAND}</code>
-      </p>
+      <div className="space-y-2 text-left" data-password-help="">
+        <p className="text-sm text-muted-foreground">{PASSWORD_HELP}</p>
+        <CopySnippet kind="command" label="Reset command" text={RESET_PASSWORD_COMMAND} />
+      </div>
     </section>
   );
 }

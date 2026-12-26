@@ -46,9 +46,11 @@ export function syncOf(readiness: Readiness, sync: Json, clock: Date): Json {
   if (readiness === "queued") {
     return { ...sync, activity: "queued", has_data: false, feeds_done: 0, covered_through: null };
   }
+  // P24.31: a feed that syncs or synced no longer waits for a part to be assigned
+  const working = { ...sync, waiting_for: null, waiting_part: null };
   if (readiness === "running") {
     return {
-      ...sync,
+      ...working,
       activity: "running",
       has_data: false,
       feeds_total: total,
@@ -60,7 +62,7 @@ export function syncOf(readiness: Readiness, sync: Json, clock: Date): Json {
     };
   }
   return {
-    ...sync,
+    ...working,
     activity: "idle",
     has_data: true,
     feeds_total: total,
@@ -79,13 +81,15 @@ const NO_BACKFILL = { total: 0, done: 0, failed: 0, pending: 0 };
 /**
  * The data feed rows of a connection's detail for a readiness: queued, every feed on waits in the queue;
  * running, the first feed is done (the header's "1 of N"), the second runs, the rest wait; available,
- * every feed on synced 12 minutes ago. Feeds that are off stay off.
+ * every feed on synced 12 minutes ago. Feeds that are off stay off. P24.57: a feed MIA never schedules
+ * (`not_scheduled`) has no sync of its own, so it keeps `last_success_at` null in every readiness.
  */
 export function streamsOf(readiness: Readiness, streams: readonly Json[], clock: Date): Json[] {
   const synced = new Date(clock.getTime() - 12 * MINUTE).toISOString();
   let on = 0;
   return streams.map((stream) => {
     if (stream["enabled"] !== true) return stream;
+    if (stream["not_scheduled"] != null) return { ...stream, last_success_at: null };
     const index = on++;
     const base = { ...stream, backfill: NO_BACKFILL };
     if (readiness === "available") return { ...base, activity: "idle", last_success_at: synced };
@@ -93,6 +97,54 @@ export function streamsOf(readiness: Readiness, streams: readonly Json[], clock:
     if (index === 0) return { ...base, activity: "idle", last_success_at: synced };
     return { ...base, activity: index === 1 ? "running" : "queued", last_success_at: null };
   });
+}
+
+/** The most runs `connection_get` lists (backend `recent_runs`). */
+const RUNS_LIMIT = 10;
+
+/**
+ * P24.31 (INDIE-07, OPS-01): the recent runs of an "available" connection, so a capture never shows
+ * "No runs yet" beside a recent sync and an open error: one done pull per feed that is on, 12 minutes
+ * ago, and one failed run per open sync error at its failure time; newest first, at most 10.
+ * P24.56: as the backend's `recent_runs`, the newest 10 runs plus every open error's failed run that is
+ * not among them, so a failure older than 10 done runs stays listed.
+ * P24.57: a feed MIA never schedules gets no run, and a done run reports a row count as the backend's
+ * runs do since P24.18 (a fixed, made-up count per feed).
+ */
+export function runsOf(streams: readonly Json[], errors: unknown, clock: Date): Json[] {
+  const synced = new Date(clock.getTime() - 12 * MINUTE).toISOString();
+  const failed = (Array.isArray(errors) ? (errors as Json[]) : [])
+    .filter((e) => e["resolved_at"] == null && typeof e["failed_at"] === "string")
+    .map((e) => ({
+      stream: e["stream"],
+      kind: e["kind"] ?? "pull",
+      status: "failed",
+      started_at: e["failed_at"],
+      finished_at: e["failed_at"],
+      window_start: e["window_start"] ?? null,
+      window_end: e["window_end"] ?? null,
+      error: e["error"] ?? null,
+      error_kind: e["error_kind"] ?? null,
+      rows: null,
+    }));
+  const done = streams
+    .filter((s) => s["enabled"] === true && s["not_scheduled"] == null)
+    .map((s, index) => ({
+      stream: s["name"],
+      kind: "pull",
+      status: "done",
+      started_at: synced,
+      finished_at: synced,
+      window_start: null,
+      window_end: null,
+      error: null,
+      error_kind: null,
+      rows: 120 + 37 * index,
+    }));
+  const at = (run: Json) => Date.parse(String(run["finished_at"]));
+  const newest = [...failed, ...done].sort((a, b) => at(b) - at(a)).slice(0, RUNS_LIMIT);
+  const older = failed.filter((run) => !newest.includes(run));
+  return [...newest, ...older];
 }
 
 /** A JSON value with every tested connection's status and data readiness shown as the fake left them. */
@@ -122,6 +174,15 @@ export function mirror(value: unknown, fake: Fake, clock: Date): unknown {
     Array.isArray(object["errors"])
   ) {
     object["errors"] = fake.errors;
+  }
+  if (
+    fake.readiness === "available" &&
+    connection !== undefined &&
+    typeof connection["connection_id"] === "string" &&
+    fake.tested.has(connection["connection_id"]) &&
+    Array.isArray(object["streams"])
+  ) {
+    object["recent_runs"] = runsOf(object["streams"] as Json[], object["errors"], clock);
   }
   nameParts(object, fake);
   const id = object["connection_id"];

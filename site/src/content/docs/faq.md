@@ -3,6 +3,8 @@ title: FAQ
 description: Common questions about MIA.
 ---
 
+More answers, each with its source, are in the repository's [FAQ](https://github.com/BubiApps-LTD/mia/blob/main/docs/faq.md) and its linked pages (quick start, security model, alternatives).
+
 ## Why doesn't MIA compute metrics?
 
 Because your agent should. MIA is a data warehouse with an entry and an exit: it stores what the sources report, completely, with history and provenance, and serves it through MCP. It has no ROAS, LTV, score, signal or forecast of its own.

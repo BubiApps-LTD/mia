@@ -33,6 +33,7 @@ from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.repos import GitRunner
 from mia.repos.sync import RepoSync
 from mia.state.projects import ProjectStore
+from tests._admin_setup import setup_code
 from tests.unit.test_repo_sync import T0, git, make_remote
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
@@ -61,7 +62,12 @@ def site(tmp_path: Path, data_dir: Path, github: FakeGitHubApi) -> Iterator[Test
     app = create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")
     app.state.github_api = GitHubApi(transport=github)
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine: Engine = app.state.state_engine
         store = ProjectStore(engine)
         store.create_project("Alpha", project_id=PROJECT_A)

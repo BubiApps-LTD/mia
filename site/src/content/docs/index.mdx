@@ -15,6 +15,23 @@ hero:
 ---
 
 import { Badge, Card, CardGrid, Steps } from "@astrojs/starlight/components";
+import SourceGrid from "../../components/SourceGrid.astro";
+
+{/* P25.08: the README hero (byte-equal copies in site/public/media/, site:check); one picture per site theme */}
+
+<picture class="mia-hero mia-hero-dark">
+  <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="/media/hero-phone-dark-static.svg" />
+  <source media="(max-width: 600px)" srcset="/media/hero-phone-dark.svg" />
+  <source media="(prefers-reduced-motion: reduce)" srcset="/media/hero-dark-static.svg" />
+  <img src="/media/hero-dark.svg" width="1280" height="720" alt="MIA's app data sources and the app's GitHub repository feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, comparing July with September 2026, Claude Code read RevenueCat and store rows and the app's repository through MIA: Saffron revenue 3,290 to 2,446 EUR, Google Play revenue 1,127 to 466 EUR, Android trial starts 141 to 44, iOS kept about 60 trial starts a week, Google Play release 4.12.0 on Aug 21. The cause is PR #212: it looks for the product ID saffron_premium_annual, and on Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected. The link to #212 is inferred from timing and the code; revenue counts only events with an exchange rate." />
+</picture>
+
+<picture class="mia-hero mia-hero-light">
+  <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="/media/hero-phone-light-static.svg" />
+  <source media="(max-width: 600px)" srcset="/media/hero-phone-light.svg" />
+  <source media="(prefers-reduced-motion: reduce)" srcset="/media/hero-light-static.svg" />
+  <img src="/media/hero-light.svg" width="1280" height="720" alt="MIA's app data sources and the app's GitHub repository feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, comparing July with September 2026, Claude Code read RevenueCat and store rows and the app's repository through MIA: Saffron revenue 3,290 to 2,446 EUR, Google Play revenue 1,127 to 466 EUR, Android trial starts 141 to 44, iOS kept about 60 trial starts a week, Google Play release 4.12.0 on Aug 21. The cause is PR #212: it looks for the product ID saffron_premium_annual, and on Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected. The link to #212 is inferred from timing and the code; revenue counts only events with an exchange rate." />
+</picture>
 
 <div class="badges">
   <Badge text="self-hosted" variant="success" size="large" />
@@ -56,23 +73,23 @@ MIA **does not compute metrics**. It keeps complete, historical, provenance-tagg
 A real Claude Code session against the demo data (three synthetic apps, twelve months), recorded with its own timing:
 
 <figure class="session">
-  <img src="/recordings/demo-session.svg" width="812" height="932" loading="lazy" alt="Claude Code asks MIA which Puzzle Pals campaigns lost installs: it resolves the project, reads the catalog, runs one SQL query through the sandbox, then answers with a small table, the tables it used and their caveats. Every MIA answer carries a provenance line." />
+  <img src="/recordings/demo-session.svg" width="838" height="524" loading="lazy" alt="Claude Code asks MIA which Mossy Riddle campaigns lost installs: it resolves the project, reads the catalog, runs one SQL query through the sandbox, then answers with a small table, the tables it used and their caveats. Every MIA answer carries a provenance line." />
+</figure>
+
+A second question, why Saffron Ladder earns less than the other apps, as a 15 s loop:
+
+<figure class="mia-loop">
+  <video src="/media/loop15.mp4" poster="/media/loop15-poster.png" width="1280" height="720" autoplay muted loop playsinline preload="none" aria-label="A 15 s loop: the agent asks MIA why Saffron Ladder earns less, reads RevenueCat and store rows and the app's repository, and finds the cause: PR #212, which preselects the annual trial plan by a product ID that Google Play writes differently. Events in currencies the ECB doesn't publish are left out of the revenue."></video>
+  <img src="/media/loop15-poster.png" width="1280" height="720" loading="lazy" alt="A 15 s loop: the agent asks MIA why Saffron Ladder earns less, reads RevenueCat and store rows and the app's repository, and finds the cause: PR #212, which preselects the annual trial plan by a product ID that Google Play writes differently. Events in currencies the ECB doesn't publish are left out of the revenue." />
 </figure>
 
 The agent does the comparison itself; MIA serves the rows and says where they came from and what to watch out for. When it should change something, the agent proposes it and MIA waits for your approval in the panel.
 
 ## Sources
 
-<CardGrid>
-  <Card title="Ads" icon="rocket">Google Ads, Meta Ads, Apple Ads, TikTok Ads</Card>
-  <Card title="Revenue" icon="star">RevenueCat, Adapty, Superwall</Card>
-  <Card title="Stores" icon="laptop">App Store Connect, Google Play</Card>
-  <Card title="Analytics" icon="information">Firebase / GA4, Firebase / BigQuery export</Card>
-  <Card title="Ad revenue" icon="approve-check">AdMob, AppLovin MAX</Card>
-  <Card title="Attribution (MMPs)" icon="puzzle">AppsFlyer, Adjust, Tenjin</Card>
-</CardGrid>
+<SourceGrid />
 
-Plus ECB exchange rates and your GitHub repositories. Each source has a [credential guide](/sources/).
+Each source has a [credential guide](/sources/). How MIA differs from vendor MCP servers and hosted tools: [MIA and its alternatives](/compare/).
 
 ## Security
 
@@ -87,7 +104,9 @@ Plus ECB exchange rates and your GitHub repositories. Each source has a [credent
   </Card>
   <Card title="Approved writes only" icon="approve-check-circle">
     Your agent can propose ad changes. MIA applies each one only after you approve it in the panel,
-    within your guardrails, and reads the result back. The master switch is off by default.
+    within your guardrails, and reads the result back. The master switch is off by default. This holds
+    while your agent's shell cannot run docker on the MIA host; see the
+    [trust boundary](https://github.com/BubiApps-LTD/mia/blob/main/docs/security/threat-model.md#trust-boundary).
   </Card>
   <Card title="Project isolation" icon="setting">
     Ask about one app and the agent sees only that project's data, errors and proposals.

@@ -12,12 +12,12 @@ import type {
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { OAUTH_QUERY_KEY, useOAuthSection } from "@/api/queries";
+import { CopySnippet } from "@/components/copy-snippet";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CopyBlock } from "@/mcp/token-flow";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 
 const NAME_MAX = 100;
 const MAX_REDIRECT_URIS = 10;
@@ -125,9 +125,9 @@ function IssuedClient({ issued }: { issued: OAuthIssuedClient }) {
           Copy this client secret now. You cannot view it again after leaving this screen.
         </p>
       )}
-      <CopyBlock label="Client ID" text={issued.client.client_id} />
+      <CopySnippet kind="secret" label="Client ID" text={issued.client.client_id} />
       {issued.client_secret === null ? null : (
-        <CopyBlock label="Client secret" text={issued.client_secret} />
+        <CopySnippet kind="secret" label="Client secret" text={issued.client_secret} />
       )}
     </div>
   );
@@ -161,7 +161,7 @@ function ClientRow({ item }: { item: OAuthClientInfo }) {
           <p className="font-medium">{item.name}</p>
           <p className="text-sm break-all text-muted-foreground">
             {item.client_id} · {item.kind === "dynamic" ? "registered by DCR" : "pre-registered"} ·
-            created <LocalTime value={item.created_at} />
+            created <UtcTime value={item.created_at} />
           </p>
         </div>
         {item.active ? (
@@ -183,7 +183,7 @@ function ClientRow({ item }: { item: OAuthClientInfo }) {
             "Active"
           ) : (
             <>
-              Revoked <LocalTime value={item.revoked_at} />
+              Revoked <UtcTime value={item.revoked_at} />
             </>
           )}
         </dd>
@@ -223,7 +223,7 @@ function GrantRow({ grant, name }: { grant: OAuthGrantInfo; name: string }) {
         <div>
           <p className="font-medium break-all">{name}</p>
           <p className="text-sm text-muted-foreground">
-            Permissions: {grant.scopes.join(", ")} · allowed <LocalTime value={grant.created_at} />
+            Permissions: {grant.scopes.join(", ")} · allowed <UtcTime value={grant.created_at} />
           </p>
         </div>
         <Button

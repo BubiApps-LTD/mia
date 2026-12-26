@@ -64,6 +64,7 @@ from mia.state.projects import (
 )
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.graph import load_models, models_dir
+from tests._admin_setup import setup_code
 from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
@@ -327,7 +328,9 @@ def _headers(client: TestClient) -> dict[str, str]:
 @pytest.fixture
 def panel(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 

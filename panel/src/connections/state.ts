@@ -2,12 +2,13 @@
 
 import type {
   ConnectionSummary,
+  OutboundSource,
   SourceCard,
   SyncInfo,
   UnassignedList,
   WarehousePublish,
 } from "@/api/client";
-import { formatUtc } from "@/connections/shared";
+import { aheadText, ageText, localTitle, utcDay } from "@/lib/time";
 import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
 
 /**
@@ -33,7 +34,8 @@ export type HealthKind =
   | "attention"
   | "expiring"
   | "untested"
-  | "no_credential";
+  | "no_credential"
+  | "off";
 
 /** Every status word of the one model, in the order a source moves through them (docs/panel/panel.md). */
 /** The id prefix of a built-in connection (`mia.state.builtin`, P14.06). */
@@ -50,6 +52,7 @@ export const STATUS_WORDS = {
   failed: "Sync failed",
   retrying: "Retrying",
   demo: "Demo data",
+  off: "Off",
 } as const;
 
 /** The classified reason of a failed publish (P11.32) in words. */
@@ -130,7 +133,10 @@ export function connectionHealth(c: HealthInput, now: Date = new Date()): Health
  */
 export function builtinHealth(sync: SyncInfo): Health {
   if (sync.feeds_attention > 0) return { kind: "attention", text: "Needs attention" };
-  return dataState(sync);
+  const state = dataState(sync);
+  // P24.96: it holds no key, so "Key verified" (nothing synced, queued or scheduled) is an idle built-in
+  // source: off while only demo data is here or before the first real source (P24.85), never Fresh
+  return state.kind === "verified" ? { kind: "off", text: STATUS_WORDS.off } : state;
 }
 
 /**
@@ -234,17 +240,54 @@ export function historyLine(sync: SyncInfo): string | null {
   return `Importing history: ${String(h.done)} of ${String(total)} parts (${String(percent)}%)${failed}`;
 }
 
+/** A demo connection's Sync line (P13.27). */
+export const DEMO_NO_SYNC = "Sample data, never syncs";
+
+/**
+ * A demo connection of a source MIA cannot connect for real in this version (Meta Ads, TikTok Ads, P24.55):
+ * its Sync line and its catalog tile say so instead of a bare "Demo data".
+ */
+export const DEMO_ONLY_TEXT = "Demo data only: not available in this version";
+
+/** P24.85: the built-in ECB pull is off while only the demo's data is here. */
+export const BUILTIN_DEMO_TEXT =
+  "Built in · off while only demo data is here: the demo uses its own sample rates";
+/** P24.85: the built-in ECB pull waits for the install's first real source. */
+export const BUILTIN_NO_SOURCE_TEXT = "Built in · starts when you connect your first source";
+/** P24.55: a start without MIA's scheduler adds no built-in connection. */
+export const BUILTIN_NOT_ADDED_TEXT = "Built in · starts with MIA's scheduler";
+
+/**
+ * Why a built-in source is off, from its Outbound calls row (`off_reason`, the same reason `settings_get`
+ * serves the agent); `null` when it is on or the reason is not a built-in one. The Connections Sync cell
+ * and the catalog's ECB tile both say this.
+ */
+export function builtinOffText(reason: OutboundSource["off_reason"] | undefined): string | null {
+  if (reason === "demo") return BUILTIN_DEMO_TEXT;
+  if (reason === "no_source_yet") return BUILTIN_NO_SOURCE_TEXT;
+  if (reason === "not_added") return BUILTIN_NOT_ADDED_TEXT;
+  return null;
+}
+
 /**
  * Why a connection has no next sync, or `null` when it has one or a sync is under way (P13.25, R-02):
  * "Waits for Google sign-in", "Paused" (every data feed off), "Waits for a working key"…, never a bare
- * "Not scheduled".
+ * "Not scheduled". A built-in connection with no next run says why from its Outbound calls row
+ * (`builtinReason`, P24.85).
  */
 export function noSyncReason(
-  c: HealthInput & Pick<ConnectionSummary, "source">,
+  c: HealthInput &
+    Pick<ConnectionSummary, "source"> &
+    Partial<Pick<ConnectionSummary, "available_in_this_version">>,
   now: Date = new Date(),
+  builtinReason: OutboundSource["off_reason"] = null,
 ): string | null {
-  if (c.demo) return "Sample data, never syncs";
+  if (c.demo) return c.available_in_this_version === false ? DEMO_ONLY_TEXT : DEMO_NO_SYNC;
   if (c.sync.activity !== "idle" || c.sync.next_run_at !== null) return null;
+  if (c.connection_id?.startsWith(BUILTIN_PREFIX) === true) {
+    const off = builtinOffText(builtinReason);
+    if (off !== null) return off;
+  }
   const health = connectionHealth(c, now);
   switch (health.kind) {
     case "no_credential":
@@ -279,7 +322,8 @@ const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
   syncing: 10,
   queued: 11,
   verified: 12,
-  no_credential: 13,
+  off: 13,
+  no_credential: 14,
 };
 
 /**
@@ -319,35 +363,19 @@ export function cardHealth(
   return first ?? null;
 }
 
-/** A line of text with the exact UTC time for its title (hover), when it names a time. */
+/** A line of text with a hover title (the reader's own time, P24.22), when it names a time. */
 export interface TimedText {
   text: string;
   title?: string;
 }
 
 /**
- * When the next scheduled sync runs, in the reader's local time ("3:20 PM", or "Nov 7, 3:20 PM" when
- * not today) with how far off it is ("in about 20 min"); the title holds the UTC time. A moment that
- * has passed reads "any moment now": the scheduler queues it on its next tick.
+ * When the next scheduled sync runs (P24.22): the UTC time with how far off it is
+ * ("2026-12-23 12:48 UTC (in about 48 min)"); the title holds the reader's own time. A moment that has
+ * passed reads "any moment now": the scheduler queues it on its next tick.
  */
 export function nextRunText(at: string, now: Date = new Date()): TimedText {
-  const when = new Date(at);
-  const ahead = when.getTime() - now.getTime();
-  const title = formatUtc(at);
-  if (ahead <= MINUTE) return { text: "any moment now", title };
-  const sameDay = when.toDateString() === now.toDateString();
-  const clock = when.toLocaleString(undefined, {
-    ...(sameDay ? {} : { month: "short", day: "numeric" }),
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  const relative =
-    ahead < HOUR
-      ? `in about ${String(Math.ceil(ahead / MINUTE))} min`
-      : ahead < DAY
-        ? `in about ${String(Math.round(ahead / HOUR))} h`
-        : `in about ${String(Math.round(ahead / DAY))} ${Math.round(ahead / DAY) === 1 ? "day" : "days"}`;
-  return { text: `${clock} (${relative})`, title };
+  return { text: aheadText(at, now), title: localTitle(at) };
 }
 
 /**
@@ -358,22 +386,15 @@ export function startsSoon(at: string, now: Date = new Date()): boolean {
   return new Date(at).getTime() - now.getTime() <= MINUTE;
 }
 
-/** "Oct 30, 2026" for a source date ("2026-10-30"): the newest day the warehouse covers. */
-export function dayText(day: string): string {
-  const [year, month, date] = day.slice(0, 10).split("-");
-  const name = MONTHS[Number(month) - 1] ?? month ?? "";
-  return `${name} ${String(Number(date))}, ${year ?? ""}`;
-}
-
 /**
  * The one sync line shown wherever a connection appears (P13.18, V-01), or `null` when the credential
  * itself is the problem (no credential, not tested, rejected, expired): the status badge says that.
  *
  * - needs sign-in: "Syncs after Google sign-in";
- * - first sync planned: "Starts 3:20 PM (in about 20 min)"; queued: "Starts in a moment" (the badge
+ * - first sync planned: "Starts 2026-12-23 15:20 UTC (in about 20 min)"; queued: "Starts in a moment" (the badge
  *   says "First sync queued", R-25); none planned: "Waiting for first sync" or "Paused…";
  * - running: "Syncing… 1 of 2 data feeds";
- * - data: "Data through Oct 30, 2026 · last sync 12 min ago · next sync 3:20 PM (in about 3 h)", or
+ * - data: "Data through 2026-10-30 · last sync 12 min ago · next sync 2026-12-23 15:20 UTC (in about 3 h)", or
  *   "· syncing now" while a sync runs.
  */
 export function syncLine(
@@ -434,8 +455,8 @@ export function syncLine(
   const upcoming = scheduled === null ? null : nextRunText(scheduled, now);
   const last = sync.incremental?.last_success_at ?? c.last_sync_at;
   const parts: string[] = [];
-  if (sync.covered_through !== null) parts.push(`Data through ${dayText(sync.covered_through)}`);
-  if (last !== null) parts.push(`last sync ${lastSyncText(last, now)}`);
+  if (sync.covered_through !== null) parts.push(`Data through ${utcDay(sync.covered_through)}`);
+  if (last !== null) parts.push(`last sync ${ageText(last, now)}`);
   if (syncFailed(sync)) {
     parts.push(
       `${String(sync.feeds_failed)} data ${sync.feeds_failed === 1 ? "feed" : "feeds"} failed`,
@@ -454,7 +475,7 @@ export function syncLine(
 
 /**
  * The Done step's sync sentence (P13.18): from the connection's own state, never a promise the
- * scheduler has not made. The start time is the reader's local time.
+ * scheduler has not made. The start time reads in UTC (P24.22).
  */
 export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()): string {
   if (sync === undefined) return "Checking when the first sync starts…";
@@ -508,42 +529,6 @@ export function kindText(level: ConnectionSummary["level"]): string {
 }
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-/**
- * "Last sync": "Never" before the first successful pull, relative under 7 days ("Just now",
- * "12 min ago", "3 h ago", "2 days ago"), else the UTC date ("Oct 2, 2026"). The exact UTC time goes
- * in the element's title (`formatUtc`).
- */
-export function lastSyncText(at: string | null, now: Date = new Date()): string {
-  if (at === null) return "Never";
-  const when = new Date(at);
-  const age = now.getTime() - when.getTime();
-  if (age < MINUTE) return "Just now";
-  if (age < HOUR) return `${String(Math.floor(age / MINUTE))} min ago`;
-  if (age < DAY) return `${String(Math.floor(age / HOUR))} h ago`;
-  if (age < 7 * DAY) {
-    const days = Math.floor(age / DAY);
-    return `${String(days)} ${days === 1 ? "day" : "days"} ago`;
-  }
-  const month = MONTHS[when.getUTCMonth()] ?? "";
-  return `${month} ${String(when.getUTCDate())}, ${String(when.getUTCFullYear())}`;
-}
 
 /**
  * The projects a connection serves (P13.25, R-03): a project-only connection belongs to its owner

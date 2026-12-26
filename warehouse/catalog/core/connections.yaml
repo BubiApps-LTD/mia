@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.connections
+title: Source connections
 description: >-
   Saved source connections without any credential. An account-level connection can serve many projects
   through bindings; a project-level connection belongs to its owner project only.

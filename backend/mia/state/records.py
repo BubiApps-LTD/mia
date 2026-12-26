@@ -17,6 +17,7 @@ from typing import Final
 from sqlalchemy import Connection, Engine, delete, select, text, update
 from sqlalchemy.dialects.sqlite import insert
 
+from mia.state.demo import note_connection_data_in
 from mia.state.schema import settings, vault_records
 from mia.vault import KeyFence, SealedRecord, fence_refusal
 
@@ -61,7 +62,22 @@ def _save_if_allowed(conn: Connection, record: SealedRecord) -> bool:
         "version": record.version,
         "fence_key": FENCE_KEY,
     }
-    return conn.execute(_SAVE_IF_ALLOWED, params).rowcount > 0
+    saved = conn.execute(_SAVE_IF_ALLOWED, params).rowcount > 0
+    if saved:
+        _note_credential(conn, record.record_id)
+    return saved
+
+
+_CREDENTIAL_PREFIXES: Final = ("connection.", "connection_write.")
+
+
+def _note_credential(conn: Connection, record_id: str) -> None:
+    """P21.04: a read or write credential sealed for a non-demo connection sets ``setup.real_data_seen``
+    in the same transaction (``mia.state.demo``); a removed key still counts, because the marker stays."""
+    for prefix in _CREDENTIAL_PREFIXES:
+        if record_id.startswith(prefix):
+            note_connection_data_in(conn, record_id.removeprefix(prefix))
+            return
 
 
 def save_in(conn: Connection, record: SealedRecord) -> None:
@@ -77,6 +93,11 @@ def save_in(conn: Connection, record: SealedRecord) -> None:
 class SqliteRecordStore:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        """The state database the records live in."""
+        return self._engine
 
     def save_if_allowed(self, record: SealedRecord) -> bool:
         with self._engine.begin() as conn:
@@ -146,6 +167,7 @@ class SqliteRecordStore:
         )
         with self._engine.begin() as conn:
             conn.execute(stmt)
+            _note_credential(conn, record.record_id)
 
     def load(self, record_id: str) -> SealedRecord | None:
         with self._engine.connect() as conn:

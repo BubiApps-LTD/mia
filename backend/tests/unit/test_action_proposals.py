@@ -20,9 +20,10 @@ Against a real ``state.sqlite`` and a fake ad platform (no real account, U-02):
 """
 
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ from mia.actions.proposals import (
     Proposer,
 )
 from mia.actions.spec import ActionRejectedError, Change, WriteSpec
-from mia.actions.store import ProposalStore, pending_counts
+from mia.actions.store import EntityChange, ProposalStore, pending_counts
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.mcp.action_tools import (
     ActionArg,
@@ -131,6 +132,7 @@ class FakePlatform:
 class SetStatus:
     source = "meta_ads"
     action_type = "set_status"
+    params = frozenset({"status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         wanted = {"paused": "PAUSED", "active": "ACTIVE"}.get(str(params.get("status")))
@@ -143,6 +145,7 @@ class SetStatus:
 class SetBudget:
     source = "meta_ads"
     action_type = "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         amount = str(params.get("amount"))
@@ -424,6 +427,28 @@ async def test_list_filters_by_project_status_and_token(site: Site) -> None:
         site.service.get(P2_ONLY, "p2", a["proposal_id"])
 
 
+async def test_list_pages_past_the_limit_with_the_next_before_cursor(site: Site) -> None:
+    """P24.21: a proposal past the first page is reached through ``next_before``, ties included."""
+    made = [await propose(site, PAUSE_C1) for _ in range(3)]  # one clock second: created_at ties
+    site.clock.now = T0 - timedelta(minutes=5)
+    older = await propose(site, BUDGET_S1)
+    site.clock.now = T0
+    newest_first = [*sorted((p["proposal_id"] for p in made), reverse=True), older["proposal_id"]]
+    first = site.service.list_proposals(ALL, "p1", None, 2)
+    assert [p["proposal_id"] for p in first["proposals"]] == newest_first[:2]
+    assert first["next_before"] == newest_first[1]
+    second = site.service.list_proposals(ALL, "p1", None, 2, first["next_before"])
+    assert [p["proposal_id"] for p in second["proposals"]] == newest_first[2:]
+    assert second["next_before"] is None
+    assert second["pending_approval"] == first["pending_approval"] == 4
+    assert site.service.list_proposals(ALL, "p1", None, 4)["next_before"] is None
+    # a cursor of another project, or none at all, is unknown in the scope (U-09)
+    with pytest.raises(ProposalError, match="unknown proposal in before"):
+        site.service.list_proposals(ALL, "p2", None, 2, older["proposal_id"])
+    with pytest.raises(ProposalError, match="unknown proposal in before"):
+        site.service.list_proposals(ALL, "p1", None, 2, "prop_gone")
+
+
 # --- state machine and immutable records ----------------------------------------------------------------
 
 
@@ -564,13 +589,26 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
         days, foreign = data["evidence"]
         assert days["rows"] == [["c-alpha", "2026-10-01"], ["c-alpha", "2026-10-02"]]  # project scope only
         assert days["query_provenance"].startswith("provenance: ")
+        # P24.04: the tables the query read, for the trail of the Approvals inbox (J-15)
+        assert days["tables"] == ["core.campaign_days"]
+        # P24.29: and when each was last pulled, as the query saw it (GROWTH-01)
+        # (the isolation fixture publishes no pull of it, so the query saw none)
+        # P24.53: with its catalog title, null here (the fixture table is not in the shipped catalog)
+        never = [{"table": "core.campaign_days", "last_pull": None, "state": "never_pulled", "title": None}]
+        assert days["table_pulls"] == never
         assert foreign["rows"] == []
         assert data["validation"] == "valid"
         pid = data["proposal_id"]
         got = GetResult.model_validate(await tools.get(caller, "p1", pid))
+        assert got.evidence[0]["table_pulls"] == never  # actions_get serves the stored snapshot (P24.29)
         assert got.events[0].to_status == "pending_approval"
         listed = ListResult.model_validate(tools.list_actions(caller, "p1", None, None))
         assert [p.proposal_id for p in listed.proposals] == [pid]
+        # P24.26: the summary carries the action's stored connection and campaign, still project-scoped
+        (summary,) = listed.proposals[0].actions
+        assert (summary.connection_id, summary.campaign_id) == ("conn-shared-ads", "c-alpha")
+        assert summary.connection_id == got.actions[0].connection_id
+        assert listed.proposals[0].project_id == "p1"
         assert listed.pending_approval == 1
         Capabilities.model_validate(tools.capabilities(caller, "p1"))
         cancelled = CancelResult.model_validate(tools.cancel(caller, "p1", pid, None))
@@ -588,6 +626,22 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
             await tools.propose(caller, "p1", [pause], "why", bad, None)
     finally:
         site.close()
+
+
+def test_an_evidence_table_pull_keeps_the_source_time_in_utc_and_its_state() -> None:
+    """P24.29: a pulled table keeps its newest pull as UTC ISO; no age, no threshold (U-01)."""
+    from mia.mcp.action_tools import _table_pull
+    from mia.mcp.provenance import NOT_BOUND, PULLED, TableProvenance
+
+    istanbul = timezone(timedelta(hours=3))
+    pulled = TableProvenance("core.ad_daily", datetime(2026, 12, 22, 6, 0, tzinfo=istanbul), 7, PULLED)
+    assert _table_pull(pulled) == {
+        "table": "core.ad_daily",
+        "last_pull": "2026-12-22T03:00:00+00:00",
+        "state": "pulled",
+    }
+    unbound = TableProvenance("core.revenue_daily", None, None, NOT_BOUND)
+    assert _table_pull(unbound) == {"table": "core.revenue_daily", "last_pull": None, "state": "not_bound"}
 
 
 async def test_saved_evidence_is_authorized_against_the_reading_token() -> None:
@@ -627,3 +681,267 @@ async def test_saved_evidence_is_authorized_against_the_reading_token() -> None:
         assert (await tools.get(author, "p1", pid))["evidence"] == data["evidence"]
     finally:
         site.close()
+
+
+# --- outcome_kind (P24.49) ---------------------------------------------------------------------------------
+
+
+def _kind(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    detail: str | None,
+    kept: Any,
+    to_status: str = "failed",
+    actor: str = "system",
+) -> str | None:
+    from types import SimpleNamespace
+    from typing import cast
+
+    from mia.actions.proposals import outcome_kind
+    from mia.actions.store import ActionRecord, EventRecord
+
+    action = cast(ActionRecord, SimpleNamespace(before=before, after=after))
+    event = EventRecord(1, "act_1", "2026-10-31T09:00:00Z", "approved", to_status, actor, detail, None, kept)
+    return outcome_kind(action, event)
+
+
+def _field(name: str, expected: str, live: str) -> dict[str, Any]:
+    return {"field": name, "expected": expected, "live": live, "held": expected == live}
+
+
+def test_outcome_kind_names_the_moved_budget_and_the_guardrail_refusal_only() -> None:
+    moved = {
+        "read_at": "2026-10-31T09:00:00Z",
+        "fields": [
+            _field("budget_resource", "budgets/9", "budgets/7"),
+            _field("daily_budget", "48.00", "48.00"),
+        ],
+    }
+    before = {"daily_budget": "40.00", "budget_resource": "budgets/9", "status": "ACTIVE"}
+    after = {"daily_budget": "48.00", "budget_resource": "budgets/9"}
+    assert _kind(before, after, "read-back at …: applied none; …", moved) == "not_confirmed"
+    real = {
+        "read_at": "2026-10-31T09:00:00Z",
+        "fields": [_field("countries", "DE,FR", "DE,FR"), _field("daily_budget", "41.00", "40.00")],
+    }
+    two = {"countries": "DE", "daily_budget": "40.00"}
+    assert _kind(two, {"countries": "DE,FR", "daily_budget": "41.00"}, "read-back …", real) is None
+    assert _kind(before, after, "the platform refused it: no", None) is None  # no read-back
+    guarded = "guardrail: the budget increase of 60.0% exceeds the limit of 50% per action; nothing was sent"
+    assert _kind(before, after, guarded, None) == "guardrail"
+    stale = {
+        "read_at": "2026-10-31T09:00:00Z",
+        "check": "staleness",
+        "fields": [_field("daily_budget", "40.00", "50.00")],
+    }
+    assert _kind(before, after, "changed on the platform since the proposal: daily_budget", stale) is None
+    assert _kind(before, after, None, None) is None
+
+
+def test_a_guardrail_prefix_typed_by_a_person_is_not_a_guardrail_refusal() -> None:
+    """P24.73: only the engine's own refusal (status ``failed``, actor ``system``) is classified."""
+    note = "guardrail: I do not want this paused before the launch"
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "rejected", "panel:s1") is None
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "failed", "panel:s1") is None
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "rejected", "system") is None
+    assert _kind({"status": "ACTIVE"}, {"status": "PAUSED"}, note, None, "failed", "system") == "guardrail"
+
+
+async def test_a_manual_reject_note_starting_with_guardrail_reads_rejected_without_outcome_kind(
+    site: Site,
+) -> None:
+    """P24.73: ``actions_get`` and ``actions_list`` keep ``outcome_kind`` None for a human reject."""
+    result = await propose(site, PAUSE_C1)
+    action_id = result["actions"][0]["action_id"]
+    site.store().transition(
+        action_id, "rejected", actor="panel:s1", now=T0, detail="guardrail: not before the launch"
+    )
+    view = site.service.get(ALL, "p1", result["proposal_id"])
+    listed = site.service.list_proposals(ALL, "p1")
+    (summary,) = [p for p in listed["proposals"] if p["proposal_id"] == result["proposal_id"]]
+    for action in (view["actions"][0], summary["actions"][0]):
+        assert (action["status"], action["outcome_kind"]) == ("rejected", None)
+
+
+# --- params outside the action type (P24.87) ---------------------------------------------------------------
+
+
+async def test_params_outside_the_action_type_are_refused_and_nothing_is_recorded(site: Site) -> None:
+    """An agent-chosen key such as ``approved`` never sits in a pending proposal (U-02 hygiene)."""
+    from mia.actions.platforms import WRITE_SPECS
+
+    service = ProposalService(
+        lambda: site.engine,
+        site.platform.live_read,
+        lambda source, campaign: LINK.get((source, campaign)),
+        specs=WRITE_SPECS,
+        clock=site.clock,
+    )
+    action = ActionInput(
+        "apple_ads", "campaign/c1", "set_status", {"status": "paused", "approved": True, "apply_now": True}
+    )
+    with pytest.raises(ProposalError) as info:
+        await service.propose(ALL, "p1", [action], "Spend rose without installs.")
+    assert str(info.value) == (
+        "proposal refused, nothing recorded: action 1: params of set_status on apple_ads take only: "
+        "keywords, negative_keywords, status; not taken: apply_now, approved"
+    )
+    assert site.platform.reads == []  # refused before any live read
+    for table in ("action_proposals", "proposal_actions", "action_events"):
+        assert rows(site.engine, table) == 0
+    # the test site's own specs refuse the same way: params of a fake spec are its declared keys
+    extra = ActionInput("meta_ads", "campaign/c1", "set_status", {"status": "paused", "approved": True})
+    assert "set_status on meta_ads take only: status; not taken: approved" in await refused(site, extra)
+    assert rows(site.engine, "proposal_actions") == 0
+    assert (await propose(site, PAUSE_C1))["actions"][0]["status"] == "pending_approval"
+
+
+async def test_every_spec_declares_its_params_and_its_inverse_fits_them(tmp_path: Path) -> None:
+    """Undo stays possible: the inverse params of a planned change on each connector's fake API are keys
+    the inverse action takes."""
+    from mia.actions.platforms import WRITE_SPECS
+    from mia.connectors.apple_ads import fake as apple_fake
+    from mia.connectors.meta_ads import fake as meta_fake
+    from mia.connectors.tiktok_ads import fake as tiktok_fake
+    from tests.unit.test_apple_ads_writes import NEW_KEYWORDS, apple_ads_site
+    from tests.unit.test_google_ads_writes import google_ads_site
+    from tests.unit.test_meta_ads_writes import meta_ads_site
+    from tests.unit.test_tiktok_ads_writes import ADGROUP_DEEP, tiktok_ads_site
+
+    for spec in WRITE_SPECS.values():
+        assert spec.params, (spec.source, spec.action_type)
+        assert all(isinstance(k, str) and k for k in spec.params)
+    a_campaign, a_adgroup = f"campaign/{apple_fake.CAMPAIGN_IOS}", f"adgroup/{apple_fake.ADGROUP_IOS}"
+    m_campaign, m_adset = f"campaign/{meta_fake.CAMPAIGN_ANDROID}", f"adset/{meta_fake.ADSET_ANDROID}"
+    t_campaign, t_adgroup = f"campaign/{tiktok_fake.CAMPAIGN_ANDROID}", f"adgroup/{tiktok_fake.ADGROUP_IOS}"
+    plan_type = list[tuple[str, str, dict[str, Any]]]
+    sites: dict[str, tuple[Callable[[Path], AbstractContextManager[Any]], plan_type]] = {
+        "apple_ads": (apple_ads_site, [
+            (a_campaign, "set_status", {"status": "paused"}),
+            (a_adgroup, "set_status",
+             {"status": "paused", "keywords": [{"text": "weather app", "match_type": "exact"}]}),
+            (a_campaign, "set_daily_budget", {"amount": "60", "currency": "USD"}),
+            (a_adgroup, "set_bid_target", {"field": "bid", "value": "1.80"}),
+            (a_campaign, "targeting_countries", {"add": ["GB"], "remove": ["TR"]}),
+            (a_adgroup, "keywords_add", {"keywords": NEW_KEYWORDS}),
+            (a_campaign, "negative_keywords_add",
+             {"keywords": [{"text": "free radar", "match_type": "exact"}]}),
+        ]),
+        "google_ads": (google_ads_site, [
+            ("campaign/111", "set_status", {"status": "paused"}),
+            ("campaign/111", "set_daily_budget", {"amount": "60", "currency": "USD"}),
+            ("campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.75"}),
+            ("campaign/222", "set_bid_target", {"field": "target_roas", "value": "2.8"}),
+            ("campaign/222", "targeting_countries", {"add": ["GB"], "remove": ["US"]}),
+        ]),
+        "meta_ads": (meta_ads_site, [
+            (m_campaign, "set_status", {"status": "paused"}),
+            (m_adset, "set_daily_budget", {"amount": "30", "currency": "USD"}),
+            (m_adset, "set_bid_target", {"field": "bid_amount", "value": "1.70"}),
+            (m_adset, "targeting_countries", {"add": ["TR", "GB"]}),
+        ]),
+        "tiktok_ads": (tiktok_ads_site, [
+            (t_campaign, "set_status", {"status": "paused"}),
+            (t_adgroup, "set_daily_budget", {"amount": "50", "currency": "USD"}),
+            (t_adgroup, "set_bid_target", {"field": "conversion_bid_price", "value": "2.6"}),
+            (f"adgroup/{ADGROUP_DEEP}", "targeting_countries", {"add": ["GB", "TR"]}),
+        ]),
+    }  # fmt: skip
+    covered: set[tuple[str, str]] = set()
+    for source, (make, plan) in sites.items():
+        for n, (entity, action_type, params) in enumerate(plan):
+            with make(tmp_path / f"{source}-{n}") as built:
+                planned = await built.propose(ActionInput(source, entity, action_type, params))
+            inverse = planned["inverse"]
+            taken = WRITE_SPECS[(source, inverse["action_type"])].params
+            assert set(inverse["params"]) <= taken, (source, action_type, inverse)
+            covered.add((source, action_type))
+    assert covered == set(WRITE_SPECS)
+
+
+# --- entity_changed_since (P24.88) -------------------------------------------------------------------------
+
+
+async def test_a_pending_action_names_a_later_applied_action_on_its_entity(site: Site) -> None:
+    """P24.88 (P9): a pending action whose entity MIA changed after its live read says so, in the review
+    view and in the list summary; before the apply, for the applied action itself and for any action on
+    another entity it is None. MIA's own store only: no platform call."""
+    first = await propose(site, PAUSE_C1)
+    second = await propose(site, PAUSE_C1)
+    other = await propose(site, BUDGET_S1)
+    first_id = first["actions"][0]["action_id"]
+
+    def flags(result: dict[str, Any]) -> tuple[object, object]:
+        view = site.service.get(ALL, "p1", result["proposal_id"])
+        listed = site.service.list_proposals(ALL, "p1")
+        (summary,) = [p for p in listed["proposals"] if p["proposal_id"] == result["proposal_id"]]
+        return view["actions"][0]["entity_changed_since"], summary["actions"][0]["entity_changed_since"]
+
+    assert flags(second) == (None, None)  # nothing applied yet
+    for status in ("approved", "dispatching"):
+        site.store().transition(first_id, status, actor="system", now=T0)
+    assert flags(second) == (None, None)  # sent, not applied
+    reads = len(site.platform.reads)
+    applied_at = T0 + timedelta(minutes=3)
+    site.store().transition(first_id, "applied", actor="system", now=applied_at)
+    changed = {"action_id": first_id, "action_type": "set_status", "applied_at": "2026-10-31T09:03:00Z"}
+    assert flags(second) == (changed, changed)
+    assert flags(first) == (None, None)  # applied itself: not pending, never flagged
+    assert flags(other) == (None, None)  # another entity
+    assert len(site.platform.reads) == reads  # no live read
+    # a proposal read after that apply holds the current value: nothing to flag
+    site.clock.now = applied_at + timedelta(minutes=1)
+    site.platform.entities["campaign/c1"]["status"] = "PAUSED"
+    later_read = LiveEntity("campaign/c1", dict(site.platform.entities["campaign/c1"]), site.clock.now)
+    store = site.store()
+    assert store.changed_since(CONN, "campaign/c1", later_read.read_at, "act_none", "p1") == EntityChange()
+    # a rejected action is not pending any more: the flag is None again
+    site.store().transition(second["actions"][0]["action_id"], "rejected", actor="panel:s1", now=T0)
+    assert flags(second) == (None, None)
+
+
+async def test_a_change_applied_by_another_project_is_a_bare_flag(site: Site) -> None:
+    """U-09: a campaign moves to another project while a suggestion on it is pending, and that project
+    applies a change. A reader of the first project learns only that the value may have changed: no action
+    ID, type or time of the other project's action. A later change of the own project is still named, also
+    when the other project's change is the newer one."""
+    from mia.state.projects import ProjectStore
+
+    p1_only = Proposer("tok-p1", ("p1",))
+    projects = ProjectStore(site.engine)
+    own = await propose(site, PAUSE_C1)
+    pending = await propose(site, PAUSE_C1)
+    other = await propose(site, BUDGET_S1)
+    assert projects.unbind("p1", CONN, "campaign", "c1")
+    projects.bind("p2", CONN, "campaign", "c1")
+    moved = await site.service.propose(P2_ONLY, "p2", [PAUSE_C1], "Bravo decides now.")
+    moved_id = moved["actions"][0]["action_id"]
+
+    def flags(result: dict[str, Any], who: Proposer, project: str) -> tuple[object, object]:
+        view = site.service.get(who, project, result["proposal_id"])
+        listed = site.service.list_proposals(who, project)
+        (summary,) = [p for p in listed["proposals"] if p["proposal_id"] == result["proposal_id"]]
+        for text in (str(view), str(listed)):
+            if project == "p1":
+                assert moved_id not in text
+                assert "2026-10-31T09:03:00Z" not in text
+        for action in (view["actions"][0], summary["actions"][0]):
+            seen.append((action["entity_changed_since"], action["entity_may_have_changed"]))
+        return seen[-2], seen[-1]
+
+    seen: list[tuple[object, object]] = []
+    quiet = (None, False)
+    assert flags(pending, p1_only, "p1") == (quiet, quiet)
+    for status, minutes in (("approved", 1), ("dispatching", 2), ("applied", 3)):
+        site.store().transition(moved_id, status, actor="system", now=T0 + timedelta(minutes=minutes))
+    bare = (None, True)
+    assert flags(pending, p1_only, "p1") == (bare, bare)
+    assert flags(pending, ALL, "p1") == (bare, bare)  # the project decides, not the token
+    assert flags(other, p1_only, "p1") == (quiet, quiet)  # another entity
+    assert flags(moved, P2_ONLY, "p2") == (quiet, quiet)  # applied itself: not pending
+
+    own_id = own["actions"][0]["action_id"]
+    for status in ("approved", "dispatching", "applied"):
+        site.store().transition(own_id, status, actor="system", now=T0 + timedelta(minutes=2))
+    named = ({"action_id": own_id, "action_type": "set_status", "applied_at": "2026-10-31T09:02:00Z"}, True)
+    assert flags(pending, p1_only, "p1") == (named, named)

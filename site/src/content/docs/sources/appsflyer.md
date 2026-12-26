@@ -31,7 +31,7 @@ Connect it on the AppsFlyer card of the project's **Sources** tab (or the setup 
 1. In AppsFlyer open Security center → API tokens and create (or copy) a V2 API token. ([open](https://support.appsflyer.com/hc/en-us/articles/207034366))
 2. Enter the token and the app IDs of this project's apps (iOS id123456789, Android package name).
 
-## Official setup guides
+## The vendor's setup guides
 
 - [AppsFlyer Help: API tokens](https://support.appsflyer.com/hc/en-us/articles/207034366)
 - [AppsFlyer docs: raw data reports](https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5)

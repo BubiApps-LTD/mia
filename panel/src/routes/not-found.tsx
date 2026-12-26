@@ -11,7 +11,7 @@ export function NotFoundPage() {
       <h1 className="text-2xl font-semibold">Page not found</h1>
       <p className="text-muted-foreground">This page doesn&apos;t exist or was moved.</p>
       <Button asChild>
-        <Link to="/">Go to projects</Link>
+        <Link to="/projects">Go to projects</Link>
       </Button>
     </section>
   );

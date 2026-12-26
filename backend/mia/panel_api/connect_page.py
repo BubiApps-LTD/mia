@@ -66,6 +66,7 @@ from mia.manage.write_credentials import (
     store_write_credential,
     write_key_refusal,
 )
+from mia.panel_api.actions import requester_name
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     connector_specs,
@@ -78,6 +79,7 @@ from mia.panel_api.forms import CredentialField, credential_fields, validate_cre
 from mia.panel_api.github import seal_token, tested_token
 from mia.panel_api.user_oauth import OAuthStartResult, check_redirect_uri, oauth_connector
 from mia.state.connections import credential_record_id
+from mia.state.demo import DemoConnectionError, refuse_demo_credential
 from mia.state.human_links import WRITE_KEY_MARK, HumanLink, HumanLinkStore
 from mia.state.projects import Connection, ProjectNotFoundError, ProjectSnapshot, ProjectStore
 from mia.state.settings import public_url
@@ -129,6 +131,8 @@ class ConnectForm(_Body):
     """P17.08: an OAuth source; the page starts the provider sign-in instead of saving a key."""
     write_key: bool = False
     """P17.10: the connection's write key (D-13); it is saved as the write record, the read key stays."""
+    requester: str
+    """P24.07 (J-40): the agent that made the link, by its token's or OAuth client's name (untrusted)."""
 
 
 class ConnectSubmit(_Body):
@@ -257,6 +261,7 @@ async def connect_form(link_id: LinkId, request: Request, response: Response) ->
         expires_at=link.expires_at,
         sign_in=sign_in,
         write_key=write_key,
+        requester=requester_name(state_engine(request), link.principal),
     )
 
 
@@ -283,6 +288,8 @@ async def connect_sign_in(
             replace_credential(engine, vault, connection.connection_id, values)
         except ProjectNotFoundError:
             raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE) from None
+        except DemoConnectionError as exc:  # P22.06
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     credential = load_credential(vault, connection.connection_id)
     if credential is None:
         raise HTTPException(
@@ -330,6 +337,8 @@ async def connect_submit(
         replace_credential(engine, vault, connection.connection_id, values)
     except ProjectNotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE) from None
+    except DemoConnectionError as exc:  # P22.06
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     connector = source_connectors(request).get(connection.source)
     credential = load_credential(vault, connection.connection_id)  # registers each value with the redactor
     saved = next(
@@ -365,6 +374,10 @@ async def _submit_write_key(
     """The write key (P17.10, D-13), like the panel's "Enable writes": tested before anything is saved, a
     refused key is a 422 with the readable reason and keeps the link; an accepted one uses the link up and
     is sealed as the write record only (``mia.manage.write_credentials``). The read credential stays."""
+    try:
+        refuse_demo_credential(state_engine(request), connection.connection_id)  # P22.06
+    except DemoConnectionError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     spec = connector_specs(request).get(connection.source)
     refusal = write_key_refusal(connection.source, spec)
     if refusal is not None or spec is None:

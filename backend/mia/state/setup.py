@@ -10,16 +10,20 @@
   ``served_at`` (read as null).
 - ``setup.mode`` (``"demo"`` or ``"connect"``): the wizard's mode choice.
 - ``setup.project_id``: the first project created in connect mode.
-- ``setup.demo`` (``{"status", "error"}``): the demo load started from the wizard (``running``/``done``/
-  ``failed``).
+- ``setup.demo`` (``{"status", "error", "window_start", "window_end"}``): the demo load started from the
+  wizard (``running``/``done``/``failed``) and the dates the demo covers, ``YYYY-MM-DD`` (P20.06): fixed at
+  the first load (``mia demo`` or the wizard) and reused by every later one, so a retry writes nothing new.
 - ``setup.completed_at``: the wizard is finished; the panel opens on the Projects page from then on.
+- ``setup.token`` (``{"hash", "issued_at", "expires_at"}``, P16.14): the live ``mia setup-token`` token, as
+  its SHA-256 only; a newer token overwrites it, so one is live at a time (ADR-0045, M33 option 2).
 
-No value here is a secret: the key material never enters ``state.sqlite``.
+No value here is a secret: the key material never enters ``state.sqlite`` and the setup token is stored as its
+hash.
 """
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Final
 
 from sqlalchemy import Engine, and_, select, update
@@ -33,6 +37,7 @@ MODE_KEY: Final = "setup.mode"
 PROJECT_KEY: Final = "setup.project_id"
 DEMO_KEY: Final = "setup.demo"
 COMPLETED_KEY: Final = "setup.completed_at"
+SETUP_TOKEN_KEY: Final = "setup.token"  # noqa: S105 - a settings key, not a secret
 MODES: Final = ("demo", "connect")
 DEMO_STATUSES: Final = ("running", "done", "failed")
 
@@ -149,6 +154,7 @@ class SetupProgress:
     demo_status: str | None
     demo_error: str | None
     completed_at: str | None
+    demo_window: tuple[date, date] | None = None
 
 
 def setup_progress(engine: Engine) -> SetupProgress:
@@ -163,7 +169,47 @@ def setup_progress(engine: Engine) -> SetupProgress:
         demo_status=demo_status if demo_status in DEMO_STATUSES else None,
         demo_error=demo.get("error") if isinstance(demo, dict) else None,
         completed_at=completed if isinstance(completed, str) else None,
+        demo_window=_window(demo),
     )
+
+
+def _window(demo: Any) -> tuple[date, date] | None:
+    if not isinstance(demo, dict):
+        return None
+    start, end = demo.get("window_start"), demo.get("window_end")
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    try:
+        return date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        return None
+
+
+def demo_window(engine: Engine) -> tuple[date, date] | None:
+    """The stored demo window (first day, last day), or ``None`` before the first load fixed it."""
+    return _window(get_setting(engine, DEMO_KEY))
+
+
+def set_demo_window(engine: Engine, start: date, end: date) -> None:
+    """Record the demo window; the load status beside it is kept."""
+    demo = get_setting(engine, DEMO_KEY)
+    value = dict(demo) if isinstance(demo, dict) else {}
+    set_setting(engine, DEMO_KEY, {**value, "window_start": start.isoformat(), "window_end": end.isoformat()})
+
+
+def demo_seed(engine: Engine) -> int | None:
+    """The seed of the stored demo (P22 review r1), or ``None`` before a load recorded one."""
+    demo = get_setting(engine, DEMO_KEY)
+    value = demo.get("seed") if isinstance(demo, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def set_demo_seed(engine: Engine, seed: int) -> None:
+    """Record the demo seed beside the window; the load status is kept. The panel's load and the demo sandbox
+    read it, so a demo ``mia demo --seed`` wrote keeps its own IDs (P22 review r1)."""
+    demo = get_setting(engine, DEMO_KEY)
+    value = dict(demo) if isinstance(demo, dict) else {}
+    set_setting(engine, DEMO_KEY, {**value, "seed": seed})
 
 
 def set_mode(engine: Engine, mode: str) -> None:
@@ -179,10 +225,59 @@ def set_project(engine: Engine, project_id: str) -> None:
 def set_demo_status(engine: Engine, status: str, error: str | None = None) -> None:
     if status not in DEMO_STATUSES:
         raise ValueError(f"demo status must be one of {', '.join(DEMO_STATUSES)}")
-    set_setting(engine, DEMO_KEY, {"status": status, "error": error})
+    demo = get_setting(engine, DEMO_KEY)
+    value = dict(demo) if isinstance(demo, dict) else {}
+    set_setting(engine, DEMO_KEY, {**value, "status": status, "error": error})
 
 
 def mark_completed(engine: Engine) -> str:
     now = _now()
     set_setting(engine, COMPLETED_KEY, now)
     return now
+
+
+@dataclass(frozen=True)
+class StoredSetupToken:
+    """The live ``mia setup-token`` token as stored: its SHA-256 and its lifetime (P16.14)."""
+
+    token_hash: str
+    issued_at: datetime
+    expires_at: datetime
+
+
+def _moment(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def store_setup_token(engine: Engine, token_hash: str, issued_at: datetime, expires_at: datetime) -> None:
+    """Record a new setup token's hash; it replaces the previous one (one live token at a time)."""
+    set_setting(
+        engine,
+        SETUP_TOKEN_KEY,
+        {
+            "hash": token_hash,
+            "issued_at": issued_at.astimezone(UTC).isoformat(),
+            "expires_at": expires_at.astimezone(UTC).isoformat(),
+        },
+    )
+
+
+def stored_setup_token(engine: Engine) -> StoredSetupToken | None:
+    """The stored setup token, or ``None`` when none was issued (or the value is malformed)."""
+    value = get_setting(engine, SETUP_TOKEN_KEY)
+    if not isinstance(value, dict) or not isinstance(value.get("hash"), str):
+        return None
+    issued, expires = _moment(value.get("issued_at")), _moment(value.get("expires_at"))
+    if issued is None or expires is None:
+        return None
+    return StoredSetupToken(value["hash"], issued, expires)
+
+
+def setup_completed(engine: Engine) -> bool:
+    return isinstance(get_setting(engine, COMPLETED_KEY), str)

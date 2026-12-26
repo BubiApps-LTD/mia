@@ -1,0 +1,18 @@
+MIA demo: synthetic data for 3 apps (iOS + Android), 2025-10-01 to 2026-09-30 (UTC), seed 20260101
+  Mossy Riddle    USD  Apple Ads, Google Ads, Meta, TikTok, RevenueCat, App Store, Google Play
+  Cedar Ritual    EUR  Apple Ads, Google Ads, Meta (TRY), TikTok, RevenueCat, App Store, Google Play
+  Saffron Ladder  TRY  Apple Ads, Google Ads (EUR), Meta, RevenueCat, App Store, Google Play, GA4,
+                       repository demo-studio/saffron-ladder (local copy)
+projects created: 3
+pulls written: 362, already in the lake: 0
+project memory: Mossy Riddle 4 notes, Saffron Ladder 1 note
+known truths (seeded, never computed by MIA): <data>/exports/demo-known-truths.json
+demo ad writes: not enabled (load the demo from the panel or setup_step to try the approval loop)
+
+next: mia rebuild-warehouse, then ask your agent:
+  Why is Saffron Ladder earning less than my other apps?  (all-projects token)
+  Why did Saffron Ladder's revenue drop since August?  (project token)
+  What's my ROAS by country and platform for Mossy Riddle over the last ninety days?  (project token)
+  Which Mossy Riddle campaign should I pause?  (project token)
+  Why did Cedar Ritual's refunds jump in September?  (project token)
+  What changed in Cedar Ritual last week?  (project token)

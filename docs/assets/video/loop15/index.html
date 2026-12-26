@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Built by python3 infra/scripts/video.py from docs/assets/recordings/REC-*.json and the README stills; do not edit by hand. -->
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=1280, height=720"><title>MIA: the 15 s loop (P25.07)</title>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+html,body{margin:0;width:1280px;height:720px;overflow:hidden;background:#0b1220}
+#root{position:relative;width:1280px;height:720px;overflow:hidden;background:#0b1220;font-family:'Inter', sans-serif;color:#f6f5f0}
+.scene{position:absolute;inset:0}
+.win{position:absolute;left:107px;top:47px;width:1067px;height:507px;background:#18233a;border:1px solid #283450;border-radius:12px;overflow:hidden}
+.bar{position:absolute;left:0;right:0;top:0;height:43px;border-bottom:1px solid #283450;display:flex;align-items:center;justify-content:space-between;padding:0 21px;font-size:17px;color:#97a2b4}
+.bar b{color:#f6f5f0;font-weight:700}
+.body{position:absolute;left:27px;top:64px;width:1013px}
+.view{position:absolute;left:0;right:0;top:44px;bottom:0;overflow:hidden}
+.ln{margin:0 0 11px;font-size:20px;line-height:1.3}
+.ln.prompt{font-weight:700}
+.ln.tool{font-family:'JetBrains Mono', monospace;font-size:17px;color:#d2aa55}
+.ln.human{font-size:19px;color:#dcd9cf;font-style:italic}
+.ln.answer{color:#f6f5f0}
+.ln.card{font-size:20px;margin:0 0 8px}
+.cap{position:absolute;left:128px;width:1024px;top:579px;text-align:center;font-size:29px;font-weight:700;line-height:1.25;color:#f6f5f0}
+.note{position:absolute;left:128px;width:1024px;text-align:center;font-size:20px;color:#97a2b4}
+.caveat{display:block;margin-top:4px;font-weight:400;color:#97a2b4}
+.plate{position:absolute;left:50%;top:200px;width:320px;margin-left:-160px}
+.still{position:absolute;left:213px;top:27px;width:853px;height:533px;overflow:hidden;border-radius:9px;border:1px solid #283450}
+.still img{position:absolute;left:0;top:0;width:853px;height:533px}
+.side{position:absolute;left:787px;top:280px;width:440px;padding:16px 19px;background:#18233a;border:1px solid #d2aa55;border-radius:9px}
+.map{position:absolute;left:200px;top:16px;height:547px;width:auto}
+.ask{position:absolute;left:507px;top:200px;width:613px;font-size:29px;font-weight:700;line-height:1.3}
+.url{position:absolute;left:128px;width:1024px;top:373px;text-align:center;font-family:'JetBrains Mono', monospace;font-size:29px;color:#d2aa55}
+</style></head>
+<body><div id="root" data-composition-id="loop15" data-start="0" data-duration="15" data-width="1280" data-height="720" data-fps="30" data-marks-mode="logos">
+<div id="loop" class="clip scene" data-start="0" data-duration="15" data-track-index="1" data-track-kind="graphics"><div class="win"><div class="bar"><span><b>Claude Code 2.1.354</b> · MIA over MCP</span><span>Recorded on demo data</span></div><div class="view"><div id="loop-body" class="body"><p id="loop-l0" class="ln prompt" data-source="REC-1">Why is Saffron Ladder earning less than my other apps? Compare July with September 2026.</p><p id="loop-l1" class="ln tool" data-source="REC-1">project_overview project: &quot;prj-saffron-ladder&quot;</p><p id="loop-l2" class="ln tool" data-source="REC-1">sql_query project: &quot;portfolio&quot;, sql: &quot;SELECT e.project_…</p><p id="loop-l3" class="ln tool" data-source="REC-1">repo_log project: &quot;prj-saffron-ladder&quot;, repo: &quot;demo-stu…</p><p id="loop-l4" class="ln tool" data-source="REC-1">sql_query project: &quot;prj-saffron-ladder&quot;, sql: &quot;SELECT p…</p><p id="loop-l5" class="ln tool" data-source="REC-1">repo_read project: &quot;prj-saffron-ladder&quot;, repo: &quot;demo-st…</p><p id="loop-l6" class="ln answer" data-source="REC-1">Google Play revenue fell 59% (€1,127 → €466) and trial starts fell 69% (141 → 44).</p><p id="loop-l7" class="ln answer" data-source="REC-1">The cause is PR #212, &quot;paywall: preselect the annual trial plan&quot;</p></div></div></div></div>
+<div id="loop-c" class="clip" data-start="0" data-duration="15" data-track-index="9" data-caption="REC-1"><p id="loop-cap" class="cap">The cause is PR #212, &quot;paywall: preselect the annual trial plan&quot;<span class="caveat">Events in currencies the ECB doesn&#x27;t publish are left out.</span></p></div>
+</div>
+<script>
+const tl = gsap.timeline({ paused: true });
+tl.fromTo("#loop-l1",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l2",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l3",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l4",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l5",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l6",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l7",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-l1",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},3.10);
+tl.fromTo("#loop-l2",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},4.40);
+tl.fromTo("#loop-l3",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},5.70);
+tl.fromTo("#loop-l4",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},7.00);
+tl.fromTo("#loop-l5",{opacity:0},{opacity:1,duration:0.12,ease:"power2.out",immediateRender:false},8.30);
+tl.fromTo("#loop-l6",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},9.00);
+tl.fromTo("#loop-l7",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},9.90);
+tl.fromTo("#loop-cap",{opacity:1},{opacity:0,duration:0.4,ease:"power2.in"},2.00);
+tl.fromTo("#loop-cap",{opacity:0},{opacity:1,duration:0.4,ease:"power2.out",immediateRender:false},10.20);
+window.__timelines["loop15"] = tl;
+</script>
+</body></html>

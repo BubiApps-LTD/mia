@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.google_asset_perf_daily
+title: Google Ads asset results by day
 description: >-
   Google Ads App campaign asset results per ad group, asset, field type and day (ad_group_ad_asset_view,
   C-08): impressions, clicks, cost and conversions as Google attributes them to the asset, with Google's

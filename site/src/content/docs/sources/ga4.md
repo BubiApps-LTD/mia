@@ -27,7 +27,7 @@ Connect it on the GA4 (Firebase Analytics) card of the project's **Sources** tab
 2. In Google Analytics open Admin → Property access management of each property and add the service account's e-mail as a Viewer. ([open](https://analytics.google.com/analytics/web/#/admin))
 3. Paste the whole JSON key file here; MIA lists the properties it can read.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [GA4 docs: Data API quickstart](https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries)
 - [Analytics Help: add users and roles](https://support.google.com/analytics/answer/9305788)

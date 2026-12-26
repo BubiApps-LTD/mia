@@ -147,9 +147,9 @@ describe("unassigned", () => {
     expect(apps).toHaveTextContent("com.example.lost");
     expect(apps).toHaveTextContent("No connection of google_play is saved");
     expect(screen.getByText("Every ad unit belongs to a project.")).toBeInTheDocument();
-    expect(screen.getByText(/Published snapshot 3/)).toHaveTextContent(
-      /· Oct 31(, 2026)?, 9:00 AM/,
-    );
+    // P24.01 (J-18): the published time in UTC, never the internal generation number
+    expect(screen.getByText(/^Published 2026-10-31 09:00 UTC\./)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/snapshot \d/i);
   });
 
   it("assigns a campaign to a project with one click", async () => {
@@ -311,12 +311,16 @@ describe("unassigned", () => {
     );
   });
 
-  it("is linked from the sidebar (P13.04)", async () => {
-    renderPanel(new FakeUnassigned(), "/");
+  // P24.01 (ADR-0060): no longer a sidebar item (Home lists it from P24.02); Connections links it
+  it("is linked from Connections, not from the sidebar", async () => {
+    renderPanel(new FakeUnassigned(), "/connections");
     const nav = await screen.findByRole("navigation", { name: "Main" });
-    expect(
-      await within(nav).findByRole("link", { name: /^Needs assignment \(\d+\)$/ }),
-    ).toHaveAttribute("href", "/connections/unassigned");
+    const region = await screen.findByRole("region", { name: "Needs project assignment" });
+    expect(within(region).getByRole("link", { name: "Review" })).toHaveAttribute(
+      "href",
+      "/connections/unassigned",
+    );
+    expect(nav).not.toHaveTextContent(/assignment/i);
   });
 });
 

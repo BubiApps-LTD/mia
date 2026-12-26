@@ -1,0 +1,17 @@
+{
+  "conversation_1": [
+    {"slug": "android-paywall-preselect", "kind": "topic", "title": "Android paywall preselect bug in 4.12.0",
+     "summary": "Why Android trial starts fell after 4.12.0: no plan is preselected on Google Play",
+     "body": "topic.md", "reason": "found the cause of the Android trial drop",
+     "sources": ["conversation", "repo:${repo}:src/paywall/usePaywallPackages.ts"]},
+    {"slug": "product", "kind": "product", "title": "Product",
+     "summary": "Features, releases by version and date, the paywall setup and where its code lives",
+     "body": "product.md", "reason": "recorded the releases and the paywall code",
+     "sources": ["conversation", "repo:${repo}:app.json"]},
+    {"slug": "decisions", "kind": "decisions", "title": "Decisions",
+     "summary": "Owner decisions on $app with their dates and reasons",
+     "body": "decisions.md", "reason": "the owner decided to hold Android paid spend",
+     "sources": ["conversation"]}
+  ],
+  "runlog": {"text": "runlog.txt", "refs": ["android-paywall-preselect", "decisions", "product"]}
+}

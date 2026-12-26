@@ -1,7 +1,7 @@
-# MIA Master TODO — P0 → P13
+# MIA Master TODO — P0 → P25
 
 - **Plan version:** 1.0 · **Baseline:** 2026-10-30 · **Source blueprint:** v1 ([docs/blueprint/mia-blueprint-v1.md](docs/blueprint/mia-blueprint-v1.md) §24–§28)
-- **Overall status:** v1 built through P10; internal pilot on BubiApps' own apps runs before going public ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)); the panel UX round (P13) comes first ([ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)).
+- **Overall status:** v1 built through P10; internal pilot on BubiApps' own apps runs before going public ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)); the panel UX round (P13) is done ([ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)). The public-readiness round P20–P25 (owner-approved plan and decisions of 2026-12-21, [research and decisions](docs/research/public-readiness-2026-12/README.md), ADR-0057…0061) runs with the P16–P19 tasks those decisions released and before the repo goes public (P12.10).
 
 > Format and markers: [docs/development/workflow.md](docs/development/workflow.md#todo-format). The field names `Durum` / `Bağımlılık` / `Amaç`, the headings "Kabul kriterleri" / "Doğrulama" and the phrase "Kritik yol." are parsed by the workflow tooling and stay as they are ([ADR-0024](docs/architecture/adr/0024-blueprint-system-setup.md)). Blueprint manual IDs M-01…M-13 are written M01…M13 here; M14–M16 were added at setup. Details of each task live in the linked docs; a task names only what to build and how it is proven.
 
@@ -9,28 +9,36 @@
 NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual tasks left) · DONE (all tasks `[x]`/`[~]`)
 
 ## Status summary
+Longer per-phase history: [status notes](docs/todo/status-notes.md).
+
 | Phase | Status | Theme | Next open task |
 |---|---|---|---|
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
 | P1 | DONE | Core platform | — |
 | P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
-| P4 | BLOCKED | Connector wave 1 | P4.22 (⏸M23; P4.01–P4.21, P4.23–P4.26 done, phase recorded; Meta docs-verified, ADR-0033; Apple Ads checked on the owner's account in P11.19–P11.24; Google Ads and ASC checked live on 2026-11-25) |
-| P5 | DONE | Connector wave 2 | — (P5.09 skipped, ADR-0033; P5.01–P5.08, P5.10 done, phase recorded) |
-| P6 | DONE | Connector wave 3 | — (P6.09, P6.10 skipped, ADR-0033; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
-| P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
-| P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
-| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.01–P9.11, P9.13–P9.22 done, phase recorded |
-| P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.79 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review, P11.78, P11.79 from the 2026-12-17 redeploy) |
-| P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
-| P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
-| P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
-| P15 | DONE | Chat readiness leftovers | — (P15.01–P15.32 done, phase recorded) |
-| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
-| P17 | IN_PROGRESS | MCP tools for every panel screen | — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded) |
-| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | — (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (P19.01–P19.03, P19.05–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04) |
+| P4 | BLOCKED | Connector wave 1 | P4.22 (⏸M23) ([notes](docs/todo/status-notes.md#p4)) |
+| P5 | DONE | Connector wave 2 | — ([notes](docs/todo/status-notes.md#p5)) |
+| P6 | DONE | Connector wave 3 | — ([notes](docs/todo/status-notes.md#p6)) |
+| P7 | DONE | Link layer and automatic assignment | — ([notes](docs/todo/status-notes.md#p7)) |
+| P8 | DONE | GitHub integration | — ([notes](docs/todo/status-notes.md#p8)) |
+| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) ([notes](docs/todo/status-notes.md#p9)) |
+| P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24) ([notes](docs/todo/status-notes.md#p10)) |
+| P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28, P11.06 ⏸M26, P11.09 ⏸M11 ([notes](docs/todo/status-notes.md#p11)) |
+| P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21); P12.09 ⏸M20, P12.07 ⏸M12, P12.08 ⏸M02, P12.10 ⏸M07,M13,M14 ([notes](docs/todo/status-notes.md#p12)) |
+| P13 | DONE | Panel UX round | — ([notes](docs/todo/status-notes.md#p13)) |
+| P14 | DONE | Real-data chat readiness | — ([notes](docs/todo/status-notes.md#p14)) |
+| P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
+| P16 | DONE | MCP parity infrastructure and agent-first setup | phase review r0: no findings (P16.35 done: mcp_token_create checks a replaced link's expiry with its clock read under the write lock; P16.34 done: a requestState poll reports the step finished on a printed replacement; P16.33 done: a replacement checks expiry with the clock read after the write lock; P16.32 done: a finished reveal is never reported for a fresh new_link link made in the same second; P16.31 done: no replacement link once its step was used; P16.29 done: a completed older link is reported over a newer unused one, a token reveal ends its replacement links; P16.30 dropped: revision 0040 never left this branch; P16.28 done: unused links from before revision 0040 count as elicited; P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
+| P17 | DONE | MCP tools for every panel screen | — (phase review: no findings; P17.45 reveal page no-read table access done; P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
+| P18 | DONE | Project memory: store, budgets and agent access | — (phase review: no open findings; P18.19–P18.25 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
+| P19 | DONE | Project memory: panel, curation and portability | — (phase review r1: no open findings; P19.16–P19.26 done, P19.27 covered by P19.25; P19.28–P19.32 done) ([notes](docs/todo/status-notes.md#p19)) |
+| P20 | DONE | Public-readiness UX blockers | — (phase review r0: no findings; P20.18 done: an exported empty `MIA_PORT` counts as no port given; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
+| P21 | DONE | Agent-first setup | — (phase review r0: no findings, K2 PASS; P21.06 done with the smoke measurement; P21.09–P21.14 done) ([notes](docs/todo/status-notes.md#p21)) |
+| P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
+| P23 | DONE | Brand system | — (phase review r0: no findings; P23.01–P23.09: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page, the hashed forbidden-name scan and filling marks under the MIA mark, ECB and GitHub tiles in the site grid, the name scan matching file-name stems, one-letter extensions in either case done) |
+| P24 | IN_PROGRESS | Panel console | P24.97 (Connect-tab call check), P24.98 (clear answers between a key rotation and the restart); everything else done; the owner accepted the built panel at approval point 2 ([notes](docs/todo/status-notes.md#p24)) |
+| P25 | DONE | README, media, docs and discoverability | — (phase review r0: no findings, K2 PASS; P25.10 done: the owner's picks of approval point 2 applied (approved as built); P25.22–P25.40 done) ([notes](docs/todo/status-notes.md#p25)) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -42,24 +50,8 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 - **Amaç:** Repo skeleton, toolchain, machine gates, the demo identity seed and the desk spikes, so that every later phase is built against enforced rules.
 
 ### Tasks
-- [x] **P0.01 — blueprint-system setup.** Frozen English blueprint, docs tree, ADRs 0001–0024, TODO/RUNLOG, `infra/scripts/gate` with `docs:check`, `blueprint:check`, `invariants:check` (`lang:check` U-07, `ci:guard`, CI triggers D-16) and their tests.
-- [x] **P0.02 — Backend toolchain.** `backend/` per [stack](docs/development/stack.md): `uv`, Python 3.13, FastAPI app factory with `/healthz`, ruff, mypy strict, pytest + pytest-asyncio + hypothesis, import-linter; `verify.sh` runs them and they pass on the empty app.
-- [x] **P0.03 — Panel toolchain.** `panel/` with pnpm, React 19 + Vite + TypeScript strict + Tailwind + shadcn/ui + TanStack Router/Query, eslint, prettier, tsc, vitest, Playwright skeleton; `verify.sh` runs lint/typecheck/test and they pass.
-- [x] **P0.04 — SPDX headers and lang:check coverage.** `SPDX-License-Identifier: AGPL-3.0-only` on every source file, `spdx:check` in `invariants:check`; extend `lang:check` to panel UI strings. Prove each fails once on a deliberate violation.
-- [x] **P0.05 — Container skeleton.** Multi-stage Dockerfile and `deploy/compose.yaml` per [deployment](docs/operations/deployment.md) (127.0.0.1:8790, read-only root, tmpfs /tmp, user 10001, no-new-privileges, `mia_master_key` secret); `image:size` gate (< 400 MB); S-07 settings test.
-- [x] ⛓P0.05 **P0.06 — verify:smoke harness.** `infra/smoke/run.sh`: start the compose stack under a per-worktree project name, wait for health, run checks, always `docker compose down -v`. Grows each phase toward the [§19.1](docs/development/verification.md) flow.
-- [x] **P0.07 — metrics:guard (U-01).** Scan `warehouse/sql/**` and `warehouse/catalog/**` for forbidden column names and cross-column ratio expressions; `vendor_computed` exception only when flagged in the catalog. Prove FAIL on a planted `roas` column.
-- [x] **P0.08 — writes:guard skeleton (U-02, S-05).** import-linter contract: only `ApprovalService` may import the executor; test that the MCP tool list has no approve/execute tool. Prove both fail once.
-- [x] **P0.09 — Security gate suites.** `sandbox:test`, `secrets:test` (+ gitleaks), `egress:test`, `ssrf:test` as pytest suites wired into `gate` and `verify:batch`, each with a probe showing it runs and fails on a violation. Kritik yol.
-- [x] **P0.10 — Data and write gate suites.** `replacement:test`, `erasure:test`, `writes:recovery`, `mcp:budget`, `isolation:test`, `connector:contract`, `warehouse:rebuild`, `migrations:test` as wired pytest suites with a failing probe each.
-- [x] **P0.11 — Static gates.** `catalog:check`, `instructions:lint`, `deprecations:check` + `docs/deprecations.yaml`, `deps:check` (lock files, DuckDB version from the ADR, AGPL-compatible licenses). Prove each once.
-- [x] **P0.12 — CI workflow.** `.github/workflows/ci.yml`: `workflow_dispatch` + `workflow_call` only, `runs-on: [self-hosted, linux, mia-ci]`, concurrency `ci-${{ github.ref }}`, runs `verify:batch`, skips absent components; `invariants:check` PASS.
+- 17 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - [ ] ⏸M03 ⛓P0.12 **P0.13 — First manual CI run.** Dispatch `ci.yml` once on the registered runner; record the result (or NOT RUN + reason) in RUNLOG.
-- [x] **P0.14 — Demo identity seed.** Deterministic seed for 3 projects, iOS/Android apps, 4 ad networks, accounts and campaigns, plus the known-truths file format ([testing](docs/connectors/testing.md)). Input of P1.13.
-- [x] **P0.15 — SP-01 spike: writer, query worker, published generations.** DuckDB 2.0.0 load test (demo ×100): generation publish time and disk cost, READ_ONLY open, locked settings with Parquet reads, ingestion during worker OOM, `max_execution_time`. Result → ADR. Kritik yol.
-- [x] **P0.16 — SP-07 spike: as-of design.** Prototype table macros vs schema redirection vs DuckLake; correct results at < 2× query time. Result → ADR.
-- [x] **P0.17 — SP-08 spike: MCP SDK 2.x.** FastAPI mount, bearer hook, host validation, 2025-11-25 compatibility; connect Claude Code, Codex CLI and Gemini CLI locally (Cursor → MV row). Result → ADR.
-- [x] **P0.18 — Parallel K2 pytest.** `verify:batch` ran the backend suite on one core (~17 min). `pytest-xdist` dev dependency; K2 runs `pytest -n auto --dist loadfile` (`MIA_PYTEST_WORKERS`) without `tests/perf`, then `tests/perf` alone; hypothesis drops its deadline only under xdist. Same tests.
 
 ### Kabul kriterleri
 - `verify:batch` PASS; every gate showed FAIL once on a deliberate violation (RUNLOG row per gate).
@@ -155,14 +147,8 @@ infra/scripts/gate verify:smoke
 - **Amaç:** claude.ai and ChatGPT can connect over HTTPS with OAuth 2.1, and installs can be backed up, restored and upgraded before the pilot.
 
 ### Tasks
-- [x] **P10.01 — OAuth 2.1 authorization server.** RFC 9728 metadata, 401 + `WWW-Authenticate`, PKCE, RFC 8707, RFC 9207 `iss`, consent = panel login; `oauth:test`. Kritik yol.
-- [x] ⛓P10.01 **P10.02 — Client registration.** CIMD through a restricted fetcher (S-11), pre-registration, optional DCR; `ssrf:test` covers CIMD and download URLs. Kritik yol.
-- [x] ⛓P10.02 **P10.03 — scn_oauth_remote_client.** A read-only token cannot reach write tools; full remote client flow on fixtures. Kritik yol.
-- [x] **P10.04 — Public access paths (S-09).** Compose `public` profile with Caddy, Cloudflare Tunnel and Tailscale Funnel guides; the panel refuses an HTTP public URL.
-- [x] **P10.05 — Backup and restore.** Generation-boundary backup (writer barrier, online `state.sqlite` backup, pinned lake manifest), daily local backups (keep 7), `mia backup` to a remote target, `mia restore` with integrity check and rebuild. Kritik yol.
-- [x] ⛓P10.05 **P10.06 — Upgrade path.** Version check (and the opt-in update check of `updates.check`, P2.09, through an egress allowlist, U-05), automatic pre-backup, migrations, background model rebuild, rollback instructions, `lake_format_version`; `scn_backup_restore_upgrade` (J-10) incl. destroyed volume and crashes between ingestion steps. Kritik yol.
+- 7 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - [ ] ⏸M24 ⛓P10.03 **P10.07 — Real remote clients (K4).** claude.ai custom connector and ChatGPT developer mode against a public HTTPS install; MV row.
-- [x] **P10.08 — A panel bearer whose secret starts with `at_` is verified as a panel token.** `backend/mia/oauth/server.py:625` sends every `mia_at_…` bearer only to the OAuth store, so about 1 in 262,144 panel tokens gets 401; fall back to the panel verifier on an unknown hash, with a forced `at_` secret regression test. Kritik yol. Source: P10 phase review (late review, P10-RX-5).
 
 ### Kabul kriterleri
 - `scn_oauth_remote_client` and `scn_backup_restore_upgrade` pass.
@@ -210,9 +196,9 @@ infra/scripts/gate verify:smoke
 ### Tasks
 - 12 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p12-closed-tasks-moved-2026-12-09) on 2026-12-09 for the TODO budget.
 - [ ] ⏸M12 **P12.07 — mcp_exposure defaults (S-10).** Apply the legal review outcome to exposure defaults and docs.
-- [ ] ⏸M02,M08 ⛓P12.05 **P12.08 — Site deploy.** Deploy getmia.dev with approved logos and the chosen analytics (never product telemetry, U-05).
-- [ ] ⏸M20 ⛓P12.01,P12.03 **P12.09 — Fresh-install run (K4).** A new person or a fresh agent completes J-01 from the README on a clean machine without help; MV row.
-- [ ] ⏸M07,M08,M13,M14 ⛓P12.09 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
+- [ ] ⏸M02 ⛓P12.05,P25.08,P23.03 **P12.08 — Site deploy.** Deploy getmia.dev with approved logos and the chosen analytics (never product telemetry, U-05).
+- [ ] ⏸M20 ⛓P12.01,P12.03,P25.06,P21.06 **P12.09 — Fresh-install run (K4).** A new person or a fresh agent completes J-01 from the README on a clean machine without help; MV row.
+- [ ] ⏸M07,M13,M14 ⛓P12.09,P25.06,P25.09,P25.10 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
 - [ ] ⏸M21 **P12.12 — Install the live-check routine (P12.02 follow-up).** After the P12.02 work is merged to `main` (the routine runs `run.sh` from `/home/mahir/Documents/mia`), run `infra/routines/mia-connector-health/install.sh`, `bin/routine-run mia-connector-health --dry-run`, `bin/routine-sync --only mia-connector-health` and commit it through the routines repo's PR flow; one scheduled run writes `~/.local/state/mia-connector-health/latest.md`. Live credentials stay empty until M04/M17. `test_connector_health_routine` checks the installed copy matches. Install, dry run, sync and routines PR #15 are done; open until the first scheduled run (M21) is confirmed.
 
 ### Kabul kriterleri
@@ -239,36 +225,15 @@ infra/scripts/gate verify:smoke
 
 ## P16 — MCP parity infrastructure and agent-first setup
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P15
 - **Amaç:** An installer can set MIA up with an agent over MCP alone: new scopes, bootstrap token, human pages reached through URL elicitation for secrets and approvals, generated guide resources and instructions, and the `mcp:parity` gate ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md), ADR-0043…0047).
 
 ### Tasks
-- [ ] ⏸M31 **P16.01 — Decision: human approval channel over MCP (U-02).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1601).
-- [ ] ⏸M32 **P16.02 — Decision: printed-link fallback for clients without URL elicitation.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1602).
-- [ ] ⏸M33 **P16.03 — Decision: bootstrap setup token and the single-use admin setup page.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1603).
-- [x] ⛓P15.05 **P16.04 — An agent can test a connection over MCP (`connection_test`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1604). Kritik yol.
-- [x] ⛓P15.03,P15.07,P16.04 **P16.05 — sync_status says why a connection stopped and when it is tested next.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1605). Kritik yol.
-- [x] **P16.06 — MCP scopes `configure`, `secrets` and `admin`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1606). Kritik yol.
-- [x] ⛓P16.06 **P16.07 — A call without the needed scope gets a step-up answer.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1607). Kritik yol.
-- [x] **P16.08 — Single-use human links live in state.sqlite.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1608). Kritik yol.
-- [x] ⛓P16.08 **P16.09 — Tools can ask the human through URL and form elicitation.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1609). Kritik yol.
-- [ ] ⛓P16.02,P16.09 **P16.10 — Clients without URL elicitation get a printed single-use link.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1610). Kritik yol.
-- [x] ⛓P16.04,P16.06,P16.09 **P16.11 — A source credential is entered on a single-use MIA page (`connection_credential_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1611). Kritik yol.
-- [x] **P16.12 — A secret pasted into a tool argument is refused and kept out of the audit.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1612). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P16.13 — Setup over MCP: `setup_status` and `setup_step`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1613). Kritik yol.
-- [ ] ⛓P16.03,P16.06,P16.13 **P16.14 — A fresh install prints a short-lived setup token that reaches only the setup tools.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1614). Kritik yol.
-- [ ] ⛓P16.08,P16.09,P16.14 **P16.15 — The human sets the admin password, TOTP and key backup on a single-use setup page (`setup_admin_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1615). Kritik yol.
-- [x] ⛓P16.07 **P16.16 — Agent guide resources and setup prompts are generated from code.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1616). Kritik yol.
-- [x] ⛓P16.16,P15.15,P15.16,P15.11,P15.14 **P16.17 — Server instructions are short, generated and point to the guide.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1617). Kritik yol.
-- [x] ⛓P16.16 **P16.18 — The parity table becomes a machine gate (`mcp:parity`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1618). Kritik yol.
-- [x] ⛓P16.18 **P16.19 — Tool schemas in the docs are generated and checked byte for byte.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1619). Kritik yol.
-- [x] ⛓P16.09 **P16.20 — Scenario harness: an MCP agent with a test browser that completes MIA's pages.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1620).
-- [x] ⛓P15.02,P16.04,P16.20 **P16.21 — Scenario: an agent recovers an auth_error connection without the panel.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1621).
-- [x] ⛓P16.08,P16.09 **P16.22 — Irreversible CLI jobs are confirmed on a single-use MIA page (`need_human_confirm`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1622). Kritik yol.
-- [x] ⛓P16.08,P16.22 **P16.23 — `HumanLinkStore.sweep` runs on a schedule.** `backend/mia/state/human_links.py:221` `sweep()` had no caller, so expired links and their sealed vault records (U-08/S-01) piled up; added the in-process job and a test. Kaynak: P16 faz review.
-- [x] ⛓P16.13 **P16.24 — The generated site MCP tool reference lists `setup_status` and `setup_step`.** `backend/mia/sitegen.py:240` `_lists` lacked `setup=`; fixed, and `site:check` now compares with the live tool list. Kaynak: P16 faz review.
-- [x] ⛓P16.24 **P16.25 — `site:check` also catches a live MCP tool left out of the site generator.** `backend/mia/sitegen.py:555` compares `tool_names()` with `TOOLS`, not the running app: a tool from a new service missing in `_lists` and `TOOLS` is served but absent from the reference, and `site:check` passes; compare against the production-built app's tool list, with a test. Kaynak: P16 faz review.
+- 19 closed tasks of P16, P19, P23, P24 and P25 moved to [docs/todo/archive.md](docs/todo/archive.md#closed-tasks-of-p16-p19-p23-p24-p25-moved-2026-12-23) for the TODO budget.
+- 12 closed leftover tasks of P16–P21 moved to [docs/todo/archive.md](docs/todo/archive.md#p16p21-leftover-tasks-closed-moved-2026-12-22) for the TODO budget.
+- 6 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
+- 19 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 
 ### Kabul kriterleri
 - No secret passes through the LLM (U-08/S-01) and no agent approves its own proposal (U-02): proven by `secrets:test`, `writes:guard` and the scenario harness.
@@ -282,125 +247,23 @@ infra/scripts/gate verify:smoke
 
 ## P17 — MCP tools for every panel screen
 
-- **Durum:** IN_PROGRESS
-- **Bağımlılık:** P16
-- **Amaç:** Every panel route and wizard step has its MCP tool or a documented human-page exception; an agent goes from zero install to the first answer over MCP only ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md)).
-
-### Tasks
-- [x] ⛓P16.06,P16.09 **P17.01 — `human_step_link` opens the exact panel page for human-only steps.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1701). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.02 — Source catalog over MCP (`sources_catalog`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1702). Kritik yol.
-- [x] ⛓P16.05,P16.06 **P17.03 — Connections over MCP: `connections_list` and `connection_get`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1703). Kritik yol.
-- [x] ⛓P16.11,P16.20,P17.02 **P17.04 — The agent creates a connection; the human enters its key on the MIA page (`connection_create`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1704). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.05 — Connection and stream settings over MCP: `connection_update` and `stream_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1705). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.06 — Sync now and retry failed history over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1706). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.07 — Discover and bind connection parts over MCP: `connection_discover` and `bindings_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1707). Kritik yol.
-- [x] ⛓P16.11,P16.20 **P17.08 — OAuth sources sign in through the credential link, and the pending sign-in survives a restart.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1708). Kritik yol.
-- [x] ⛓P16.04,P16.09,P17.01 **P17.09 — Disconnect and write-key removal over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1709). Kritik yol.
-- [x] ⛓P16.11 **P17.10 — The write key is entered by the human on the credential page (D-13).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1710). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.11 — Projects over MCP: `project_create`, `project_update` and a fuller `project_overview`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1711). Kritik yol.
-- [x] ⛓P16.09,P17.01,P17.11 **P17.12 — Project deletion over MCP after a human confirm (`project_delete`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1712). Kritik yol.
-- [x] ⛓P17.11 **P17.13 — Apps over MCP: `app_add`, `app_update` and `app_remove`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1713). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.14 — Project repositories over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1714). Kritik yol.
-- [x] ⛓P16.04,P17.01 **P17.15 — The repo read-deny list over MCP, tighten-only.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1715). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.16 — SKAN conversion value schemas over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1716). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.17 — Unassigned parts over MCP: `unassigned_list` and `unassigned_assign`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1717). Kritik yol.
-- [x] ⛓P16.04,P17.01 **P17.18 — Settings over MCP: `settings_get` and `settings_set`, safe changes only.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1718). Kritik yol.
-- [x] ⛓P16.04,P16.06,P16.12 **P17.19 — Logs and the call audit over MCP: `logs_get` and `mcp_calls_list`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1719). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.20 — Agent token list and revoke, and the bundle, over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1720). Kritik yol.
-- [ ] ⛓P16.08,P16.09,P16.14 **P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1721). Kritik yol.
-- [x] ⛓P16.04,P17.01 **P17.22 — OAuth clients, grants and DCR over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1722). Kritik yol.
-- [x] ⛓P16.06 **P17.23 — An OAuth grant can be restricted to projects.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1723). Kritik yol.
-- [x] ⛓P16.04,P17.01 **P17.24 — Guardrails over MCP, tighten-only: `guardrails_get` and `guardrails_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1724). Kritik yol.
-- [x] ⛓P16.06 **P17.25 — Proposal review detail, a cancel reason and manual-step dismissal over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1725). Kritik yol.
-- [x] ⛓P17.25 **P17.26 — Undo proposals and manual-step verification over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1726). Kritik yol.
-- [ ] ⛓P16.01,P16.08,P16.09 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1727). Kritik yol.
-- [x] ⛓P16.04,P16.06 **P17.28 — Installation report and backups over MCP: `system_doctor`, `backup_create` and `backups_list`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1728). Kritik yol.
-- [x] ⛓P16.04,P16.06,P16.22 **P17.29 — Warehouse rebuild and lake compaction over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1729). Kritik yol.
-- [x] ⛓P16.04,P16.06,P16.12,P16.22 **P17.30 — Erasure over MCP after a human confirm on the MIA page (`person_purge`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1730). Kritik yol.
-- [x] **P17.31 — Data screens and MCP give the same answers.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1731).
-- [ ] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1732).
-- [ ] ⛓P16.18,P16.19,P17.01,P17.02,P17.03,P17.04,P17.05,P17.06,P17.07,P17.08,P17.09,P17.10,P17.11,P17.12,P17.13,P17.14,P17.15,P17.16,P17.17,P17.18,P17.19,P17.20,P17.21,P17.22,P17.23,P17.24,P17.25,P17.26,P17.27,P17.28,P17.29,P17.30,P17.31,P17.32 **P17.33 — No planned parity row remains.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1733).
-- [x] **P17.34 — Known issue: Restore settles owed erasure ids without erasing their rows.** (backend/mia/lake/erasure.py ~700) Source: P17 review r3.
-- [x] **P17.35 — Known issue: A restart can settle an erasure with personal ids still in evidence.** (backend/mia/lake/erasure.py ~570) Source: P17 review r3.
-- [x] **P17.36 — Known issue: A pull can commit an owed id after restart recovery scanned for it.** (backend/mia/lake/erasure.py ~668) Source: P17 review r3.
-- [x] **P17.37 — Known issue: A backup can pair a new suppression list with stale erasure debt.** (backend/mia/backup.py ~318) Source: P17 review r3.
-- [x] **P17.38 — Known issue: Restart recovery can miss an older GA4 pull before the first counted publish.** (backend/mia/warehouse/publisher.py ~539) Source: P17 review r3.
-- [x] **P17.39 — Known issue: An already-suppressed id inside a JSON payload makes every retry of a pull fail.** (backend/mia/lake/writer.py) Source: P17 review r3.
-- [x] **P17.40 — Known issue: The final suppression check can block the service event loop.** (backend/mia/lake/suppression.py) Source: P17 review r3.
-- [x] **P17.41 — Known issue: A K1 lane killed with an empty result file can pass verification.** (infra/scripts/verify.sh) Source: P17 review r3.
-- [x] **P17.42 — Restart recovery scrubs saved evidence for every transitively linked id.** After a restart only ids hashed in pending.json are scanned whole, so a transitively linked alias C (pending holds B) survives in evidence like `https://example.test/users/alias-c/view` (backend/mia/lake/erasure.py ~626). Major. Source: P17 phase review.
-- [x] **P17.43 — A backup takes one consistent snapshot of pending.json and suppression.json even before erasure/ exists.** A backup started before erasure/ exists takes no lock and can copy a newer suppression list without the matching pending debt (backend/mia/lake/suppression.py ~360). Source: P17 phase review.
-
-### Kabul kriterleri
-- `mcp:parity` reports no `planned` row; every new tool is in docs/mcp/tools.md, the generated instructions and guide resources.
-- `scn_mcp_only_setup` passes with fake providers without calling the panel API directly.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-```
+- **Durum:** DONE · 2 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p17)
 
 ## P18 — Project memory: store, budgets and agent access
 
-- **Durum:** IN_PROGRESS
-- **Bağımlılık:** P14, P16
-- **Amaç:** Every project keeps a small, curated, versioned Markdown memory (overview, product, ads, revenue, data notes, decisions, glossary, conventions, topics, runlog) that agents write from conversations and read at the start of the next one; limits are refused at write time ([specs](docs/product/project-memory-tasks.md), [research](docs/research/project-memory-2026-12/README.md), ADR-0050…0054). Every operation also exists in the panel (P16 parity).
-
-### Tasks
-- [ ] ⏸M40 **P18.01 — Owner decision: how agent memory writes land.** Spec: [P18](docs/product/project-memory-tasks.md#p1801).
-- [ ] ⏸M41 **P18.02 — Owner decision: figures in memory (U-01).** Spec: [P18](docs/product/project-memory-tasks.md#p1802).
-- [x] **P18.03 — Memory store: notes, proposals and append-only revisions in state.sqlite.** Spec: [P18](docs/product/project-memory-tasks.md#p1803). Kritik yol.
-- [x] ⛓P18.03 **P18.04 — Note kinds, slugs, links and templates.** Spec: [P18](docs/product/project-memory-tasks.md#p1804).
-- [x] ⛓P18.04 **P18.05 — Budgets refused at write time; `memory:budget` gate.** Spec: [P18](docs/product/project-memory-tasks.md#p1805).
-- [x] ⛓P18.05 **P18.06 — Content screening: secrets, personal data, instruction-like and hidden text.** Spec: [P18](docs/product/project-memory-tasks.md#p1806). Kritik yol.
-- [ ] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](docs/product/project-memory-tasks.md#p1807).
-- [x] ⛓P18.05 **P18.08 — Runlog entries and rotation.** Spec: [P18](docs/product/project-memory-tasks.md#p1808).
-- [x] ⛓P18.05 **P18.09 — Staleness flags and near-duplicate refusal.** Spec: [P18](docs/product/project-memory-tasks.md#p1809).
-- [x] ⛓P18.08,P18.09 **P18.10 — Generated index and brief.** Spec: [P18](docs/product/project-memory-tasks.md#p1810).
-- [x] ⛓P18.10 **P18.11 — MCP read tools: memory_index, memory_read, memory_search, memory_history.** Spec: [P18](docs/product/project-memory-tasks.md#p1811). Kritik yol.
-- [x] ⛓P18.03 **P18.12 — The `memory` scope.** Spec: [P18](docs/product/project-memory-tasks.md#p1812). Kritik yol.
-- [x] ⛓P18.06,P18.10,P18.11,P18.12 **P18.13 — MCP write tools.** Spec: [P18](docs/product/project-memory-tasks.md#p1813). Kritik yol.
-- [x] ⛓P18.11 **P18.14 — The brief reaches the agent at conversation start.** Spec: [P18](docs/product/project-memory-tasks.md#p1814). Kritik yol.
-- [x] ⛓P18.13 **P18.15 — Isolation and project deletion cover memory.** Spec: [P18](docs/product/project-memory-tasks.md#p1815). Kritik yol.
-- [x] ⛓P18.13 **P18.16 — Panel API: the note operations on the same service.** Spec: [P18](docs/product/project-memory-tasks.md#p1816).
-
-### Owner decisions
-| M40 | Decide how agent memory writes land ([P18.01](docs/product/project-memory-tasks.md#p1801); recommended: direct for new knowledge, review for owner-confirmed text) | Write path | P18.01 | OPEN |
-| M41 | Decide whether figures may be stored in memory ([P18.02](docs/product/project-memory-tasks.md#p1802); recommended: only with a date and a source) | U-01 | P18.02 | OPEN |
-
-### Kabul kriterleri
-- Every spec test was red before its code and is green; `memory:budget`, `isolation:test`, `secrets:test`, `mcp:conformance`, `mcp:budget` and `instructions:lint` are green.
-- No write path (MCP, panel API, import, system) can exceed a limit or store a vault value; notes are served escaped with provenance; `oauth:test` covers the `memory` scope.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate memory:budget
-```
+- **Durum:** DONE · 3 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p18)
 
 ## P19 — Project memory: panel, curation and portability
 
-- **Durum:** NOT_STARTED
+- **Durum:** DONE
 - **Bağımlılık:** P18
 - **Amaç:** The owner reads, edits, confirms, reviews, reverts, exports and imports each project's memory in a finished panel tab, and an agent provably recalls in a new conversation what it learned in an earlier one ([specs](docs/product/project-memory-tasks.md)).
 
 ### Tasks
-- [x] ⛓P18.16 **P19.01 — Memory tab: index and reader.** Spec: [P19](docs/product/project-memory-tasks.md#p1901).
-- [x] ⛓P19.01 **P19.02 — Note editor with live budget and conflict handling.** Spec: [P19](docs/product/project-memory-tasks.md#p1902).
-- [x] ⛓P19.01 **P19.03 — History, diff and revert.** Spec: [P19](docs/product/project-memory-tasks.md#p1903).
-- [ ] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](docs/product/project-memory-tasks.md#p1904).
-- [x] ⛓P19.01 **P19.05 — Memory settings per project.** Spec: [P19](docs/product/project-memory-tasks.md#p1905).
-- [x] ⛓P18.16 **P19.06 — Export as an Obsidian vault.** Spec: [P19](docs/product/project-memory-tasks.md#p1906).
-- [x] ⛓P19.06 **P19.07 — Import Markdown or an Obsidian vault.** Spec: [P19](docs/product/project-memory-tasks.md#p1907).
-- [ ] ⛓P19.04,P18.14,P18.15 **P19.08 — End-to-end: an agent learns in one conversation and knows in the next.** Spec: [P19](docs/product/project-memory-tasks.md#p1908). Kritik yol.
-- [x] ⛓P19.07 **P19.09 — A valid topic named `readme` is dropped on re-import.** `importer.py:285`, [scenario](docs/product/project-memory-tasks.md#p1909-review). Kaynak: P19 faz review.
-- [x] ⛓P19.03 **P19.10 — Repository source links keep the repository and file path.** `memory-history.tsx:71`, [scenario](docs/product/project-memory-tasks.md#p1910-review). Kaynak: P19 faz review.
-- [x] ⛓P19.07 **P19.11 — Unreadable ZIP members are refused per file, not by failing the preview.** `importer.py:165`, [scenario](docs/product/project-memory-tasks.md#p1911-review). Kaynak: P19 faz review.
-- [x] ⛓P19.07 **P19.12 — An invalid unquoted verification date no longer aborts the import.** `importer.py:248`, [scenario](docs/product/project-memory-tasks.md#p1912-review). Kaynak: P19 faz review.
-- [x] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](docs/product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
-- [x] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](docs/product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
-- [x] ⛓P19.07 **P19.15 — Damaged bzip2 or LZMA zip members are refused per file.** `importer.py:175`, [scenario](docs/product/project-memory-tasks.md#p1915-review). Kaynak: P19 faz review.
+- 2 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
+- 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
+- 6 closed tasks (P19.16–P19.21) moved to [docs/todo/archive.md](docs/todo/archive.md#p19-phase-review-leftovers-closed-moved-2026-12-22) for the TODO budget.
+
 
 ### Kabul kriterleri
 - `scn_project_memory` passes on the demo site; `mcp:parity` lists every memory tool with its panel route or a reasoned exemption.
@@ -412,6 +275,113 @@ infra/scripts/gate verify:batch
 infra/scripts/gate verify:smoke
 ```
 
+## P20 — Public-readiness UX blockers
+
+- **Durum:** DONE · 2 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p20)
+
+## P21 — Agent-first setup
+
+- **Durum:** DONE · 3 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p21)
+
+## P22 — Demo story
+
+- **Durum:** DONE · 8 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p22)
+
+## P23 — Brand system
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P22
+- **Amaç:** One brand system before any later surface is drawn: the owner's nameplate (`M.I.A` in heavy condensed capitals over MOBILE INTELLIGENCE AGENT in a double-ruled rectangle) in every needed form, one ink/paper/brass token set with violet retired, real vendor source marks behind one text-tile flag with a trademark footnote and no Apple logo, a brand guidelines page and a hashed forbidden-name scan ([specs](docs/product/public-readiness-demo-brand-tasks.md#p2301), [ADR-0057](docs/architecture/adr/0057-brand-system-nameplate-and-source-marks.md)).
+
+### Tasks
+
+### Kabul kriterleri
+- Every task's red-first test was red before its code and is green; `gates:test` (`test_brand.py`, `test_forbidden_names.py`), `site:check`, `lang:check`, `invariants:check`, `docs:check` and the panel tests, budget and rendered-contrast e2e are green.
+- The nameplate files exist in every listed form, built by `brand_build.py`, outlined only, on the token set; the 16 px favicon is legible, the avatar survives a circular crop, the plate's edge holds ≥ 3:1 on white, the social card uses one type family with a legible caption at 400 px, and the stops stay visible at a 20 px high plate (J-01, J-02, J-03, J-38 re-read for the nameplate). The three brass variants and the contact sheet are ready for the owner's pick at approval point 2.
+- One token set (`docs/assets/brand/tokens.json`) drives `brand.css`, the panel and the site; every listed contrast pair passes; no violet value remains outside the exempt history paths.
+- Every source shows the vendor's own unmodified file in its official colours or a text tile in the same shape; App Store Connect and Apple Ads are always text tiles; one flag switches the panel, the site and the media generators to text tiles; the trademark footnote is in the README, the site footer and `NOTICE` (G-LEGAL).
+- The brand page exists and is linked; the repository has no real intelligence or security service name outside the frozen blueprint, proven by the hashed scan, and the test data holds no plain name.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+infra/scripts/gate gates:test
+infra/scripts/gate site:check
+infra/scripts/gate lang:check
+cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.spec.ts e2e/sources.spec.ts
+```
+
+## P24 — Panel console
+
+- **Durum:** IN_PROGRESS
+- **Bağımlılık:** P23
+- **Amaç:** The panel becomes a console that answers "is MIA working, what did my agent do, does anything need me": one shell with two themes and a freshness pill, Home at `/`, an Activity stream with `activity_list`, one Approvals inbox with every state, the project, Connections and Memory screens, Agents & access with expiry and last call, human pages at 390 px, a command palette and a System & security page, each with its MCP counterpart or documented exception (R-MCP) ([specs](docs/product/public-readiness-panel-readme-tasks.md#p2401), [ADR-0060](docs/architecture/adr/0060-panel-information-architecture-home-activity-system.md), [mockups](docs/research/public-readiness-2026-12/panel-mockups/README.md)).
+
+### Tasks
+- 38 closed tasks of P23, P24 and P25 moved to [docs/todo/archive.md](docs/todo/archive.md#closed-tasks-of-p23-p24-p25-moved-2026-12-25) for the TODO budget.
+- 35 closed tasks of P16, P19, P23, P24 and P25 moved to [docs/todo/archive.md](docs/todo/archive.md#closed-tasks-of-p16-p19-p23-p24-p25-moved-2026-12-25) for the TODO budget.
+- 50 closed tasks of P16, P19, P23, P24 and P25 moved to [docs/todo/archive.md](docs/todo/archive.md#closed-tasks-of-p16-p19-p23-p24-p25-moved-2026-12-24) for the TODO budget.
+- [x] ⛓P24.48,P24.49,P24.50,P24.51,P24.52,P24.53,P24.54,P24.55,P24.56,P24.57,P24.58,P24.59,P24.60,P24.61,P24.62,P24.63,P24.64,P24.65,P24.66,P24.67,P24.68,P24.69,P24.70,P24.44,P24.46,P24.47 **P24.08 — Command palette, empty states and operator microcopy without internal words.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2408). Built and every fix task P24.22–P24.70 checked; both G-JUDGE (panel) rounds stay below the mean of 8 (7.00–7.33 in round 2), so it stays open until the owner decides the judge gate at approval point 2 (M43).
+- [x] **P24.92 — Punctuation-end variants no longer push an ordinary reject note over the 96-candidate limit.** `backend/mia/panel_api/security.py:126`: with no stored password length, a note like `Too costly; ROAS fell (week 3) - "pause" it now, ok?!` gives 120 candidates (81 before P24.71) and is refused as 422 REJECT_TEXT_UNCHECKED; keep the P24.71 variants but stay within the limit. Kaynak: P24 faz review.
+- [x] **P24.93 — A review link whose change the agent cancelled or that expired does not say it was decided in another tab.** `panel/src/review/review-page.tsx:297`: goneState() returns `used` for any status other than pending_approval, so a cancelled or expired change reads 'already decided in another tab' although nothing was sent; only decided statuses read so, cancelled and expired keep 'Nothing was sent'. Kaynak: P24 faz review.
+- [x] **P24.94 — Approvals, Home and the sidebar agree with what they show.** (1) Sidebar: the count badge on the active item is a light pill with an unreadable number (`panel/src/shell/app-shell.tsx`, since P24.67); (2) Home says "Two items need you" above one row, and the row repeats a campaign name ("Website traffic, Website traffic"); (3) a 7-day token is listed as an expiry warning the moment it is created (warn within 3 days of expiry, or one quarter of the lifetime when shorter); (4) the one-time review page names a campaign only by its id while the panel review shows its name; (5) the guardrail-block text calls a 40.00 to 45.00 USD change "an increase of 60.0%" (inbox fixture or engine: find which and fix the wrong one) and the review page names another limit for the same check; (6) Agents & access: the client picker defaults to Claude Desktop and its "Check the connection" shows the local agent's last call. Each with a red-first panel or backend test. Kaynak: son temiz kurulum turu ve onay görüntüleri.
+- [x] **P24.95 — The setup path keeps its place.** (1) Reopening the single-use admin page after the password step (a reload or a second tab) says "expired or already used" and `setup_admin_link` then refuses: the signed-in session keeps the page until the wizard ends; (2) the Encryption key step is marked done before any download, then open, and a reload forgets the download: derive it from `downloaded_at`; (3) during setup `projects_list` answers `portfolio_access: false` while portfolio reads work (P21.11): report what the call path allows; (4) the throwaway demo's banner prints `docker exec mia agent-header` and the server name `mia`: in `MIA_TRY=demo` it prints the container's own name; (5) `agent-header` takes 3.6 to 9 s per run (CLI start): give the helper a light entry point and a test that bounds its imports. Kritik yol. Kaynak: son temiz kurulum turu ve onay görüntüleri.
+- [x] **P24.96 — What MIA tells an agent and a demo reader is what happened.** (1) A scope refusal answers HTTP 403, and a client on the MCP Python SDK shows only "Server returned an error response", so the `propose_access` guidance never reaches the agent: return the refusal as a tool result with `isError` and the text (check `mcp:conformance` and the spec revision the server speaks), or say in the instructions to call `human_step_link`; (2) a restart or a budget increase refused for a missing account limit names the Guardrails page and the limit; (3) `sql_query` parse errors carry terminal escape codes: strip them; (4) `tokens_list` over MCP still lists every helper token (27 rows): one row for the local agent as in the panel; Home counts setup-phase helper calls as a second agent with "Project unknown"; a refused `actions_propose` is summarised as "suggested an ad change"; (5) on a demo-only install Connections lists ECB under "Fresh" with "Key verified", Data > Freshness shows "Last complete sync" without the sample-data label and the Data explorer shows "Last sync" on demo tables (P24.85 and P24.32 fixed the other screens). Kritik yol. Kaynak: son temiz kurulum turu ve onay görüntüleri.
+- [ ] **P24.97 — The Connect-tab call check ignores the local agent's calls even when its helper tokens were swept or crowd the page.** `panel/src/mcp/connect-tab.tsx:115`: CallStatus skips only helper token IDs still listed, so swept `hlp_` IDs and `setup` calls make a never-set-up client look connected, and a busy local agent can push another client's call off the 50-call page; skip by the `hlp_` prefix and `setup` too, or filter on the server, with a red-first test. Kaynak: P24 faz review.
+- [ ] **P24.98 — Between `mia rotate-key` and the restart the panel says "restart MIA with the new key" instead of answering 500.** While the service still holds the old key, every vault read fails: an approval confirmed with the right password answers 500 on `writes.approval_key` (`backend/mia/app.py` `approval_key`, `backend/mia/actions/approval.py:287`; it fails closed, nothing is sent), the single-use review page spends its link before that failure (`backend/mia/panel_api/review_page.py`), and a sign-in with two-factor on answers 500 on `panel.totp` (`PanelAuth.verify_totp`). Older than this round; found by the pre-merge review. Map a vault key mismatch on these paths to one clear answer (503 with the restart hint), load the signing key before the review link is used, and rename `test_a_password_confirmed_approval_works_after_a_key_rotation` to what its fixture proves. Also: `mia reset-password` leaves the stored password length until the next sign-in (say so in `docs/security/secrets.md`), and a failed length delete keeps the old length. Red first on the running app with the real `mia rotate-key`. Kaynak: birleştirme öncesi inceleme. Kritik yol.
+
+### Kabul kriterleri
+- Every mockup screen in `docs/research/public-readiness-2026-12/panel-mockups/` is built or its cut is recorded; no "PROPOSED" label, no second human user, no business metric on any screen (U-01 render tests PASS).
+- Every new route has its MCP tool or exception row: `activity_list`, `human_requests_list`, `system_doctor` route, `tokens_list` and `actions_get` field additions, and if needed `memory_proposals_list`.
+- J-11…J-22 and J-40 each closed by the named task with a capture; ux-audit blocker X-08 (P24.04) and majors X-01, X-04, X-05, X-06, X-09, X-10, X-22, X-23, X-24, X-29, X-31, X-32, X-33, X-36, X-40 closed (G-UX; X-15, X-16, X-26, X-38 closed in P20).
+- Human pages pass the 390 px Playwright run; every state listed in the phase rules exists.
+- G-JUDGE (panel, in P24.08): the three persona judges and the cross-family judge rescore the built panel; a score below 8 mean or any dimension below 6 reopens the named task.
+- `pnpm -C panel budget` under 300 KB gzip; rendered contrast and colour-vision simulation PASS in both themes.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+infra/scripts/gate mcp:parity
+infra/scripts/gate mcp:conformance
+infra/scripts/gate isolation:test
+infra/scripts/gate writes:guard
+infra/scripts/gate secrets:test
+infra/scripts/gate panel:security
+infra/scripts/gate migrations:test
+pnpm -C panel budget
+```
+
+## P25 — README, media, docs and discoverability
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P24
+- **Amaç:** A README whose every sentence and number is sourced and checked: a media manifest and `media:check`, recordings REC-0…REC-6 from real MCP sessions on pinned demo data, the hero and section visuals, linked docs pages, the README swap behind the `readme:truth` gate as the last README change, a video, the site, `llms.txt`, the MCP registry file and a launch kit. Nothing is published, uploaded, submitted or posted ([specs](docs/product/public-readiness-panel-readme-tasks.md#p2501), [ADR-0061](docs/architecture/adr/0061-readme-truth-gate-and-media-pipeline.md), [README draft](docs/research/public-readiness-2026-12/readme-draft.md)).
+
+### Tasks
+- [x] ⛓P25.06 **P25.10 — Apply the owner's picks of approval point 2.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2510). Approved as built: ADR-0057 and the brand page name the nameplate (`mia-logo-paper.svg`, 40 px) in the sidebar, the catalog has a "Later" line for the four sources; names, hero and README: no change.
+- [x] **P25.38 — Guide text says `mcp_token_create` mints only scopes the calling token holds, and that `propose` comes only from the Agents page.** `backend/mia/mcp/guide.py:218` tells an agent with `admin` to mint a wider token with `mcp_token_create`, but `admin_tools.py:1197` refuses any scope the caller lacks (and U-02 grants no `propose`). Kaynak: P25 faz review.
+- [x] **P25.39 — The demo's known truths can be found, and the README's small faults.** (1) `docs/faq.md` says the demo's planted causes are "written down, so you can check your agent's answer" and nothing says where (major): name the file (`/data/exports/demo-known-truths.json`) and the `docker exec mia cat` line in the FAQ and the use-case page, and have `setup_status` name it after a demo load (output schema, `docs/mcp/tools.md`, parity note); (2) `docs/faq.md:29` links a heading that no longer exists (`#throwaway-demo-today`); (3) the README's key backup line writes `mia_master_key.backup` into the git checkout: write it to the home folder and ignore `mia_master_key*`; (4) REC-6's final frame ends on an ellipsis line with a third of the card empty and REC-4's tool line is cut at `sql_quer…`: the still shows the answer, not a cut line; (5) the phone hero is taller than a 390 x 844 screen: the question and the answer come first; (6) a host name wraps inside a word in Outbound calls. `readme:truth`, `media:check`, `docs:check`. Kaynak: son temiz kurulum turu ve onay görüntüleri.
+- [x] **P25.40 — The panel capture pipeline runs green again.** `panel/e2e/capture.spec.ts:243` waits for a "Review and approve" link that P24.50 and P24.52 made a button (disabled while ad account changes are off), so `pnpm capture` stops after shot 57 and the README's panel stills cannot be rebuilt; the capture walk's deep links to `?view=history&item=<id>` for pending and unknown items silently show another item: open them under Pending. A gate test runs the capture walk's selectors against the built panel so a renamed control fails K1, not the next capture. Kaynak: son temiz kurulum turu ve onay görüntüleri.
+
+### Kabul kriterleri
+- `README.md` is swapped only after P25.06's gate is green; no `TARGET` marker; one connector count; the trust boundary present; Install right after "What can I ask?"; ~30% shorter than the draft.
+- Every README and landing visual is in `docs/assets/media.json` and passes `media:check`; recordings REC-0…REC-6 are real sessions on a pinned demo.
+- J-05…J-10, J-23…J-37 and J-39 each closed by the named task.
+- G-JUDGE and the K4 Safari and GitHub-app rows recorded in RUNLOG.
+- Nothing was published, uploaded, submitted or posted.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+infra/scripts/gate media:check
+infra/scripts/gate readme:truth
+infra/scripts/gate site:check
+infra/scripts/gate docs:check
+```
+
 ## Manual tasks — outside the system
 
 | # | Task | Why | Blocks | Durum |
@@ -419,15 +389,15 @@ infra/scripts/gate verify:smoke
 | M02 | Register `getmia.dev` (optional `usemia.dev`); choose hosting (Cloudflare Pages / GitHub Pages) and site analytics (default: cookieless Cloudflare Web Analytics or none) | Landing and docs site; register early | P12.08 | OPEN |
 | M03 | Register the self-hosted runner on this Ubuntu machine with labels `self-hosted, linux, mia-ci`, as a service (location decided 2026-10-30) | Manual CI runs | P0.13 | OPEN |
 | M05 | TikTok for Business developer registration and app approval (company email and site; 2–3 business days) | TikTok onboarding (SP-11) | P6.09 | CLOSED (not pursued 2026-11-04: no TikTok ads; docs-verified, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) |
-| M07 | Approve making the repo public. Before the switch: scan every ref GitHub holds (`git clone --mirror`, which includes `refs/pull/*`) with gitleaks and the owner's known credential values, and ask GitHub Support to purge unreachable objects (a deleted chain branch from 2026-11-04 still answers by SHA with an exact customer count; real-account recordings never reached GitHub); provider marks without permission are removed from history or cleared (ADR-0035) | Launch (D-15) | P12.10 | OPEN |
-| M08 | Approve source logo usage for the landing page and the panel; for each provider get permission or swap to a monogram before the repo goes public (owner chose real logos for the internal pilot, [ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)) | Brand compliance; Apple, TikTok, Superwall and ECB forbid or restrict logo use without permission | P12.08, P12.10 | OPEN |
+| M07 | Approve making the repo public. Before the switch: scan every ref GitHub holds (`git clone --mirror`, which includes `refs/pull/*`) with gitleaks and the owner's known credential values, and ask GitHub Support to purge unreachable objects (a deleted chain branch from 2026-11-04 still answers by SHA with an exact customer count; real-account recordings never reached GitHub); marks follow ADR-0057 (owner accepted vendor marks; no Apple artwork; flag `text` if a vendor objects), incl. the mark copies in `docs/research/public-readiness-2026-12/panel-mockups/` | Launch (D-15) | P12.10 | OPEN |
+| M08 | Approve source logo usage for the landing page and the panel. Decided 2026-12-21: real vendor logos, unmodified, in official colours, static, in a "works with" context with a trademark footnote; the Apple logo is never used (Apple sources are a text tile in the same tile shape); one flag switches every surface to the permission-free text tiles ([ADR-0057](docs/architecture/adr/0057-brand-system-nameplate-and-source-marks.md), built in P23.03); permission requests are optional (M42) | Brand compliance; Apple, TikTok, Superwall and ECB forbid or restrict logo use without permission | P12.08, P12.10, P23.03 | DONE (2026-12-21) |
 | M09 | Trademark search for "MIA – Mobile Intelligence Agent" (TÜRKPATENT, EUIPO/WIPO) | "MIA" alone is weak (R-07) | — | OPEN |
 | M11 | GitHub fine-grained PAT for the pilot repos (Contents: read, Metadata: read) | Repo sync on real code | P11.09 | OPEN |
 | M12 | Legal review of platform data terms vs sending data to the user's LLM provider over MCP (D-23) | `mcp_exposure` defaults | P12.07 | OPEN |
 | M13 | Approve the CLA text and install CLA Assistant | No external PR without CLA (D-17) | P12.10 | OPEN |
 | M14 | Move the CI runner to an isolated VM before the repo goes public | Fork-safety (D-16) | P12.10 | OPEN |
 | M15 | Set the GitHub Actions budget to $0 with stop-at-limit; keep CodeQL default setup, Copilot code review and Pages "build with Actions" off | No hosted minutes | — | OPEN |
-| M16 | Launch posts and MCP directory listings ([launch sequence](docs/product/launch.md#launch-sequence-undated)) | Public announcement | after P12 | OPEN |
+| M16 | Launch posts and MCP directory listings, including the official MCP registry from `server.json` (P25.08): each row of the directory checklist, the About box and social preview, and each post written by the owner from the fact skeletons of [`docs/product/launch-kit.md`](docs/product/launch-kit.md) (P25.09) ([launch sequence](docs/product/launch.md#launch-sequence-undated)) | Public announcement | after P12 | OPEN |
 | M17 | Read access for the P6 account checks: Superwall org API key (`data:read`), Adapty export bucket, Adjust API token, Tenjin access token, AppsFlyer V2 token with SKAN access | Facts the official docs leave open in SP-14, SP-15, SP-17 | P6.10 | CLOSED (not pursued 2026-11-04: BubiApps uses none of these vendors; docs-verified, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) |
 | M18 | Publish a conduct reporting contact on the BubiApps-LTD GitHub organization profile (or give a dedicated address for `CODE_OF_CONDUCT.md`) | Code of Conduct enforcement contact | P12.10 | OPEN |
 | M19 | Install `cosign`, `syft` and arm64 binfmt/QEMU on the runner (with M03), then dispatch the first `release` on a `v*` tag after the version bump and changelog section | First published, signed multi-arch image ([release workflow](docs/product/open-source.md#release-workflow)) | P12.09 | OPEN |
@@ -440,10 +410,12 @@ infra/scripts/gate verify:smoke
 | M28 | In the pilot panel: add Simple Kashbok as a project, reconnect Apple Ads and bind it there; give Q-01…Q-03 ad spend (a PX v4 project or bound Google Ads campaigns); optionally set the public URL ([Q sessions](docs/product/pilot-apps.md#q-sessions)) | The VPN Atlantica pilot has no ad spend or Apple Ads data | P11.05 | OPEN |
 | M29 | Give 30-day UI totals for one fixed window (ad spend per network, store and RevenueCat revenue), or choose vendor API totals | Reconciliation input | P11.04 | OPEN |
 | M30 | Record the RevenueCat pilot project again with `mia dev record revenuecat --probe` (GET only, read-only key) so the account fixture covers `/customers/{id}/events` and `/subscriptions/{id}/transactions` | Confirms the event body key set before amounts, store and product are parsed from it (P14.11); the P4.14 account fixture predates both reads | — | OPEN |
-| M31 | Owner decision KR (ADR-0044, changes U-02 wording): may an agent send you a single-use link to approve one proposed ad change on MIA's own page, re-entering your panel password or TOTP each time? Options: (1, recommended) per-action review page with re-authentication every time, U-02 reworded; (2) panel only; (3) review page without re-authentication below the guardrails | U-02 is an owner-level invariant | P16.01 → P17.27 | OPEN |
-| M32 | Owner decision KR (ADR-0043): when the agent's client cannot open MIA's secure page itself, may MIA give the agent a single-use link to show you as text (15 minutes, panel sign-in required) so you type the key on MIA's page? Options: (1, recommended) printed single-use link; (2) no, the agent tells you to open the panel; (3) option 1 plus a TTY-only `mia connection set-credential` | A link (never the secret) passes through the LLM under U-08/S-01 | P16.02 → P16.10 | OPEN |
-| M33 | Owner decision KR (ADR-0045, S-03 wording): may MIA print a one-time setup token (60 minutes, setup tools only, dead when setup completes) on first start so the agent can start setup before the admin password exists; the panel's first step then also asks for it? Options: (1, recommended) `mia init`, first start and `mia setup-token`; (2) only `mia setup-token`; (3) panel first | Bearer secret in logs; changes the first-launch step | P16.03 → P16.14, P16.15 | OPEN |
+| M31 | Owner decision (ADR-0044, U-02 wording): may an agent send you a single-use link to approve one proposed ad change on MIA's own page? Decided 2026-12-21: option 1, a per-action review page with re-authentication (panel password or TOTP) every time, U-02 reworded; no approve tool in MCP | U-02 is an owner-level invariant | P16.01 → P17.27 | DONE (2026-12-21) |
+| M32 | Owner decision (ADR-0043): when the agent's client cannot open MIA's secure page itself, may MIA give the agent a single-use link to show you as text? Decided 2026-12-21: option 1, a printed single-use link (15 minutes, panel sign-in required); you type the key on MIA's page, never in chat | A link (never the secret) passes through the LLM under U-08/S-01 | P16.02 → P16.10 | DONE (2026-12-21) |
+| M33 | Owner decision (ADR-0045, S-03 wording): how does the agent start setup before the admin password exists? Decided 2026-12-21: option 2, the setup token (60 minutes, setup tools only, dead when setup completes) comes only from `mia setup-token` and is never printed to a log; plus the token-less header helper `agent-header` and "the setup principal may read demo data while the install holds only demo data" ([ADR-0058](docs/architecture/adr/0058-agent-header-helper-and-demo-reads-for-setup.md)) | Bearer secret kept out of logs; changes the first-launch step | P16.03 → P16.14, P16.15; P21.03, P21.04 | DONE (2026-12-21) |
 | M34 | After the 2026-12-10 00:00Z gap scan, confirm in the pilot panel or `sync_status` that the App Store Connect `subscription_event_daily` gap fill for 2026-06-09 is done and the gap is gone. If it still fails on fixed code, capture only the answer's headers and the first 4 body bytes (no content) and reopen P15.04 with that evidence | K4: the 2026-06-09 gap closes on the redeployed pilot (2026-12-09T09:26Z, fixed code); the /faz chain cannot wait for the nightly scan | P15.04 | OPEN |
+| M42 | Optional: send logo permission requests to the source vendors (the Google Partner Marketing Hub form covers six sources; others by email) | Adds written permission on top of the 2026-12-21 source-marks decision (M08); the text-tile flag of ADR-0057 covers any refusal | — | OPEN |
+| M43 | Approval point 2: pick the brass variant, approve the demo app names, the panel screens, the hero and the README in the private repo; decide the panel judge gate of P24.08 (two rounds below a mean of 8: accept the built panel or name the tasks to reopen) | Owner taste and naming calls (P23.01, P22.01, G-VISUAL, G-JUDGE) | P24.08, P25.10 | DONE 2026-12-25: approved as built (judge gate accepted), sidebar keeps the nameplate, the four sources go public marked "not yet" ([owner decisions](docs/product/owner-decisions.md)) |
 
 ## Manual verification queue
 
@@ -460,6 +432,9 @@ infra/scripts/gate verify:smoke
 | MV-09 | P11.05 | Judge the Q-06 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-06.md`) | desktop | OPEN |
 | MV-10 | P11.05 | Judge the Q-07 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-07.md`) | desktop | OPEN |
 | MV-11 | P11.05 | Judge the Q-08 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-08.md`) | desktop | OPEN |
+| MV-12 | P21.03 | Claude Code and Codex reach a clean install via `agent-header`, no copied token; recover after 401 | desktop | OPEN |
+| MV-13 | P21.06 | Clean VM: time demo `docker run` to answer | desktop | OPEN |
+| MV-14 | P25.03 | K4 (G-VISUAL): open `docs/assets/readme/hero-dark.svg`, `hero-light.svg` and the phone files in Safari on the Mac mini, and the README hero in the GitHub iOS or Android app once P25.06 swaps it in; each shows the complete frame (question, five rows, finding) at rest | desktop + phone | OPEN |
 
 ## Release blockers above phases
 - A `metrics:guard`, `writes:guard`, `sandbox:test`, `isolation:test` or `secrets:test` violation on the main branch.

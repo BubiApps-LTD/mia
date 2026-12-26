@@ -5,8 +5,9 @@
 ``run_connection_test`` is the body of the panel's ``POST /api/connections/{id}/test`` (``testConnection``):
 it releases the connection's stream holds (P11.39), proves the saved credential with the connector's
 smallest call under a timeout, and on a pass marks the connection ``active`` with its check time (P15.05),
-records the credential's field names (never values, P11.52, U-08), sets its identity hash (P11.49) and plans
-its first sync where this process's scheduler pulls connectors (P13.31). A rejected credential marks the
+records the credential's field names (never values, P11.52, U-08), sets its identity hash (P11.49), binds a
+project-only connection's reached parts to its owner (``bind_owned_parts``, P24.30) and plans its first sync
+where this process's scheduler pulls connectors (P13.31). A rejected credential marks the
 connection ``auth_error``; any other failure leaves its status as it was. The outcome's texts are redacted
 of every credential value (S-01).
 
@@ -60,6 +61,7 @@ from mia.state.connections import (
     credential_record_id,
     record_credential_fields,
 )
+from mia.state.demo import refuse_demo_credential
 from mia.state.holds import StreamHoldStore
 from mia.state.identity import identity_hash, set_identity_hash
 from mia.state.projects import Connection, ProjectModelError, ProjectNotFoundError, ProjectStore
@@ -134,7 +136,9 @@ def replace_credential(engine: Engine, vault: Vault, connection_id: str, values:
 
     The new credential is not proven yet, so a connection held by a rejected one (``auth_error``, J-09) is
     pulled again once its test passes. Raises ``ProjectNotFoundError`` for an unknown connection; the old
-    credential and status then stay (review r2 of P11.17-P11.18)."""
+    credential and status then stay (review r2 of P11.17-P11.18). A demo connection takes no credential
+    (``DemoConnectionError``, P22.06): nothing is saved."""
+    refuse_demo_credential(engine, connection_id)
     credential = vault.sealed(
         credential_record_id(connection_id), Secret(json.dumps(dict(values), sort_keys=True))
     )
@@ -251,6 +255,11 @@ async def run_connection_test(
         # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
         # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
         # starts (P11.13, P13 review r1)
+        # P24.30: a project-only key binds the parts it reaches to its owner before the plan, so its feeds
+        # are planned instead of waiting for a binding nobody else can give
+        from mia.manage.bindings import bind_owned_parts  # bindings imports this module
+
+        await bind_owned_parts(engine, connector, connection, credential)
         if pulls_connectors:
             plan_first_sync(engine, connection_id, connector.spec, datetime.now(UTC), connector)
         if recovery is not None:

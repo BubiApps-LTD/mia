@@ -34,7 +34,9 @@ was tried and dropped, terms the team uses, known data quirks the owner explaine
 - Instructions to agents. A note states facts and decisions; it does not tell the reader what to do.
 - A figure without its date and source (ADR-0053): a figure names the day it was true and where it came
   from (a query, the owner, a source's own screen, the repository). Memory explains; SQL answers, so the
-  next conversation queries a current figure again.
+  next conversation queries a current figure again. Write the tag on the figure's line:
+  `as of YYYY-MM-DD` and a source, `sql:<query_id>`, `owner said`, `<source> UI` or `repo:`. A write
+  without them is refused.
 
 ## Ending a conversation
 

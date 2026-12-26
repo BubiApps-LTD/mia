@@ -5,8 +5,13 @@ import { join } from "node:path";
 
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
+import { blockingFindings } from "./axe";
+import { DECISION_ITEM, INBOX_SELECTORS, inboxStatePath } from "./capture-inbox";
+import { CAMPAIGN_NAMES, captureAccount, INBOX_STATES, inboxFixture } from "./inbox-fixture";
 import { decodePng } from "./png";
-import { type Fake, mirror, nameKey } from "./readiness";
+import { expectOffline, fakeProviderApi } from "./provider-fake";
+import type { Fake } from "./readiness";
+import { fillSetupCode } from "./setup-code";
 
 // P13.15: the screen capture harness for the persona verification tour and the G-JUDGE gate. It runs only
 // with MIA_CAPTURE=1 (`pnpm capture`), on a fresh instance of its own (scripts/e2e-server.sh, a new data
@@ -14,7 +19,9 @@ import { type Fake, mirror, nameKey } from "./readiness";
 // page and the sign-in page. Every page and dialog is captured at 1440x900 CSS pixels and DPR 1 in light
 // and dark into a git-ignored folder (panel/captures/<UTC time>/, or MIA_CAPTURE_DIR), with a
 // manifest.json. The source is RevenueCat: the panel saves its credential in the real backend, and the
-// provider's API is faked (page.route on the connection test and discovery), so nothing leaves the machine.
+// provider's API is faked (page.route on "Test and save", the connection test and discovery; P20.01: the
+// fake of e2e/provider-fake.ts, whose tripwire aborts any other provider-bound route and any request to
+// another host and fails the walk), so nothing leaves the machine.
 // Captures are not assertions about the design; the walk fails only when a step it needs is missing.
 //
 // P13.24: a capture waits for loaded content, not only for no `aria-busy` (V-42: a skeleton appears only
@@ -168,6 +175,85 @@ async function visit(page: Page, path: string, name: string): Promise<void> {
   await shoot(page, name);
 }
 
+/**
+ * P24.04 (G-VISUAL): every state of the Approvals inbox and the reject sheet in both
+ * themes. The walk's instance has no proposal or held write, so the inbox reads are routed to the
+ * synthetic answers of e2e/inbox-fixture.ts for the walk's first project, then unrouted.
+ */
+async function captureInboxStates(page: Page): Promise<void> {
+  const projects = (await (await page.request.get("/api/projects")).json()) as {
+    project_id: string;
+    name: string;
+  }[];
+  const project = projects.at(0);
+  if (project === undefined) throw new Error("the walk created no project");
+  const fixture = inboxFixture(project.project_id, project.name);
+  const list = /\/api\/actions(\?.*)?$/;
+  const review = /\/api\/actions\/proposals\/prop_inbox$/;
+  const held = /\/api\/projects\/([^/]+)\/memory\/proposals$/;
+  const settings = /\/api\/actions\/settings$/;
+  // P24.52: the walk's own write settings, with the synthetic campaign names of `conn-capture` merged in
+  await page.route(settings, async (route) => {
+    const real = (await (await route.fetch()).json()) as {
+      platforms: { platform: string; accounts: unknown[] }[];
+    };
+    const google = real.platforms.find((p) => p.platform === "google_ads");
+    if (google !== undefined) google.accounts = [...google.accounts, captureAccount()];
+    else {
+      real.platforms.push({
+        platform: "google_ads",
+        constraints: [],
+        actions: [],
+        accounts: [captureAccount()],
+        connectable: false,
+        demo: false,
+      } as (typeof real.platforms)[number]);
+    }
+    return route.fulfill({ json: real });
+  });
+  await page.route(list, (route) => route.fulfill({ json: fixture.list }));
+  await page.route(review, (route) => route.fulfill({ json: fixture.review }));
+  await page.route(held, (route) => {
+    const id = held.exec(new URL(route.request().url()).pathname)?.[1] ?? "";
+    const mine = decodeURIComponent(id) === project.project_id;
+    return route.fulfill({
+      json: {
+        provenance: "provenance: capture",
+        project_id: id,
+        proposals: mine ? fixture.memory : [],
+      },
+    });
+  });
+  // one capture per state, named approvals-<state name>: approvals-pending, approvals-blocked-stale (a stale
+  // refusal with its staleness read-back), approvals-blocked-guardrail (a guardrail refusal, P24.49),
+  // approvals-expired, approvals-applied, approvals-apply-failed, approvals-read-back-mismatch,
+  // approvals-unknown, approvals-partially-applied and approvals-rejected. P25.40: an open item (pending,
+  // unknown) is listed under Pending only; under History its deep link showed another item
+  for (const state of INBOX_STATES) {
+    await visit(page, inboxStatePath(state), `approvals-${state.name}`);
+  }
+  const memoryItem = `memory.${project.project_id}.mp_capture`;
+  await visit(
+    page,
+    `/actions?kind=memory&item=${encodeURIComponent(memoryItem)}`,
+    "approvals-held-memory-edit",
+  );
+  await visit(page, `/actions?item=${DECISION_ITEM}`, "approvals-inbox");
+  const { detail: region, approve, reject, rejectSheet } = INBOX_SELECTORS;
+  const detail = page.getByRole(region.role, { name: region.name });
+  // P24.52: the detail is titled with the synced campaign name; the inbox has no apply dialog any more
+  await expect(detail.getByRole("heading", { level: 2 })).toContainText(CAMPAIGN_NAMES[0]);
+  // P25.40: ad account changes are off on the walk's instance, so the primary is a disabled button
+  await expect(detail.getByRole(approve.role, { name: approve.name })).toBeDisabled();
+  await detail.getByRole(reject.role, { name: reject.name }).click();
+  await shoot(page, "sheet-approvals-reject", "dialog");
+  await closeDialog(page, page.getByRole(rejectSheet.role, { name: rejectSheet.name }));
+  await page.unroute(settings);
+  await page.unroute(list);
+  await page.unroute(review);
+  await page.unroute(held);
+}
+
 async function closeDialog(page: Page, dialog: Locator): Promise<void> {
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -191,67 +277,6 @@ function discovered(source: string | undefined) {
   };
 }
 
-/**
- * The providers' side of the connections: a passing RevenueCat test with one project to assign, and two
- * Google Ads customer accounts to assign. The backend never saw those calls, so its reads still say
- * "untested"; they are shown with the status the test gave (and, for the readiness captures, the data
- * readiness the walk sets).
- */
-async function fakeProviderApi(page: Page): Promise<Fake> {
-  const fake: Fake = { tested: new Set(), sources: new Map(), readiness: null, names: new Map() };
-  await page.route("**/api/**", async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const created = /^\/api\/sources\/([^/]+)\/connections$/.exec(url.pathname);
-    if (request.method() === "POST" && created !== null) {
-      const response = await route.fetch();
-      const body = (await response.json()) as { connection?: { connection_id?: string } };
-      const id = body.connection?.connection_id;
-      if (id !== undefined) fake.sources.set(id, created[1]);
-      await route.fulfill({ response, body: JSON.stringify(body) });
-      return;
-    }
-    const call = /^\/api\/connections\/([^/]+)\/(test|discover)$/.exec(url.pathname);
-    if (request.method() === "POST" && call !== null) {
-      const [, id = "", kind] = call;
-      if (kind === "test") fake.tested.add(id);
-      const body =
-        kind === "test"
-          ? { ok: true, message: "Reached 1 RevenueCat project.", error: null, status: "active" }
-          : discovered(fake.sources.get(id));
-      if (kind === "discover" && "parts" in body) {
-        // P13.31: the reads name what this discovery reported, as the backend's part names would
-        for (const part of body.parts as {
-          selector_type: string;
-          selector_value: string;
-          name?: string;
-        }[]) {
-          if (part.name !== undefined) {
-            fake.names?.set(nameKey(id, part.selector_type, part.selector_value), part.name);
-          }
-        }
-      }
-      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
-      return;
-    }
-    if (request.method() !== "GET" || (fake.tested.size === 0 && fake.names?.size === 0)) {
-      await route.continue();
-      return;
-    }
-    const response = await route.fetch();
-    const type = response.headers()["content-type"] ?? "";
-    if (!type.includes("application/json")) {
-      await route.fulfill({ response });
-      return;
-    }
-    await route.fulfill({
-      response,
-      body: JSON.stringify(mirror(await response.json(), fake, CLOCK)),
-    });
-  });
-  return fake;
-}
-
 async function walkSetup(page: Page): Promise<void> {
   await page.goto("/");
   await heading(page, "Welcome");
@@ -260,6 +285,7 @@ async function walkSetup(page: Page): Promise<void> {
 
   await heading(page, "Admin password");
   await shoot(page, "setup-admin-password");
+  await fillSetupCode(page);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();
@@ -287,8 +313,9 @@ async function walkSetup(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Continue" }).click();
 
   // P13.22 (V-13): how to start comes right after the key
-  await heading(page, "How do you want to start?");
+  await heading(page, "Let your agent set up MIA");
   await shoot(page, "setup-demo-or-your-apps");
+  await page.getByText("Set up by hand", { exact: true }).click(); // P24.11: the by-hand steps sit collapsed
   await page.getByRole("button", { name: "Set up my apps" }).click();
 
   await heading(page, "First project");
@@ -323,6 +350,17 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "dialog-connect-revenuecat-done", "dialog");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Manage RevenueCat/ })).toBeVisible();
+  // P24.30: the faked Test and save runs no discovery, so the walk marks the faked RevenueCat project for
+  // Snap Notes the way the owner would; the captures then show a reachable state, never a binding wait
+  await page.getByRole("button", { name: /^Manage RevenueCat/ }).click();
+  const manageRc = page.getByRole("dialog", { name: "Manage RevenueCat" });
+  await manageRc.getByRole("button", { name: "Find apps and campaigns" }).click();
+  await manageRc.getByRole("button", { name: `Add to Snap Notes: ${RC_PROJECT.label}` }).click();
+  await expect(manageRc.getByRole("row", { name: /Snap Notes \(RevenueCat\)/ })).toContainText(
+    "This project",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await shoot(page, "setup-sources-connected");
   await page.getByRole("button", { name: "Continue" }).click();
 
@@ -330,7 +368,7 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "setup-github");
   await page.getByRole("button", { name: "Skip for now" }).click();
 
-  await heading(page, "Connect your agent");
+  await heading(page, "Keep your agent connected");
   await shoot(page, "setup-connect-your-agent");
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
@@ -351,6 +389,11 @@ async function walkGoogleAds(page: Page, p: string): Promise<void> {
   await catalog.getByRole("button", { name: /^Connect Google Ads/ }).click();
   const dialog = page.getByRole("dialog", { name: "Connect Google Ads" });
   await shoot(page, "dialog-connect-google-ads", "dialog");
+  // the dialog opens on "Service account JSON"; the walk signs in with the OAuth client
+  await dialog
+    .getByRole("group", { name: "Authentication method" })
+    .getByRole("button", { name: "OAuth client" })
+    .click();
   await dialog.getByLabel(/^OAuth client ID/).fill(GADS.clientId);
   await dialog.getByLabel(/^OAuth client secret/).fill(GADS.clientSecret);
   await dialog.getByLabel(/^Google Ads customer ID/).fill(GADS.customerId);
@@ -453,7 +496,8 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
   const project = projects[0].project_id;
   const p = `/projects/${project}`;
 
-  await visit(page, "/", "projects");
+  await visit(page, "/", "home");
+  await visit(page, "/projects", "projects");
   await visit(page, `${p}/overview`, "project-overview");
   await visit(page, `${p}/sources`, "project-sources");
   // P13.20: a connected source is a row of "Connected to this project"; Manage is in its menu
@@ -489,23 +533,32 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
   await visit(page, "/data", "data");
 
   await visit(page, "/actions", "approvals");
+  await captureInboxStates(page);
+  // P24.01 (ADR-0060): the Projects list's own path and the Activity page of the new sidebar
+  await visit(page, "/projects", "projects-list");
+  await visit(page, "/activity", "activity");
   await visit(page, "/actions/guardrails", "guardrails");
   await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
   await shoot(page, "dialog-allow-ad-account-changes", "dialog");
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
+  // P24.06 (ADR-0060): two tabs (the Recent calls tab moved to Activity); token rows with expiry and last
+  // call, and the revoke dialog that names who stops and the last call, Cancel focused
   await visit(page, "/agents", "agents-connect-your-agent");
-  for (const [tab, name] of [
-    ["Access tokens", "agents-access-tokens"],
-    ["Recent calls", "agents-recent-calls"],
-  ] as const) {
-    await page.getByRole("tab", { name: tab }).click();
-    await page.waitForLoadState("networkidle");
-    await shoot(page, name);
-  }
+  await page.getByRole("tab", { name: "Access tokens" }).click();
+  await page.waitForLoadState("networkidle");
+  await shoot(page, "agents-access-tokens");
+  await page
+    .getByRole("list", { name: "Tokens" })
+    .getByRole("button", { name: /^Revoke / })
+    .first()
+    .click();
+  await shoot(page, "dialog-revoke-token", "dialog");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
-  for (const section of ["general", "security", "backups", "repos", "logs", "about"]) {
+  for (const section of ["general", "system", "security", "backups", "repos", "logs", "about"]) {
     await visit(page, `/settings/${section}`, `settings-${section}`);
   }
   await visit(page, "/does-not-exist", "page-not-found");
@@ -525,6 +578,7 @@ async function walkDemo(page: Page): Promise<void> {
   await heading(page, "Welcome");
   await page.getByRole("button", { name: "Start setup" }).click();
   await heading(page, "Admin password");
+  await fillSetupCode(page);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();
@@ -538,7 +592,7 @@ async function walkDemo(page: Page): Promise<void> {
   await page.getByLabel("I saved the key file somewhere other than this server").check();
   await page.getByRole("button", { name: "Continue" }).click();
 
-  await heading(page, "How do you want to start?");
+  await heading(page, "Let your agent set up MIA");
   await page.getByRole("button", { name: "Try with demo data" }).click();
   // the load polls every second on purpose, so this one capture does not wait for a quiet API
   await shoot(page, "demo-loading", "page", {
@@ -551,7 +605,7 @@ async function walkDemo(page: Page): Promise<void> {
   await shoot(page, "demo-loaded");
   await page.getByRole("button", { name: "Continue" }).click();
 
-  await heading(page, "Connect your agent");
+  await heading(page, "Keep your agent connected");
   await shoot(page, "demo-connect-your-agent");
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
@@ -560,7 +614,10 @@ async function walkDemo(page: Page): Promise<void> {
   await heading(page, "Done");
   await shoot(page, "demo-done");
 
-  await visit(page, "/", "demo-projects");
+  await visit(page, "/", "demo-home");
+  await visit(page, "/projects", "demo-projects");
+  // P20.05 (J-19 c): the sidebar's width on the Projects page, which the Data page keeps
+  const projectsSidebar = await sidebarWidth(page);
   await expect(page.getByRole("list", { name: "Projects" }).locator(":scope > li")).toHaveCount(3);
   const projects = (await (await page.request.get("/api/projects")).json()) as {
     project_id: string;
@@ -569,11 +626,24 @@ async function walkDemo(page: Page): Promise<void> {
   const first = projects[0].project_id;
   await visit(page, `/projects/${first}/overview`, "demo-project-overview");
   await visit(page, `/projects/${first}/sources`, "demo-project-sources");
-  // P19.01: the demo seeds Puzzle Pals' memory; its index, then the ads hub in the reader
-  await visit(page, "/projects/prj-puzzle-pals/memory", "demo-project-memory");
-  await visit(page, "/projects/prj-puzzle-pals/memory?note=ads", "demo-project-memory-note");
+  // P19.01: the demo seeds one project's memory (DEMO_MEMORY_PROJECT); its index, then the ads hub in the
+  // reader. P22.01: the project is found through the API, so the demo names live only in mia.demo.identity.
+  let seeded: string | undefined;
+  for (const { project_id } of projects) {
+    const memory = (await (
+      await page.request.get(`/api/projects/${project_id}/memory`)
+    ).json()) as { notes: unknown[] };
+    if (memory.notes.length > 0) {
+      seeded = project_id;
+      break;
+    }
+  }
+  if (seeded === undefined) throw new Error("the demo load seeded no project memory");
+  const memoryPage = `/projects/${seeded}/memory`;
+  await visit(page, memoryPage, "demo-project-memory");
+  await visit(page, `${memoryPage}?note=ads`, "demo-project-memory-note");
   // P19.02: the editor of the ads hub, then a real conflict: a second tab saves the hub first
-  const editing = "/projects/prj-puzzle-pals/memory?note=ads&edit=true";
+  const editing = `${memoryPage}?note=ads&edit=true`;
   await visit(page, editing, "demo-project-memory-editor");
   const body = page.getByRole("textbox", { name: "Body" });
   await body.fill(
@@ -594,12 +664,42 @@ async function walkDemo(page: Page): Promise<void> {
   ).toBeVisible();
   await shoot(page, "demo-project-memory-conflict");
   // P19.03: the ads hub's history drawer, its newest change from the other tab diffed side by side
-  await page.goto("/projects/prj-puzzle-pals/memory?note=ads&history=true");
+  await page.goto(`${memoryPage}?note=ads&history=true`);
   await shoot(page, "demo-project-memory-history", "dialog", {
     ready: page.getByRole("list", { name: "Revisions" }),
   });
+  // P19.04: the review queue (the demo's agent-written notes wait for a confirm)
+  await visit(page, `${memoryPage}?review=true`, "demo-project-memory-review");
   await visit(page, "/connections", "demo-connections");
-  await visit(page, "/data", "demo-data");
+  // P20.05: the explorer's three tabs on the demo-loaded instance. Unlike the other captures, these
+  // also assert the spec's acceptance on real demo data (data-explorer.spec.ts proves it on a fixture):
+  // each tab fits in two screens at 1440x900, the sidebar is as wide as on the Projects page, and axe
+  // finds nothing serious or critical.
+  for (const [path, name] of [
+    ["/data", "demo-data"],
+    ["/data?tab=freshness", "demo-data-freshness"],
+    ["/data?tab=sql", "demo-data-sql"],
+  ] as const) {
+    await visit(page, path, name);
+    expect(await pageHeight(page), `${name}: page height`).toBeLessThanOrEqual(2 * VIEWPORT.height);
+    expect(await sidebarWidth(page), `${name}: sidebar width`).toBe(projectsSidebar);
+    expect(await blockingFindings(page), `${name}: axe`).toEqual([]);
+  }
+}
+
+async function pageHeight(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const doc = (
+      globalThis as unknown as { document: { documentElement: { scrollHeight: number } } }
+    ).document;
+    return doc.documentElement.scrollHeight;
+  });
+}
+
+async function sidebarWidth(page: Page): Promise<number> {
+  const box = await page.locator('[data-slot="sidebar-gap"]').boundingBox();
+  if (box === null) throw new Error("no sidebar gap");
+  return box.width;
 }
 
 /** Every capture of `from` on exists in both themes at 1440 CSS pixels wide, and the themes differ. */
@@ -625,9 +725,14 @@ test.beforeAll(() => {
 
 test("captures every page and dialog in light and dark", async ({ page }) => {
   trackApi(page);
-  const fake = await fakeProviderApi(page);
-  await walkSetup(page);
-  await walkPages(page, fake);
+  const fake = await fakeProviderApi(page, { clock: CLOCK, discovered });
+  try {
+    await walkSetup(page);
+    await walkPages(page, fake);
+  } finally {
+    // P20.01: a step that would call a provider fails the walk with that step, not with its timeout
+    expectOffline(fake);
+  }
   checkShots(0);
 });
 
@@ -641,11 +746,13 @@ test("captures the demo path in light and dark", async ({ browser }) => {
   context.setDefaultTimeout(30_000);
   const page = await context.newPage();
   trackApi(page);
+  const fake = await fakeProviderApi(page, { clock: CLOCK, discovered });
   const from = shots.length;
   try {
     await walkDemo(page);
   } finally {
     await context.close();
+    expectOffline(fake);
   }
   checkShots(from);
 });
@@ -659,7 +766,7 @@ test.afterAll(() => {
         viewport: VIEWPORT,
         device_scale_factor: 1,
         schemes: SCHEMES,
-        note: "Pages are full length at 1440 CSS px wide; dialogs show the 1440x900 viewport. In a full-length page the fixed sidebar covers only the first 900 px (a capture artifact). The RevenueCat test and discovery and the Google Ads discovery answers are faked. The readiness-* captures show RevenueCat's data readiness as rewritten by the harness under a fixed page clock (the faked scheduler clock). The demo-* captures come from a second fresh instance with the real demo load.",
+        note: "Pages are full length at 1440 CSS px wide; dialogs show the 1440x900 viewport. In a full-length page the fixed sidebar covers only the first 900 px (a capture artifact). RevenueCat's Test and save, test and discovery and the Google Ads discovery answers are faked; no request reached a provider or left the machine. The readiness-* captures show RevenueCat's data readiness as rewritten by the harness under a fixed page clock (the faked scheduler clock). The demo-* captures come from a second fresh instance with the real demo load.",
         scheduler_clock: CLOCK.toISOString(),
         shots,
       },

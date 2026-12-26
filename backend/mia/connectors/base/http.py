@@ -360,7 +360,9 @@ class HttpClient:
         except SsrfRejectedError as exc:
             raise EgressRefused(str(exc)) from exc
         except TransportFailure as exc:
-            raise TransientError(f"transport failure ({exc}); the request may have been sent") from exc
+            host = _origin(request.url)[1]
+            failure = f"transport failure to {host} ({exc}); the request may have been sent"
+            raise TransientError(failure) from exc
         response = Response(
             status=raw.status, body=raw.body, headers=dict(getattr(raw, "headers", None) or {})
         )
@@ -391,7 +393,7 @@ class HttpClient:
                 raise EgressRefused(str(exc)) from exc
             except TransportFailure as exc:
                 tries[Outcome.TRANSIENT] += 1
-                failure = f"transport failure ({scrub_reason(str(exc))})"
+                failure = f"transport failure to {host} ({scrub_reason(str(exc))})"
                 await self._back_off(tries[Outcome.TRANSIENT], failure, None)
                 continue
             response = Response(

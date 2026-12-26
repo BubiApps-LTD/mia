@@ -3,7 +3,7 @@
 import { CloudAlertIcon } from "lucide-react";
 import type { WarehousePublish } from "@/api/client";
 import { PUBLISH_REASON_TEXT } from "@/connections/state";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 /**
@@ -23,13 +23,13 @@ export function PublishBanner({ warehouse }: { warehouse: WarehousePublish | und
       <AlertTitle className="line-clamp-none">New data is not visible to agents yet</AlertTitle>
       <AlertDescription>
         <p>
-          New data has not been published since{" "}
-          <LocalTime value={warehouse.publish_failing_since} />: {reason}.{" "}
+          New data has not been published since <UtcTime value={warehouse.publish_failing_since} />:{" "}
+          {reason}.{" "}
           {warehouse.published_at === null ? (
             "Agents see no data yet."
           ) : (
             <>
-              Agents see data as of <LocalTime value={warehouse.published_at} />.
+              Agents see data as of <UtcTime value={warehouse.published_at} />.
             </>
           )}
         </p>

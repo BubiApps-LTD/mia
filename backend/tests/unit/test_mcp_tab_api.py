@@ -25,6 +25,7 @@ from mia.mcp.tokens import TokenStore, hash_token
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 
@@ -62,7 +63,9 @@ def _mcp_status(client: TestClient, token: str) -> int:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         store = ProjectStore(_engine(c))
         store.create_project("Run Club", project_id="p-run")
         store.create_project("Snap Notes", project_id="p-snap")
@@ -75,7 +78,9 @@ def test_routes_need_a_session_and_csrf(data_dir: object) -> None:
         assert c.get("/api/mcp/calls").status_code == 401
         assert c.post("/api/mcp/tokens", json={"name": "x"}).status_code == 401
         assert c.post("/api/mcp/tokens/tok_x/revoke").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.post("/api/mcp/tokens", json={"name": "x"}).status_code == 403
         assert c.post("/api/mcp/tokens/tok_x/revoke").status_code == 403
         assert TokenStore(_engine(c)).list() == []
@@ -91,6 +96,16 @@ def test_the_tab_lists_the_endpoint_and_the_projects(client: TestClient) -> None
             {"project_id": "p-run", "name": "Run Club"},
             {"project_id": "p-snap", "name": "Snap Notes"},
         ],
+        # P20.04: the token presets the create form offers, the same list as tokens_list and the CLI
+        "presets": [
+            {"id": "analyst", "label": "Analyst", "scopes": ["read", "sync", "memory"]},
+            {
+                "id": "setup",
+                "label": "Set up MIA with my agent",
+                "scopes": ["read", "sync", "memory", "configure", "secrets"],
+            },
+        ],
+        "default_preset": "setup",
     }
     set_public_url(_engine(client), "https://mia.example")
     tab = client.get("/api/mcp").json()
@@ -114,7 +129,7 @@ def test_a_token_is_created_shown_once_listed_without_secret_and_revoked(client:
     assert info["tables"] is None
     assert info["user_level_tables"] is True
     assert info["active"] is True
-    assert set(issued["snippets"]) == {"claude_code", "cursor", "codex", "gemini_cli"}
+    assert set(issued["snippets"]) == {"claude_code", "cursor", "codex", "gemini_cli", "vscode"}
     assert token in issued["snippets"]["claude_code"]
     assert issued["endpoint"] == "http://127.0.0.1:8790/mcp"
 

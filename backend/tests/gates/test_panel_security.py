@@ -32,6 +32,7 @@ from mia.panel_api.security import (
     totp_code,
 )
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 START = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
@@ -76,7 +77,10 @@ def client(clock: Clock) -> Iterator[TestClient]:
 @pytest.fixture
 def admin(client: TestClient) -> TestClient:
     """An app whose admin password is set; the client holds the setup session."""
-    assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        client.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}).status_code
+        == 201
+    )
     return client
 
 
@@ -108,9 +112,15 @@ def test_setup_stores_an_argon2id_hash_and_happens_once(client: TestClient, data
         "totp_enabled": False,
         "csrf_token": None,
     }
-    assert client.post("/api/auth/setup", json={"password": "short"}).status_code == 422
-    assert client.post("/api/auth/setup", json={"password": "1234567"}).status_code == 422
-    response = client.post("/api/auth/setup", json={"password": PASSWORD})
+    assert (
+        client.post("/api/auth/setup", json={"password": "short", "code": setup_code(client)}).status_code
+        == 422
+    )
+    assert (
+        client.post("/api/auth/setup", json={"password": "1234567", "code": setup_code(client)}).status_code
+        == 422
+    )
+    response = client.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)})
     assert response.status_code == 201
     assert response.json()["authenticated"] is True
     with _state(data_dir) as conn:
@@ -118,7 +128,28 @@ def test_setup_stores_an_argon2id_hash_and_happens_once(client: TestClient, data
     assert stored.startswith("$argon2id$")
     assert PASSWORD not in stored
     other = TestClient(client.app)
-    assert other.post("/api/auth/setup", json={"password": "another long password"}).status_code == 409
+    assert (
+        other.post(
+            "/api/auth/setup", json={"password": "another long password", "code": setup_code(other)}
+        ).status_code
+        == 409
+    )
+
+
+def test_setup_is_not_first_come(client: TestClient) -> None:
+    """P16.15 (ADR-0045 M33 option 2): the admin password needs the one-time code ``mia setup-token`` printed
+    (or a live admin setup link); a missing or wrong code is a 403 that counts toward the login rate limit."""
+    assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 403
+    wrong = {"password": PASSWORD, "code": "mia_setup_" + "A" * 43}
+    assert client.post("/api/auth/setup", json=wrong).status_code == 403
+    guess = {"password": PASSWORD, "code": "a-guessed-admin-setup-link-id"}
+    assert client.post("/api/auth/setup", json=guess).status_code == 403
+    assert client.get("/api/auth/status").json()["setup_required"] is True
+    for _ in range(CLIENT_FAILURES):
+        client.post("/api/auth/setup", json=wrong)
+    limited = client.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)})
+    assert limited.status_code == 429  # guessing the code is rate-limited like a login
+    assert client.get("/api/auth/status").json()["setup_required"] is True
 
 
 def test_login_requires_the_password(admin: TestClient) -> None:
@@ -135,7 +166,10 @@ def test_login_before_setup_is_refused(client: TestClient) -> None:
 
 def test_eight_character_password_is_accepted(client: TestClient) -> None:
     eight_char = "abcd" + "1234"
-    assert client.post("/api/auth/setup", json={"password": eight_char}).status_code == 201
+    assert (
+        client.post("/api/auth/setup", json={"password": eight_char, "code": setup_code(client)}).status_code
+        == 201
+    )
     client.cookies.clear()
     assert _login(client, eight_char) == 200
 
@@ -149,7 +183,7 @@ def _set_cookie(response_headers: list[str]) -> str:
 
 
 def test_session_cookie_is_httponly_strict_and_not_secure_over_plain_http(client: TestClient) -> None:
-    response = client.post("/api/auth/setup", json={"password": PASSWORD})
+    response = client.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)})
     header = _set_cookie(response.headers.get_list("set-cookie"))
     assert "httponly" in header
     assert "samesite=strict" in header
@@ -161,7 +195,7 @@ def test_session_cookie_is_httponly_strict_and_not_secure_over_plain_http(client
 def test_session_cookie_is_secure_over_https(clock: Clock) -> None:
     with TestClient(create_app(), base_url="https://mia.example") as client:
         _attach(client, clock)
-        response = client.post("/api/auth/setup", json={"password": PASSWORD})
+        response = client.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)})
         assert "; secure" in _set_cookie(response.headers.get_list("set-cookie"))
 
 
@@ -170,7 +204,7 @@ def test_session_cookie_is_secure_at_the_public_url(clock: Clock) -> None:
     with TestClient(create_app(), base_url="http://mia.example") as client:
         _attach(client, clock)
         set_public_url(client.app.state.state_engine, "https://mia.example")  # type: ignore[attr-defined]
-        response = client.post("/api/auth/setup", json={"password": PASSWORD})
+        response = client.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)})
         assert "; secure" in _set_cookie(response.headers.get_list("set-cookie"))
 
 
@@ -178,12 +212,13 @@ def test_session_cookie_is_secure_at_the_public_url(clock: Clock) -> None:
 
 
 def _panel_routes(client: TestClient) -> list[tuple[str, str]]:
-    """Every (method, path) under /api, and the credential (P16.11) and confirm (P16.22) page shells."""
+    """Every (method, path) under /api, and the credential (P16.11), confirm (P16.22), admin setup (P16.15),
+    token reveal (P17.21) and action review (P17.27) page shells."""
     document = get_openapi(title="probe", version="0", routes=client.app.routes)  # type: ignore[attr-defined]
     return sorted(
         (method.upper(), path)
         for path, operations in document["paths"].items()
-        if path.startswith(("/api/", "/connect/", "/confirm/"))
+        if path.startswith(("/api/", "/connect/", "/confirm/", "/admin-setup/", "/reveal/", "/review/"))
         for method in operations
     )
 
@@ -350,7 +385,12 @@ PROXY = "10.0.0.1"  # the reverse proxy (or the Docker gateway in front of it) a
 def _behind_proxy(clock: Clock, trusted: str | None, peer: str = PROXY) -> Iterator[TestClient]:
     with TestClient(create_app(trusted_proxies=trusted), client=(peer, 50000)) as client:
         _attach(client, clock)
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()
         yield client
 

@@ -122,7 +122,7 @@ def _version_a(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mia.upgrade, "__version__", OLD)
     engine = open_state(state_path(folder))
     try:
-        write_demo(folder, ProjectStore(engine), start=date(2025, 10, 1), months=1)
+        write_demo(folder, ProjectStore(engine), end=date(2025, 10, 31), months=1)
         TokenStore(engine).create("desktop")
     finally:
         engine.dispose()

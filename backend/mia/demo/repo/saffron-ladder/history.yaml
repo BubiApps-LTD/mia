@@ -1,0 +1,924 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The demo repository's history (P22.05, mia.demo.repo): reference dates for the window ending 2026-09-30;
+# the writer moves them by the story shift. Changes: tree | delete | {text} | {replace: [[old, new]]}
+# (from: tree starts from the HEAD file). Replaying every commit must end on tree/.
+author: Demo Studio <dev@demo-studio.invalid>
+commits:
+- date: '2025-09-02T09:14:00+03:00'
+  subject: 'chore: import Saffron Ladder into a new repository'
+  changes:
+    .env: tree
+    .env.example: tree
+    .gitignore: tree
+    App.tsx: tree
+    CHANGELOG.md:
+      text: |
+        # Changelog
+
+        ## 4.9.3
+        - First release from this repository.
+    README.md:
+      text: |
+        # Saffron Ladder
+
+        A fictional recipe app: the demo repository of MIA's demo data. It is not a real product, and it is
+        not meant to be built or published.
+    app.json:
+      from: tree
+      replace:
+      - - '"version": "4.12.1"'
+        - '"version": "4.9.3"'
+      - - '"buildNumber": "59"'
+        - '"buildNumber": "49"'
+      - - '"versionCode": 41201'
+        - '"versionCode": 40903'
+    babel.config.js: tree
+    package.json:
+      from: tree
+      replace:
+      - - '"version": "4.12.1"'
+        - '"version": "4.9.3"'
+      - - '"expo": "54.0.12"'
+        - '"expo": "54.0.8"'
+      - - '"react-native-purchases": "9.4.1"'
+        - '"react-native-purchases": "9.2.0"'
+      - - '"@react-navigation/native": "7.1.17"'
+        - '"@react-navigation/native": "7.1.14"'
+      - - '"typescript": "5.9.3"'
+        - '"typescript": "5.9.2"'
+    tsconfig.json: tree
+    src/analytics/events.ts:
+      from: tree
+      replace:
+      - - |2-
+            | 'purchase_start'
+            | 'shopping_list_share';
+        - '  | ''purchase_start'';'
+      - - |
+          export type EventName =
+            | 'recipe_open'
+        - |
+          export type EventName =
+    src/i18n/strings.ts:
+      from: tree
+      replace:
+      - - |2
+            de: { recipes: 'Rezepte', shopping: 'Einkaufsliste', servings: 'Portionen' },
+            pt: { recipes: 'Receitas', shopping: 'Lista de compras', servings: 'porcoes' },
+            ja: { recipes: 'レシピ', shopping: '買い物リスト', servings: '人分' },
+        - ''
+    src/navigation/RootNavigator.tsx:
+      from: tree
+      replace:
+      - - |2
+                <Stack.Screen name="Recipes" component={RecipeList} />
+                <Stack.Screen name="Shopping" component={ShoppingList} />
+        - |2
+                <Stack.Screen name="Recipes" component={RecipeList} />
+      - - |
+          import { RecipeList } from '../recipes/RecipeList';
+          import { ShoppingList } from '../shopping/ShoppingList';
+        - |
+          import { RecipeList } from '../recipes/RecipeList';
+    src/paywall/PaywallScreen.tsx:
+      from: tree
+      replace:
+      - - |2
+              if (!selected) return; // plans are still loading
+        - |2
+              if (!selected) return;
+    src/paywall/PlanCard.tsx:
+      from: tree
+      replace:
+      - - 'padding: theme.space * 2,'
+        - 'padding: theme.space,'
+      - - |2
+                <Text>{pkg.product.priceString}</Text>
+                {perMonth ? <Text>{perMonth} / month</Text> : null}
+        - |2
+                <Text>{pkg.product.priceString}</Text>
+      - - |
+          export function PlanCard({ pkg, selected, onPress }: Props) {
+            const perMonth = pkg.packageType === 'ANNUAL' ? pkg.product.pricePerMonthString : null;
+        - |
+          export function PlanCard({ pkg, selected, onPress }: Props) {
+    src/paywall/copy.ts:
+      from: tree
+      replace:
+      - - |2
+            en: { headline: 'Cook anything, free for 7 days', cta: 'Start free trial' },
+            de: { headline: 'Alles kochen, 7 Tage kostenlos', cta: 'Kostenlos testen' },
+            ja: { headline: '7日間無料でレシピを全部', cta: '無料で試す' },
+        - |2
+            en: { headline: 'Unlock every recipe', cta: 'Start free trial' },
+            de: { headline: 'Alle Rezepte freischalten', cta: 'Kostenlos testen' },
+    src/paywall/usePaywallPackages.ts:
+      from: tree
+      replace:
+      - - |2
+              setSelected(
+                offering.availablePackages.find((p) => p.product.identifier === TRIAL_PRODUCT_ID),
+              );
+        - |2
+              setSelected(offering.annual ?? offering.availablePackages[0]);
+      - - |-
+          // The annual plan carries the 7-day free trial; preselect it so "Start free trial" is one tap.
+          const TRIAL_PRODUCT_ID = 'saffron_premium_annual';
+
+          export function usePaywallPackages
+        - export function usePaywallPackages
+    src/purchases/configure.ts: tree
+    src/recipes/RecipeDetail.tsx:
+      from: tree
+      replace:
+      - - |2
+              setServings(count);
+              rememberServings(recipe.id, count);
+        - |2
+              setServings(count);
+      - - useState(lastServings(recipe.id) ?? recipe.servings)
+        - useState(recipe.servings)
+      - - |
+          import { lastServings, rememberServings } from './storage';
+          import type { Recipe } from './types';
+        - |
+          import type { Recipe } from './types';
+      - - |
+          {n + 1}. {step} {/\d+ min/.test(step) ? '[timer]' : ''}
+        - |
+          {n + 1}. {step}
+      - - const count = Math.max(1, next);
+        - const count = next;
+      - - '<Text key={line}>{factor === 1 ? line : `${line} (x${factor.toFixed(2)})`}</Text>'
+        - <Text key={line}>{line}</Text>
+      - - |2-
+            const factor = servings / recipe.servings;
+            return (
+              <ScrollView
+        - |2-
+            return (
+              <ScrollView
+      - - <ScrollView keyboardShouldPersistTaps="handled">
+        - <ScrollView>
+    src/recipes/RecipeList.tsx:
+      from: tree
+      replace:
+      - - |-
+          const q = query.trim().toLowerCase();
+              return q ? all.filter((r) => r.title.toLowerCase().includes(q)) : all;
+        - |-
+          const q = query.trim();
+              return q ? all.filter((r) => r.title.includes(q)) : all;
+      - - |2-
+            }, [query]);
+
+            if (recipes.length === 0 && !query) {
+              return <Text>Save your first recipe from a link or a shared text.</Text>;
+            }
+            return (
+        - |2-
+            }, [query]);
+
+            return (
+      - - |-
+          <Text>
+                      {item.title} {item.tags.map((t) => `#${t}`).join(' ')}
+                    </Text>
+        - <Text>{item.title}</Text>
+      - - |-
+          const all = loadRecipes().sort((a, b) =>
+                (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''),
+              );
+        - const all = loadRecipes();
+    src/recipes/importFromLink.ts:
+      from: tree
+      replace:
+      - - |2
+            const title = html.match(/<title>([^<]*)<\/title>/)?.[1]?.trim();
+            if (!title) return null;
+        - |2
+            const title = html.match(/<title>([^<]*)<\/title>/)![1].trim();
+      - - track('recipe_import', { source });
+        - 'track(''recipe_import'', { source: ''web'' });'
+      - - |2
+            const source = INSTAGRAM.test(url) ? 'instagram' : 'web';
+            const response = await fetch(url, { headers: { Accept: 'text/html' } });
+        - |2
+            const response = await fetch(url);
+      - - |+
+          import type { Recipe } from './types';
+
+          const INSTAGRAM = /^https:\/\/(www\.)?instagram\.com\/(p|reel)\//;
+
+        - |+
+          import type { Recipe } from './types';
+
+      - - |2
+            return { id: url, title, servings: 2, ingredients: [], steps: [], tags: [] };
+          }
+
+          export function importFromText(text: string): Recipe | null {
+            const [title, ...lines] = text.split('\n').map((l) => l.trim()).filter(Boolean);
+            if (!title) return null;
+            return { id: `text:${title}`, title, servings: 2, ingredients: lines, steps: [], tags: [] };
+          }
+        - |2
+            return { id: url, title, servings: 2, ingredients: [], steps: [], tags: [] };
+          }
+      - - 'steps: [], tags: [] };'
+        - 'steps: [] };'
+    src/recipes/storage.ts:
+      from: tree
+      replace:
+      - - |2
+            return [...recipes.values()];
+          }
+
+          export function rememberServings(id: string, count: number) {
+            servings.set(id, count);
+          }
+
+          export function lastServings(id: string): number | undefined {
+            return servings.get(id);
+          }
+        - |2
+            return [...recipes.values()];
+          }
+      - - |
+          const recipes = new Map<string, Recipe>();
+          const servings = new Map<string, number>();
+        - |
+          const recipes = new Map<string, Recipe>();
+      - - 'recipes.set(recipe.id, { ...recipe, ingredients: [...recipe.ingredients] });'
+        - recipes.set(recipe.id, recipe);
+    src/recipes/types.ts:
+      from: tree
+      replace:
+      - - |2
+            steps: string[];
+            tags: string[];
+        - |2
+            steps: string[];
+      - - |2
+            steps: string[];
+            lastOpenedAt?: string;
+        - |2
+            steps: string[];
+    src/theme.ts:
+      from: tree
+      replace:
+      - - |2
+            background: dark ? '#18181b' : '#ffffff',
+            cardShadow: { shadowOpacity: 0.12, shadowRadius: 6, elevation: 2 },
+        - |2
+            background: dark ? '#18181b' : '#ffffff',
+      - - 'accent: ''#c2410c'''
+        - 'accent: ''#ea580c'''
+      - - 'background: dark ? ''#18181b'' : ''#ffffff'''
+        - 'background: ''#ffffff'''
+      - - 'border: dark ? ''#3f3f46'' : ''#e4e4e7'''
+        - 'border: ''#e4e4e7'''
+      - - |+
+          // SPDX-License-Identifier: AGPL-3.0-only
+          import { Appearance } from 'react-native';
+
+          const dark = Appearance.getColorScheme() === 'dark';
+
+        - |
+          // SPDX-License-Identifier: AGPL-3.0-only
+      - - |2
+            space: 8,
+            minTap: 48,
+        - |2
+            space: 8,
+- date: '2025-09-09T11:20:00+03:00'
+  subject: 'recipes: sort saved recipes by last opened'
+  changes:
+    src/recipes/types.ts:
+      replace:
+      - - |2
+            steps: string[];
+        - |2
+            steps: string[];
+            lastOpenedAt?: string;
+    src/recipes/RecipeList.tsx:
+      replace:
+      - - const all = loadRecipes();
+        - |-
+          const all = loadRecipes().sort((a, b) =>
+                (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''),
+              );
+- date: '2025-09-18T15:02:00+03:00'
+  subject: 'ui: larger tap targets on the recipe cards'
+  changes:
+    src/theme.ts:
+      replace:
+      - - |2
+            space: 8,
+        - |2
+            space: 8,
+            minTap: 48,
+- date: '2025-09-30T10:45:00+03:00'
+  subject: 'storage: copy a recipe on save so edits do not leak'
+  changes:
+    src/recipes/storage.ts:
+      replace:
+      - - recipes.set(recipe.id, recipe);
+        - 'recipes.set(recipe.id, { ...recipe, ingredients: [...recipe.ingredients] });'
+- date: '2025-10-07T14:31:00+03:00'
+  subject: 'shopping: a shopping list from a recipe''s ingredients'
+  changes:
+    src/shopping/ShoppingList.tsx:
+      text: |
+        // SPDX-License-Identifier: AGPL-3.0-only
+        import { FlatList, Text } from 'react-native';
+
+        type Item = { name: string; aisle: string; done: boolean };
+
+        export function ShoppingList({ items = [] }: { items?: Item[] }) {
+          return <FlatList data={items} keyExtractor={(i) => i.name} renderItem={({ item }) => <Text>{item.name}</Text>} />;
+        }
+    src/navigation/RootNavigator.tsx:
+      replace:
+      - - |
+          import { RecipeList } from '../recipes/RecipeList';
+        - |
+          import { RecipeList } from '../recipes/RecipeList';
+          import { ShoppingList } from '../shopping/ShoppingList';
+      - - |2
+                <Stack.Screen name="Recipes" component={RecipeList} />
+        - |2
+                <Stack.Screen name="Recipes" component={RecipeList} />
+                <Stack.Screen name="Shopping" component={ShoppingList} />
+- date: '2025-10-21T09:58:00+03:00'
+  subject: 'i18n: German strings'
+  changes:
+    src/i18n/strings.ts:
+      replace:
+      - - |2
+            en: { recipes: 'Recipes', shopping: 'Shopping list', servings: 'servings' },
+        - |2
+            en: { recipes: 'Recipes', shopping: 'Shopping list', servings: 'servings' },
+            de: { recipes: 'Rezepte', shopping: 'Einkaufliste', servings: 'Portionen' },
+- date: '2025-10-28T16:12:00+03:00'
+  subject: 'fix: keyboard covered the ingredient field'
+  changes:
+    src/recipes/RecipeDetail.tsx:
+      replace:
+      - - <ScrollView>
+        - <ScrollView keyboardShouldPersistTaps="handled">
+- date: '2025-11-04T11:40:00+03:00'
+  subject: 'recipes: scale servings in the recipe detail'
+  changes:
+    src/recipes/RecipeDetail.tsx:
+      replace:
+      - - |2-
+            return (
+              <ScrollView
+        - |2-
+            const factor = servings / recipe.servings;
+            return (
+              <ScrollView
+      - - <Text key={line}>{line}</Text>
+        - '<Text key={line}>{factor === 1 ? line : `${line} (x${factor.toFixed(2)})`}</Text>'
+- date: '2025-11-12T10:05:00+03:00'
+  subject: 'fix: servings stepper went below one'
+  changes:
+    src/recipes/RecipeDetail.tsx:
+      replace:
+      - - const count = next;
+        - const count = Math.max(1, next);
+- date: '2025-11-26T13:27:00+03:00'
+  subject: 'chore: update expo to 54.0.10'
+  changes:
+    package.json:
+      replace:
+      - - '"expo": "54.0.8"'
+        - '"expo": "54.0.10"'
+- date: '2025-12-03T10:16:00+03:00'
+  subject: 'i18n: Portuguese strings'
+  changes:
+    src/i18n/strings.ts:
+      replace:
+      - - |2
+            de: { recipes: 'Rezepte', shopping: 'Einkaufliste', servings: 'Portionen' },
+        - |2
+            de: { recipes: 'Rezepte', shopping: 'Einkaufliste', servings: 'Portionen' },
+            pt: { recipes: 'Receitas', shopping: 'Lista de compras', servings: 'porcoes' },
+- date: '2025-12-16T15:44:00+03:00'
+  subject: 'analytics: recipe_open event'
+  changes:
+    src/analytics/events.ts:
+      replace:
+      - - |
+          export type EventName =
+        - |
+          export type EventName =
+            | 'recipe_open'
+- date: '2026-01-08T11:03:00+03:00'
+  subject: 'recipes: tags on saved recipes'
+  changes:
+    src/recipes/types.ts:
+      replace:
+      - - |2
+            steps: string[];
+        - |2
+            steps: string[];
+            tags: string[];
+    src/recipes/RecipeList.tsx:
+      replace:
+      - - <Text>{item.title}</Text>
+        - |-
+          <Text>
+                      {item.title} {item.tags.map((t) => `#${t}`).join(' ')}
+                    </Text>
+    src/recipes/importFromLink.ts:
+      replace:
+      - - 'steps: [] };'
+        - 'steps: [], tags: [] };'
+- date: '2026-01-20T14:50:00+03:00'
+  subject: 'shopping: tick items off'
+  changes:
+    src/shopping/ShoppingList.tsx:
+      text: |
+        // SPDX-License-Identifier: AGPL-3.0-only
+        import { useState } from 'react';
+        import { FlatList, Pressable, Text } from 'react-native';
+
+        type Item = { name: string; aisle: string; done: boolean };
+
+        export function ShoppingList({ items: initial = [] }: { items?: Item[] }) {
+          const [items, setItems] = useState(initial);
+          const toggle = (name: string) =>
+            setItems((all) => all.map((i) => (i.name === name ? { ...i, done: !i.done } : i)));
+          return (
+            <FlatList
+              data={items}
+              keyExtractor={(i) => i.name}
+              renderItem={({ item }) => (
+                <Pressable onPress={() => toggle(item.name)}>
+                  <Text>{item.done ? '[x]' : '[ ]'} {item.name}</Text>
+                </Pressable>
+              )}
+            />
+          );
+        }
+- date: '2026-01-27T09:30:00+03:00'
+  subject: 'chore: update react-native-purchases to 9.3.0'
+  changes:
+    package.json:
+      replace:
+      - - '"react-native-purchases": "9.2.0"'
+        - '"react-native-purchases": "9.3.0"'
+- date: '2026-02-03T16:22:00+03:00'
+  subject: 'ui: dark mode colours'
+  changes:
+    src/theme.ts:
+      replace:
+      - - |
+          // SPDX-License-Identifier: AGPL-3.0-only
+        - |+
+          // SPDX-License-Identifier: AGPL-3.0-only
+          import { Appearance } from 'react-native';
+
+          const dark = Appearance.getColorScheme() === 'dark';
+
+      - - 'border: ''#e4e4e7'''
+        - 'border: dark ? ''#3f3f46'' : ''#e4e4e7'''
+      - - 'background: ''#ffffff'''
+        - 'background: dark ? ''#18181b'' : ''#ffffff'''
+- date: '2026-02-17T10:48:00+03:00'
+  subject: 'recipes: import a recipe from shared text'
+  changes:
+    src/recipes/importFromLink.ts:
+      replace:
+      - - |2
+            return { id: url, title, servings: 2, ingredients: [], steps: [], tags: [] };
+          }
+        - |2
+            return { id: url, title, servings: 2, ingredients: [], steps: [], tags: [] };
+          }
+
+          export function importFromText(text: string): Recipe | null {
+            const [title, ...lines] = text.split('\n').map((l) => l.trim()).filter(Boolean);
+            if (!title) return null;
+            return { id: `text:${title}`, title, servings: 2, ingredients: lines, steps: [], tags: [] };
+          }
+- date: '2026-03-03T12:15:00+03:00'
+  subject: 'docs: how to run the app locally'
+  changes:
+    README.md:
+      replace:
+      - - |
+          not meant to be built or published.
+        - |
+          not meant to be built or published.
+
+          ## Run it locally
+
+          1. `npm install`
+          2. Copy `.env.example` to `.env` and fill in the RevenueCat public SDK keys of a test project.
+          3. `npx expo start`
+- date: '2026-03-17T15:36:00+03:00'
+  subject: 'paywall: plan cards show the price per month'
+  changes:
+    src/paywall/PlanCard.tsx:
+      replace:
+      - - |
+          export function PlanCard({ pkg, selected, onPress }: Props) {
+        - |
+          export function PlanCard({ pkg, selected, onPress }: Props) {
+            const perMonth = pkg.packageType === 'ANNUAL' ? pkg.product.pricePerMonthString : null;
+      - - |2
+                <Text>{pkg.product.priceString}</Text>
+        - |2
+                <Text>{pkg.product.priceString}</Text>
+                {perMonth ? <Text>{perMonth} / month</Text> : null}
+- date: '2026-04-07T11:09:00+03:00'
+  subject: 'recipes: empty state for a new install'
+  changes:
+    src/recipes/RecipeList.tsx:
+      replace:
+      - - |2-
+            }, [query]);
+
+            return (
+        - |2-
+            }, [query]);
+
+            if (recipes.length === 0 && !query) {
+              return <Text>Save your first recipe from a link or a shared text.</Text>;
+            }
+            return (
+- date: '2026-05-06T14:02:00+03:00'
+  subject: 'shopping: share the list as text'
+  changes:
+    src/shopping/ShoppingList.tsx:
+      text: |
+        // SPDX-License-Identifier: AGPL-3.0-only
+        import { useState } from 'react';
+        import { FlatList, Pressable, Share, Text } from 'react-native';
+
+        import { track } from '../analytics/events';
+
+        type Item = { name: string; aisle: string; done: boolean };
+
+        export function ShoppingList({ items: initial = [] }: { items?: Item[] }) {
+          const [items, setItems] = useState(initial);
+          const toggle = (name: string) =>
+            setItems((all) => all.map((i) => (i.name === name ? { ...i, done: !i.done } : i)));
+          const share = () => {
+            track('shopping_list_share');
+            Share.share({ message: items.filter((i) => !i.done).map((i) => `- ${i.name}`).join('\n') });
+          };
+          return (
+            <>
+              <FlatList
+                data={items}
+                keyExtractor={(i) => i.name}
+                renderItem={({ item }) => (
+                  <Pressable onPress={() => toggle(item.name)}>
+                    <Text>{item.done ? '[x]' : '[ ]'} {item.name}</Text>
+                  </Pressable>
+                )}
+              />
+              <Pressable onPress={share}>
+                <Text>Share</Text>
+              </Pressable>
+            </>
+          );
+        }
+    src/analytics/events.ts:
+      replace:
+      - - '  | ''purchase_start'';'
+        - |2-
+            | 'purchase_start'
+            | 'shopping_list_share';
+- date: '2026-05-08T17:20:00+03:00'
+  subject: 'release: 4.10.0'
+  changes:
+    app.json:
+      replace:
+      - - '"version": "4.9.3"'
+        - '"version": "4.10.0"'
+      - - '"buildNumber": "49"'
+        - '"buildNumber": "52"'
+      - - '"versionCode": 40903'
+        - '"versionCode": 41000'
+    package.json:
+      replace:
+      - - '"version": "4.9.3"'
+        - '"version": "4.10.0"'
+    CHANGELOG.md:
+      replace:
+      - - |+
+          # Changelog
+
+        - |+
+          # Changelog
+
+          ## 4.10.0
+          - Tags on saved recipes and an empty state for a new install.
+          - Import a recipe from shared text.
+          - Dark mode colours.
+          - Share the shopping list as text.
+
+- date: '2026-05-20T10:33:00+03:00'
+  subject: 'recipes: search ignores letter case'
+  changes:
+    src/recipes/RecipeList.tsx:
+      replace:
+      - - |-
+          const q = query.trim();
+              return q ? all.filter((r) => r.title.includes(q)) : all;
+        - |-
+          const q = query.trim().toLowerCase();
+              return q ? all.filter((r) => r.title.toLowerCase().includes(q)) : all;
+- date: '2026-06-02T11:57:00+03:00'
+  subject: 'i18n: Japanese strings'
+  changes:
+    src/i18n/strings.ts:
+      replace:
+      - - |2
+            pt: { recipes: 'Receitas', shopping: 'Lista de compras', servings: 'porcoes' },
+        - |2
+            pt: { recipes: 'Receitas', shopping: 'Lista de compras', servings: 'porcoes' },
+            ja: { recipes: 'レシピ', shopping: '買い物リスト', servings: '人分' },
+- date: '2026-06-10T15:11:00+03:00'
+  subject: 'copy: Japanese paywall headline レシピ'
+  changes:
+    src/paywall/copy.ts:
+      replace:
+      - - |2
+            de: { headline: 'Alle Rezepte freischalten', cta: 'Kostenlos testen' },
+        - |2
+            de: { headline: 'Alle Rezepte freischalten', cta: 'Kostenlos testen' },
+            ja: { headline: 'すべてのレシピを解放', cta: '無料で試す' },
+- date: '2026-06-16T09:42:00+03:00'
+  subject: 'ui: a new accent colour'
+  changes:
+    src/theme.ts:
+      replace:
+      - - 'accent: ''#ea580c'''
+        - 'accent: ''#c2410c'''
+- date: '2026-06-24T13:18:00+03:00'
+  subject: 'ui: more padding on the plan cards'
+  changes:
+    src/paywall/PlanCard.tsx:
+      replace:
+      - - 'padding: theme.space,'
+        - 'padding: theme.space * 2,'
+- date: '2026-06-30T16:05:00+03:00'
+  subject: 'chore: EAS build profiles'
+  changes:
+    eas.json: tree
+- date: '2026-07-02T18:02:00+03:00'
+  subject: 'release: 4.11.2'
+  changes:
+    app.json:
+      replace:
+      - - '"version": "4.10.0"'
+        - '"version": "4.11.2"'
+      - - '"buildNumber": "52"'
+        - '"buildNumber": "55"'
+      - - '"versionCode": 41000'
+        - '"versionCode": 41102'
+    package.json:
+      replace:
+      - - '"version": "4.10.0"'
+        - '"version": "4.11.2"'
+    CHANGELOG.md:
+      replace:
+      - - |+
+          # Changelog
+
+        - |+
+          # Changelog
+
+          ## 4.11.2
+          - Search ignores letter case.
+          - Japanese strings and a Japanese paywall headline.
+          - A new accent colour.
+
+- date: '2026-07-14T10:26:00+03:00'
+  subject: 'recipes: step timers'
+  changes:
+    src/recipes/RecipeDetail.tsx:
+      replace:
+      - - |
+          {n + 1}. {step}
+        - |
+          {n + 1}. {step} {/\d+ min/.test(step) ? '[timer]' : ''}
+- date: '2026-07-28T14:47:00+03:00'
+  subject: 'recipes: faster link import for Instagram posts'
+  changes:
+    src/recipes/importFromLink.ts:
+      replace:
+      - - |+
+          import type { Recipe } from './types';
+
+        - |+
+          import type { Recipe } from './types';
+
+          const INSTAGRAM = /^https:\/\/(www\.)?instagram\.com\/(p|reel)\//;
+
+      - - |2
+            const response = await fetch(url);
+        - |2
+            const source = INSTAGRAM.test(url) ? 'instagram' : 'web';
+            const response = await fetch(url, { headers: { Accept: 'text/html' } });
+      - - 'track(''recipe_import'', { source: ''web'' });'
+        - track('recipe_import', { source });
+- date: '2026-08-04T11:35:00+03:00'
+  subject: 'shopping: group items by aisle'
+  changes:
+    src/shopping/ShoppingList.tsx: tree
+- date: '2026-08-11T10:42:00+03:00'
+  subject: 'paywall: preselect the annual trial plan (#212)'
+  changes:
+    src/paywall/usePaywallPackages.ts:
+      replace:
+      - - export function usePaywallPackages
+        - |-
+          // The annual plan carries the 7-day free trial; preselect it so "Start free trial" is one tap.
+          const TRIAL_PRODUCT_ID = 'saffron_premium_annual';
+
+          export function usePaywallPackages
+      - - |2
+              setSelected(offering.annual ?? offering.availablePackages[0]);
+        - |2
+              setSelected(
+                offering.availablePackages.find((p) => p.product.identifier === TRIAL_PRODUCT_ID),
+              );
+    src/paywall/PaywallScreen.tsx:
+      replace:
+      - - |2
+              if (!selected) return;
+        - |2
+              if (!selected) return; // plans are still loading
+  pr: 212
+- date: '2026-08-12T15:09:00+03:00'
+  subject: 'copy: new paywall headline for the trial'
+  changes:
+    src/paywall/copy.ts:
+      replace:
+      - - |2
+            en: { headline: 'Unlock every recipe', cta: 'Start free trial' },
+        - |2
+            en: { headline: 'Cook anything, free for 7 days', cta: 'Start free trial' },
+      - - |2
+            de: { headline: 'Alle Rezepte freischalten', cta: 'Kostenlos testen' },
+        - |2
+            de: { headline: 'Alles kochen, 7 Tage kostenlos', cta: 'Kostenlos testen' },
+      - - |2
+            ja: { headline: 'すべてのレシピを解放', cta: '無料で試す' },
+        - |2
+            ja: { headline: '7日間無料でレシピを全部', cta: '無料で試す' },
+- date: '2026-08-13T17:44:00+03:00'
+  subject: 'release: 4.12.0'
+  changes:
+    app.json:
+      replace:
+      - - '"version": "4.11.2"'
+        - '"version": "4.12.0"'
+      - - '"buildNumber": "55"'
+        - '"buildNumber": "58"'
+      - - '"versionCode": 41102'
+        - '"versionCode": 41200'
+    package.json:
+      replace:
+      - - '"version": "4.11.2"'
+        - '"version": "4.12.0"'
+    CHANGELOG.md:
+      replace:
+      - - |+
+          # Changelog
+
+        - |+
+          # Changelog
+
+          ## 4.12.0
+          - The paywall preselects the annual plan with the free trial.
+          - A new paywall headline for the trial.
+          - Faster link import for Instagram posts.
+          - Step timers and shopping items grouped by aisle.
+
+- date: '2026-08-20T10:12:00+03:00'
+  subject: 'docs: release checklist'
+  changes:
+    README.md:
+      replace:
+      - - |
+          3. `npx expo start`
+        - |
+          3. `npx expo start`
+
+          ## Release checklist
+
+          1. Bump `expo.version`, `ios.buildNumber` and `android.versionCode` in `app.json`.
+          2. Bump `version` in `package.json` and add the release to `CHANGELOG.md`.
+          3. Commit as `release: <version>` and build with EAS.
+- date: '2026-08-27T12:40:00+03:00'
+  subject: 'i18n: fix a German typo'
+  changes:
+    src/i18n/strings.ts:
+      replace:
+      - - '''Einkaufliste'''
+        - '''Einkaufsliste'''
+- date: '2026-09-02T14:21:00+03:00'
+  subject: 'ui: recipe card shadows'
+  changes:
+    src/theme.ts:
+      replace:
+      - - |2
+            background: dark ? '#18181b' : '#ffffff',
+        - |2
+            background: dark ? '#18181b' : '#ffffff',
+            cardShadow: { shadowOpacity: 0.12, shadowRadius: 6, elevation: 2 },
+- date: '2026-09-08T16:58:00+03:00'
+  subject: 'fix: crash when importing a recipe from a link'
+  changes:
+    src/recipes/importFromLink.ts:
+      replace:
+      - - |2
+            const title = html.match(/<title>([^<]*)<\/title>/)![1].trim();
+        - |2
+            const title = html.match(/<title>([^<]*)<\/title>/)?.[1]?.trim();
+            if (!title) return null;
+- date: '2026-09-09T18:30:00+03:00'
+  subject: 'release: 4.12.1'
+  changes:
+    app.json:
+      replace:
+      - - '"version": "4.12.0"'
+        - '"version": "4.12.1"'
+      - - '"buildNumber": "58"'
+        - '"buildNumber": "59"'
+      - - '"versionCode": 41200'
+        - '"versionCode": 41201'
+    package.json:
+      replace:
+      - - '"version": "4.12.0"'
+        - '"version": "4.12.1"'
+    CHANGELOG.md:
+      replace:
+      - - |+
+          # Changelog
+
+        - |+
+          # Changelog
+
+          ## 4.12.1
+          - Fixed a crash when importing a recipe from a link.
+
+- date: '2026-09-15T11:14:00+03:00'
+  subject: 'recipes: remember the last servings'
+  changes:
+    src/recipes/RecipeDetail.tsx:
+      replace:
+      - - |
+          import type { Recipe } from './types';
+        - |
+          import { lastServings, rememberServings } from './storage';
+          import type { Recipe } from './types';
+      - - useState(recipe.servings)
+        - useState(lastServings(recipe.id) ?? recipe.servings)
+      - - |2
+              setServings(count);
+        - |2
+              setServings(count);
+              rememberServings(recipe.id, count);
+    src/recipes/storage.ts:
+      replace:
+      - - |
+          const recipes = new Map<string, Recipe>();
+        - |
+          const recipes = new Map<string, Recipe>();
+          const servings = new Map<string, number>();
+      - - |2
+            return [...recipes.values()];
+          }
+        - |2
+            return [...recipes.values()];
+          }
+
+          export function rememberServings(id: string, count: number) {
+            servings.set(id, count);
+          }
+
+          export function lastServings(id: string): number | undefined {
+            return servings.get(id);
+          }
+- date: '2026-09-24T10:03:00+03:00'
+  subject: 'chore: update dependencies'
+  changes:
+    package.json:
+      replace:
+      - - '"expo": "54.0.10"'
+        - '"expo": "54.0.12"'
+      - - '"react-native-purchases": "9.3.0"'
+        - '"react-native-purchases": "9.4.1"'
+      - - '"@react-navigation/native": "7.1.14"'
+        - '"@react-navigation/native": "7.1.17"'
+      - - '"typescript": "5.9.2"'
+        - '"typescript": "5.9.3"'

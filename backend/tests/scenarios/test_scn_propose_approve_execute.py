@@ -26,16 +26,25 @@ CBO, else on the ad group; the other level is refused with nothing sent), every 
 within 0.01-10.
 """
 
+import json
 from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, select, update
 
+from mia.actions.approval import ApprovalService
 from mia.actions.catalog import ACTION_TYPES, entity_kinds
+from mia.actions.guardrails import GuardrailStore
 from mia.actions.platforms import WRITE_SPECS
-from mia.actions.proposals import ActionInput, ProposalError
+from mia.actions.proposals import ActionInput, ProposalError, ProposalService
 from mia.actions.store import ProposalStore
+from mia.app import create_app
 from mia.connectors.apple_ads.fake import ADGROUP_IOS, ADGROUP_SKY, KEYWORD_WEATHER
 from mia.connectors.apple_ads.fake import CAMPAIGN_IOS as APPLE_CAMPAIGN
 from mia.connectors.meta_ads.fake import ADSET_ANDROID, ADSET_SKY, CAMPAIGN_ANDROID, CAMPAIGN_IOS
@@ -45,11 +54,20 @@ from mia.connectors.tiktok_ads.fake import ADGROUP_IOS as TIKTOK_ADGROUP
 from mia.connectors.tiktok_ads.fake import ADGROUP_WEB as TIKTOK_WEB_ADGROUP
 from mia.connectors.tiktok_ads.fake import CAMPAIGN_ANDROID as TIKTOK_ANDROID
 from mia.connectors.tiktok_ads.fake import CAMPAIGN_IOS as TIKTOK_IOS
+from mia.mcp.tokens import TokenStore
+from mia.panel_api.security import CSRF_HEADER, totp_code
 from mia.state.action_log import applied_changes
+from mia.state.projects import ProjectStore
+from mia.state.schema import action_approvals, action_events, proposal_actions
+from tests._admin_setup import setup_code
+from tests.scenarios._mcp_agent import HumanBrowser, McpAgent
 from tests.unit import test_apple_ads_writes as apple
 from tests.unit import test_meta_ads_writes as meta
 from tests.unit import test_tiktok_ads_writes as tiktok
+from tests.unit.test_action_proposals import CONN, LINK, Clock, enable_writes
+from tests.unit.test_approval_service import ALL_SPECS, Platform
 from tests.unit.test_google_ads_writes import PROJECT, PROPOSER, SOURCE, Site, campaign, google_ads_site
+from tests.unit.test_panel_actions_api import KEY
 
 EVERY_ACTION: list[ActionInput] = [
     ActionInput(SOURCE, "campaign/111", "set_status", {"status": "paused"}),
@@ -652,3 +670,287 @@ def test_every_platform_that_writes_has_a_complete_journey() -> None:
         assert {a.source for a in actions} == {source}
         covered = {(a.action_type, a.entity.split("/")[0]) for a in actions}
         assert covered == {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, source)}, source
+
+
+# --- the per-action review link (P17.27, ADR-0044, M31 option 1) --------------------------------------------
+
+REVIEW_ORIGIN = "http://127.0.0.1:8790"
+REVIEW_PASSWORD = "a panel password for the review scenario"  # noqa: S105 - a test password
+
+
+@dataclass
+class ReviewSite:
+    client: TestClient
+    engine: Engine
+    platform: Platform
+    token: str
+
+
+@pytest.fixture
+def review_site() -> Iterator[ReviewSite]:
+    """The real app on the default loopback origin with the fake Meta account of the panel Actions tests: an
+    agent token that may read and propose, writes on for pausing a campaign and changing a budget."""
+    app = create_app()
+    with TestClient(app, base_url=REVIEW_ORIGIN) as client:
+        setup = client.post("/api/auth/setup", json={"password": REVIEW_PASSWORD, "code": setup_code(client)})
+        assert setup.status_code == 201
+        client.cookies.clear()  # the human signs in on the page, in their own browser
+        engine: Engine = app.state.state_engine
+        projects = ProjectStore(engine)
+        projects.create_project("Alpha", project_id="p1")
+        projects.add_connection(CONN, source="meta_ads", level="account", display_name="Shared Meta")
+        projects.bind("p1", CONN, "campaign", "c1")
+        enable_writes(engine)
+        clock = Clock()
+        clock.now = datetime.now(UTC)
+        platform = Platform(engine=engine)
+
+        def assignment(source: str, campaign: str) -> str | None:
+            return LINK.get((source, campaign))
+
+        app.state.proposals = ProposalService(
+            lambda: engine, platform.live_read, assignment, specs=ALL_SPECS, clock=clock
+        )
+        app.state.approvals = ApprovalService(
+            lambda: engine, platform.live_read, assignment, platform.dispatch, lambda: KEY, specs=ALL_SPECS
+        )
+        rules = GuardrailStore(engine)
+        rules.set_master_switch(True, actor="test")
+        rules.set_enabled("meta_ads", "set_status", True, actor="test")
+        rules.set_enabled("meta_ads", "set_daily_budget", True, actor="test")
+        token = TokenStore(engine).create("agent", scopes=("read", "propose")).token
+        yield ReviewSite(client, engine, platform, token)
+
+
+def _approval_rows(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return len(conn.execute(select(action_approvals)).all())
+
+
+def _propose(agent: McpAgent, *actions: dict[str, Any]) -> list[str]:
+    made = agent.call(
+        "actions_propose", {"project": "p1", "actions": list(actions), "rationale": "Pause c1."}
+    )
+    assert not made.get("isError"), made
+    return [a["action_id"] for a in made["structuredContent"]["actions"]]
+
+
+def _ask(agent: McpAgent, action_id: str) -> tuple[dict[str, Any], str, str]:
+    """The first round of ``actions_review_link``: the result, the request key and the page URL."""
+    first = agent._post("actions_review_link", {"project": "p1", "action_id": action_id}, None, None)
+    assert first.get("resultType") == "input_required", first
+    [(key, request)] = first["inputRequests"].items()
+    assert request["params"]["mode"] == "url"
+    return first, key, str(request["params"]["url"])
+
+
+def _outcome(agent: McpAgent, action_id: str, first: dict[str, Any], key: str) -> dict[str, Any]:
+    """The retry with the first round's ``requestState``: the outcome only."""
+    again = agent._post(
+        "actions_review_link",
+        {"project": "p1", "action_id": action_id},
+        first["requestState"],
+        {key: {"action": "accept"}},
+    )
+    assert not again.get("isError"), again
+    return dict(again["structuredContent"])
+
+
+def test_review_link_approves_once_after_reauthentication(review_site: ReviewSite) -> None:
+    site = review_site
+    agent = McpAgent(site.client, site.token)
+    browser = HumanBrowser(site.client, {}, password=REVIEW_PASSWORD)
+    pause = {"source": "meta_ads", "entity": "campaign/c1", "action_type": "set_status",
+             "params": {"status": "paused"}}  # fmt: skip
+
+    # the agent proposes and opens the review link: one URL request to MIA's own page on the loopback origin
+    [action_id] = _propose(agent, pause)
+    first, key, url = _ask(agent, action_id)
+    assert key == "review"
+    assert url.startswith(f"{REVIEW_ORIGIN}/review/")
+    assert action_id not in url  # the link carries only its random ID
+
+    # the page signs the human in first and shows the one action as the panel's review does
+    _, form = browser.page(url)
+    assert form.status_code == 200, form.text
+    shown = form.json()
+    assert shown["action"]["action_id"] == action_id
+    assert shown["action"]["diff"] == [{"field": "status", "before": "ACTIVE", "after": "PAUSED"}]
+    assert shown["rationale"] == "Pause c1."
+    assert set(shown["untrusted"]) >= {"rationale", "evidence"}
+    assert shown["reauthentication_required"] is True  # always, not only for high-risk actions
+    # P24.07 (J-15): the page names who asked and carries the trail's start: when and which tables were read
+    assert shown["requester"] == "agent"
+    assert shown["proposed_by"] == "agent"
+    assert shown["created_at"].endswith("Z")
+    assert isinstance(shown["read_tables"], list)
+
+    # without re-authentication (or with a wrong password) nothing is approved or sent
+    for body in ({"decision": "approve"}, {"decision": "approve", "password": "not the password"}):
+        refused = browser.submit(url, body)
+        assert refused.status_code == 403, refused.text
+    assert site.platform.sent == []
+    assert _approval_rows(site.engine) == 0
+    assert _outcome(agent, action_id, first, key)["outcome"] == "pending"
+
+    # with the password the action is approved and applied: the fake platform gets exactly one write
+    done = browser.submit(url, {"decision": "approve", "password": REVIEW_PASSWORD})
+    assert done.status_code == 200, done.text
+    assert done.json()["outcome"] == "approved_and_applied"
+    assert len(site.platform.sent) == 1
+    assert site.platform.entities["campaign/c1"]["status"] == "PAUSED"
+    assert _approval_rows(site.engine) == 1
+    told = _outcome(agent, action_id, first, key)
+    assert told["outcome"] == "approved_and_applied"
+    assert told["action_id"] == action_id
+
+    # a second use of the link is refused and sends nothing
+    again = browser.submit(url, {"decision": "approve", "password": REVIEW_PASSWORD})
+    assert again.status_code == 404, again.text
+    assert len(site.platform.sent) == 1
+
+    # an action whose payload changed after its link was made is refused on the page
+    [budget] = _propose(
+        agent,
+        {
+            "source": "meta_ads",
+            "entity": "adset/s1",
+            "action_type": "set_daily_budget",
+            "params": {"amount": "30.00"},
+        },
+    )
+    changed_first, changed_key, changed_url = _ask(agent, budget)
+    with site.engine.begin() as conn:  # the stored payload is fixed by a trigger; past it (a tampered file)
+        conn.exec_driver_sql("DROP TRIGGER tr_proposal_actions_payload_fixed")
+        conn.execute(
+            update(proposal_actions)
+            .where(proposal_actions.c.action_id == budget)
+            .values(params='{"amount": "3000.00"}')
+        )
+    _, form = browser.page(changed_url)
+    assert form.status_code == 409, form.text
+    changed = browser.submit(changed_url, {"decision": "approve", "password": REVIEW_PASSWORD})
+    assert changed.status_code == 409, changed.text
+    assert len(site.platform.sent) == 1
+    assert _approval_rows(site.engine) == 1
+    assert _outcome(agent, budget, changed_first, changed_key)["outcome"] == "pending"
+
+    # the human may reject from a link too; the agent learns only that
+    [other] = _propose(agent, pause | {"params": {"status": "active"}})
+    reject_first, reject_key, reject_url = _ask(agent, other)
+    # P24 review r1 (P24-R0-5): a rejection from the link names its code like the panel's, and the agent
+    # reads code and note back; one without a code is refused and leaves the link unused
+    bare = browser.submit(reject_url, {"decision": "reject"})
+    assert bare.status_code == 422, bare.text
+    # P24 review r2 (P24-R1-3): a credential pasted into the note is refused before the link is used, so it
+    # never reaches actions_get; the same link then rejects with a clean note
+    pasted = "mia_" + "Xk7Pq2Rw9Lm4Tz8Vb3Nc6Hd1Gf5Js0Ya" * 2
+    leaked = browser.submit(
+        reject_url, {"decision": "reject", "reason_code": "wrong_target", "reason": f"oops {pasted}"}
+    )
+    assert leaked.status_code == 422, leaked.text
+    assert pasted not in leaked.text
+    with site.engine.connect() as conn:
+        trail = conn.execute(select(action_events.c.detail).where(action_events.c.action_id == other)).all()
+    assert all(pasted not in (row.detail or "") for row in trail)
+    # P24.13: the panel password matches no credential shape; it is found against its hash and refused too
+    typed = browser.submit(
+        reject_url,
+        {"decision": "reject", "reason_code": "wrong_target", "reason": f"pw: {REVIEW_PASSWORD}, sorry"},
+    )
+    assert typed.status_code == 422, typed.text
+    assert REVIEW_PASSWORD not in typed.text
+    with site.engine.connect() as conn:
+        trail = conn.execute(select(action_events.c.detail).where(action_events.c.action_id == other)).all()
+    assert all(REVIEW_PASSWORD not in (row.detail or "") for row in trail)
+    rejected = browser.submit(
+        reject_url, {"decision": "reject", "reason_code": "wrong_target", "reason": "Kampagne 東京 stays"}
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert _outcome(agent, other, reject_first, reject_key)["outcome"] == "rejected"
+    with site.engine.connect() as conn:
+        stored = conn.execute(
+            select(action_events.c.reason_code, action_events.c.detail).where(
+                action_events.c.action_id == other, action_events.c.to_status == "rejected"
+            )
+        ).one()
+    assert (stored.reason_code, stored.detail) == ("wrong_target", "Kampagne 東京 stays")
+    assert len(site.platform.sent) == 1
+
+    # the MCP outputs never carry an approval ID or anything execute accepts
+    with site.engine.connect() as conn:
+        approval_ids = [r.approval_id for r in conn.execute(select(action_approvals.c.approval_id)).all()]
+    dumped = json.dumps(agent.rounds)
+    assert approval_ids
+    assert not [a for a in approval_ids if a in dumped]
+    assert "apr_" not in dumped
+    assert "approval_id" not in dumped
+
+
+def test_review_link_with_two_factor_on_needs_the_password_and_the_code(review_site: ReviewSite) -> None:
+    """P24.51 (ADR-0044 decision (d)): with two-factor sign-in on, a review approval with one factor is
+    refused, nothing is sent and the link stays usable; the password and a current code approve and apply."""
+    site = review_site
+    agent = McpAgent(site.client, site.token)
+    browser = HumanBrowser(site.client, {}, password=REVIEW_PASSWORD)
+    pause = {"source": "meta_ads", "entity": "campaign/c1", "action_type": "set_status",
+             "params": {"status": "paused"}}  # fmt: skip
+    [action_id] = _propose(agent, pause)
+    first, key, url = _ask(agent, action_id)
+    browser.page(url)  # signs in
+    http = browser._http
+    csrf = {CSRF_HEADER: browser._csrf()}
+    secret = http.post("/api/auth/totp/setup", json={"password": REVIEW_PASSWORD}, headers=csrf).json()[
+        "secret"
+    ]
+    step = int(datetime.now(UTC).timestamp()) // 30
+    enabled = http.post("/api/auth/totp/enable", json={"code": totp_code(secret, step)}, headers=csrf)
+    assert enabled.status_code == 204, enabled.text
+
+    for body in (
+        {"decision": "approve", "password": REVIEW_PASSWORD},
+        {"decision": "approve", "totp_code": totp_code(secret, step + 1)},
+    ):
+        refused = browser.submit(url, body)
+        assert refused.status_code == 403, refused.text
+        assert "password and your authenticator code" in refused.json()["detail"]
+    assert site.platform.sent == []
+    assert _approval_rows(site.engine) == 0
+    _, form = browser.page(url)
+    assert form.status_code == 200, form.text  # the link stays usable
+    assert _outcome(agent, action_id, first, key)["outcome"] == "pending"
+
+    done = browser.submit(
+        url, {"decision": "approve", "password": REVIEW_PASSWORD, "totp_code": totp_code(secret, step + 1)}
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["outcome"] == "approved_and_applied"
+    assert len(site.platform.sent) == 1
+
+
+def test_review_link_reports_applied_once_a_lost_response_is_reconciled(review_site: ReviewSite) -> None:
+    """P17 review r1: the platform applies the approved write but its response is lost, so the action is
+    ``unknown`` when the page answers. Once a live read reconciles it as applied, the agent's retry reports
+    ``approved_and_applied``, not the ``failed`` the link recorded while the outcome was still unknown."""
+    site = review_site
+    agent = McpAgent(site.client, site.token)
+    browser = HumanBrowser(site.client, {}, password=REVIEW_PASSWORD)
+    pause = {"source": "meta_ads", "entity": "campaign/c1", "action_type": "set_status",
+             "params": {"status": "paused"}}  # fmt: skip
+    [action_id] = _propose(agent, pause)
+    first, key, url = _ask(agent, action_id)
+    browser.page(url)
+    site.platform.fault = "timeout"  # applied on the platform, the response never arrives
+    done = browser.submit(url, {"decision": "approve", "password": REVIEW_PASSWORD})
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "unknown"
+    assert site.platform.entities["campaign/c1"]["status"] == "PAUSED"
+    assert _outcome(agent, action_id, first, key)["outcome"] != "approved_and_applied"
+
+    approvals: ApprovalService = site.client.app.state.approvals  # type: ignore[attr-defined]
+    [settled] = anyio.run(approvals.reconcile)
+    assert (settled.action_id, settled.status) == (action_id, "reconciled_applied")
+    told = _outcome(agent, action_id, first, key)
+    assert told["outcome"] == "approved_and_applied", told
+    assert told["reason"] is None
+    assert len(site.platform.sent) == 1

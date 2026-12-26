@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import type { McpIssuedToken, McpTab, McpTokenInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { MCP_QUERY_KEY, useMcpCalls, useMcpTab } from "@/api/queries";
-import { QueryFallback } from "@/components/states";
+import { MCP_QUERY_KEY, useMcpTab } from "@/api/queries";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AllowAgent } from "@/mcp/allow-agent";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
-import { SELECT_CLASS } from "@/projects/shared";
-import { LocalTime } from "@/components/local-time";
-
-/** The short permission names a token row shows (the create form says what each allows). */
-const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = {
-  read: "Read data",
-  sync: "Request syncs",
-  propose: "Suggest ad changes",
-  memory: "Write project memory",
-  configure: "Change setup",
-  secrets: "Key entry pages",
-  admin: "Administer",
-};
+import type { Permission } from "@/mcp/requested";
+import { type ClientId, liveGrant, PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
+import { UtcTime } from "@/components/utc-time";
+import { expiresSoonText, utcText } from "@/lib/time";
 
 type Project = McpTab["projects"][number];
 
@@ -35,9 +39,16 @@ function projectsText(token: McpTokenInfo, projects: Project[]): string {
     .join(", ");
 }
 
-function tablesText(token: McpTokenInfo): string {
-  const tables = token.tables === null ? "Every table" : token.tables.join(", ");
-  return token.user_level_tables ? tables : `${tables}; user-level tables refused`;
+/** The revoke dialog's last-call sentence (P24.06, X-24): which token is safe to revoke. */
+function lastCallSentence(at: string | null): string {
+  return at === null ? "No calls yet." : `Last call ${utcText(at)}.`;
+}
+
+/** Who stops working when the token is revoked (P24.06). */
+function stopsSentence(kind: McpTokenInfo["kind"]): string {
+  return kind === "grant"
+    ? "The local agent loses access at its next call, and agent-header stops making tokens for it."
+    : "Every client set up with this token stops working at its next call.";
 }
 
 function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[] }) {
@@ -61,171 +72,137 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
   }
 
   return (
-    <li className="space-y-2 rounded-md border border-border p-3">
+    <li
+      className={`space-y-2 rounded-md border border-border p-3${token.active ? "" : "text-muted-foreground"}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="font-medium">{token.name}</p>
+        <div className="min-w-0">
+          <p className="font-medium break-words">{token.name}</p>
           <p className="text-sm text-muted-foreground">
-            {token.token_id} · created <LocalTime value={token.created_at} />
+            {token.token_id} · created <UtcTime value={token.created_at} />
           </p>
         </div>
         {token.active ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            aria-label={`Revoke ${token.name}`}
-            onClick={() => void revoke()}
-          >
-            Revoke
-          </Button>
+          // P20.04 (X-24): revoking cannot be undone, so it asks first
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                aria-label={`Revoke ${token.name}`}
+              >
+                Revoke
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{`Revoke ${token.name}?`}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {`${stopsSentence(token.kind)} ${lastCallSentence(token.last_call_at ?? null)} This cannot be undone.`}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void revoke()}>
+                  {token.kind === "grant" ? "Revoke access" : "Revoke token"}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         ) : null}
       </div>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="font-medium">Status</dt>
         <dd>
-          {token.revoked_at === null ? (
-            "Active"
-          ) : (
+          {token.revoked_at !== null ? (
             <>
-              Revoked <LocalTime value={token.revoked_at} />
+              Revoked <UtcTime value={token.revoked_at} />
             </>
+          ) : token.active ? (
+            "Active"
+          ) : token.expires_at ? (
+            <>
+              Expired <UtcTime value={token.expires_at} />
+            </>
+          ) : (
+            "Inactive"
           )}
         </dd>
+        {token.active ? (
+          <>
+            <dt className="font-medium">Expires</dt>
+            <dd>
+              {token.expires_at ? (
+                <>
+                  <UtcTime value={token.expires_at} />
+                  {expiresSoonText(token.expires_at)}
+                </>
+              ) : token.kind === "token" ? (
+                // P24.60 (OPS-03): a token the owner made that never stops says so
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  Never
+                  <Badge variant="warning" data-never-expires>
+                    Never expires
+                  </Badge>
+                </span>
+              ) : (
+                "Never"
+              )}
+            </dd>
+          </>
+        ) : null}
+        <dt className="font-medium">Last call</dt>
+        <dd>{token.last_call_at ? <UtcTime value={token.last_call_at} /> : "No calls yet"}</dd>
         <dt className="font-medium">Permissions</dt>
         <dd>{token.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}</dd>
         <dt className="font-medium">Projects</dt>
         <dd>{projectsText(token, projects)}</dd>
         <dt className="font-medium">Tables</dt>
-        <dd>{tablesText(token)}</dd>
+        <dd>{tableAccessText(token.tables, token.user_level_tables)}</dd>
       </dl>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </li>
   );
 }
 
-/** The recent MCP tool calls; arguments and errors are what the agent sent and saw (plain text, S-08). */
-function RecentCalls({ tokens }: { tokens: McpTokenInfo[] }) {
-  const id = useId();
-  const [tokenId, setTokenId] = useState("");
-  // V-38: the list refreshes itself while the tab is open; "Updated …" says how fresh it is
-  const calls = useMcpCalls(tokenId, 15_000);
-  return (
-    <section className="space-y-3" aria-labelledby={`${id}-calls`}>
-      <h2 id={`${id}-calls`} className="text-lg font-semibold">
-        Recent calls
-      </h2>
-      <p className="text-sm text-muted-foreground">
-        What your agents asked MIA, newest first. Arguments are shown as the agent sent them.
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="space-y-1">
-          <label htmlFor={`${id}-token`} className="block text-sm font-medium">
-            Token
-          </label>
-          <select
-            id={`${id}-token`}
-            className={SELECT_CLASS}
-            value={tokenId}
-            onChange={(e) => {
-              setTokenId(e.target.value);
-            }}
-          >
-            <option value="">All tokens</option>
-            {tokens.map((t) => (
-              <option key={t.token_id} value={t.token_id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <Button variant="outline" onClick={() => void calls.refetch()}>
-          Refresh
-        </Button>
-        {calls.dataUpdatedAt === 0 ? null : (
-          <p className="self-center text-sm text-muted-foreground">
-            Updated{" "}
-            {new Date(calls.dataUpdatedAt).toLocaleTimeString(undefined, {
-              hour: "numeric",
-              minute: "2-digit",
-            })}
-          </p>
-        )}
-      </div>
-      <QueryFallback query={calls} label="recent calls" />
-      {calls.data === undefined ? null : calls.data.calls.length === 0 ? (
-        <p className="text-muted-foreground">
-          No requests yet. Ask your agent a question and it shows up here.
-        </p>
-      ) : (
-        <div tabIndex={0} role="region" aria-label="Recent calls table" className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th scope="col" className="p-2">
-                  Time
-                </th>
-                <th scope="col" className="p-2">
-                  Token
-                </th>
-                <th scope="col" className="p-2">
-                  Tool
-                </th>
-                <th scope="col" className="p-2">
-                  Arguments
-                </th>
-                <th scope="col" className="p-2">
-                  Duration
-                </th>
-                <th scope="col" className="p-2">
-                  Rows
-                </th>
-                <th scope="col" className="p-2">
-                  Error
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {calls.data.calls.map((call) => (
-                <tr key={call.call_id} className="border-b border-border align-top">
-                  <td className="p-2 whitespace-nowrap">
-                    <LocalTime value={call.called_at} />
-                  </td>
-                  <td className="p-2">{call.token_name ?? call.token_id ?? "none"}</td>
-                  <td className="p-2">
-                    <code>{call.tool}</code>
-                  </td>
-                  <td className="p-2">
-                    <code className="text-xs break-all whitespace-pre-wrap">{call.arguments}</code>
-                  </td>
-                  <td className="p-2 whitespace-nowrap">{call.duration_ms} ms</td>
-                  <td className="p-2">{call.row_count ?? ""}</td>
-                  <td className="p-2">{call.error ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-
-type Section = "connect" | "tokens" | "calls";
+type Section = "connect" | "tokens";
 
 /**
- * The Agents page (P13.11): tabs Connect a client (token, client steps, first call, try asking),
- * Access tokens (list, revoke, OAuth clients) and Recent calls. Path `/agents`; `/mcp` is the endpoint.
+ * The Agents & access page (P13.11, P24.06, ADR-0060): tabs Connect your agent (client, token, client steps,
+ * first call, hand-over prompt, try asking) and Access tokens (expiry, last call, revoke, OAuth clients). What
+ * agents did is the Activity page. Path `/agents`; `/mcp` is the endpoint.
  */
-export function McpPage() {
+export function McpPage({
+  initialSection = "connect",
+  requested,
+}: {
+  initialSection?: Section | undefined;
+  /** P24.79: the permissions an agent asked for (`?permissions=`), preselected in the token form. */
+  requested?: Permission[] | undefined;
+}) {
   const tab = useMcpTab();
   const queryClient = useQueryClient();
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
-  const [section, setSection] = useState<Section>("connect");
+  // P24.94: no client is preselected; the pick outlives a switch to Access tokens and back
+  const [client, setClient] = useState<ClientId | null>(null);
+  // P24.60: `/agents?section=tokens` (Home's expiring-token row, the palette) opens on Access tokens
+  const [section, setSection] = useState<Section>(initialSection);
+  const [asked, setAsked] = useState(initialSection);
+  if (asked !== initialSection) {
+    // a later link to another tab (the palette while this page is open) moves to it
+    setAsked(initialSection);
+    setSection(initialSection);
+  }
+  const [allowing, setAllowing] = useState(false);
   const data = tab.data;
+  const ownTokens = data?.tokens.filter((t) => t.kind === "token") ?? [];
+  const grants = data?.tokens.filter((t) => t.kind === "grant") ?? [];
+  const helperTokens = data?.tokens.filter((t) => t.kind === "helper") ?? [];
+  const liveHelperCount = helperTokens.filter((t) => t.active).length;
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">Agents</h1>
+      <h1 className="text-2xl font-semibold">Agents &amp; access</h1>
       <p className="text-muted-foreground">
         Give each agent its own access token. Limit what it can see, and revoke it any time.
       </p>
@@ -240,12 +217,15 @@ export function McpPage() {
           <TabsList variant="line" aria-label="Agents sections">
             <TabsTrigger value="connect">Connect your agent</TabsTrigger>
             <TabsTrigger value="tokens">Access tokens</TabsTrigger>
-            <TabsTrigger value="calls">Recent calls</TabsTrigger>
           </TabsList>
           <TabsContent value="connect" className="pt-4">
             <ConnectTab
               tab={data}
               issued={issued}
+              handOver
+              client={client}
+              onClient={setClient}
+              requested={requested}
               onIssued={(created) => {
                 setIssued(created);
                 if (created !== null)
@@ -256,25 +236,105 @@ export function McpPage() {
           <TabsContent value="tokens" className="space-y-6 pt-4">
             <section className="space-y-3" aria-labelledby="mcp-tokens">
               <h2 id="mcp-tokens" className="text-lg font-semibold">
-                Tokens ({data.tokens.length})
+                Tokens ({ownTokens.length})
               </h2>
-              {data.tokens.length === 0 ? (
-                <p className="text-muted-foreground">
-                  No token yet; MIA refuses every agent request. Create one under Connect your
-                  agent.
-                </p>
+              {ownTokens.length === 0 ? (
+                <EmptyState
+                  compact
+                  title={helperTokens.length === 0 ? "No token yet" : "No token made here yet"}
+                  ask="Ask your agent to connect to MIA once you have set up its client."
+                  steps={[
+                    <Button
+                      key="connect"
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setSection("connect");
+                      }}
+                    >
+                      Connect your agent
+                    </Button>,
+                  ]}
+                >
+                  {helperTokens.length === 0
+                    ? "MIA refuses every agent request until a token exists."
+                    : "Only the local agent's session tokens below reach MIA."}
+                </EmptyState>
               ) : (
                 <ul className="space-y-2" aria-label="Tokens">
-                  {data.tokens.map((token) => (
+                  {ownTokens.map((token) => (
                     <TokenRow key={token.token_id} token={token} projects={data.projects} />
                   ))}
                 </ul>
               )}
             </section>
+            {/* P21.08: the local agent grant the human gave on the admin setup page ("Allow this agent");
+                P24.59 (OPS-16): always listed, so a missing grant reads as not allowed */}
+            <section className="space-y-3" aria-labelledby="mcp-agent-grant">
+              <h2 id="mcp-agent-grant" className="text-lg font-semibold">
+                Local agent
+              </h2>
+              {liveGrant(data) === undefined ? (
+                <>
+                  <p className="text-sm">
+                    Not allowed: docker exec mia agent-header makes no token for this machine&apos;s
+                    agent.
+                  </p>
+                  {allowing ? (
+                    <AllowAgent
+                      onNext={() => {
+                        setAllowing(false);
+                      }}
+                    />
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setAllowing(true);
+                      }}
+                    >
+                      Allow the agent on this machine
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Used by whoever runs docker exec mia agent-header on this host.
+                </p>
+              )}
+              {grants.length === 0 ? null : (
+                <ul className="space-y-2" aria-label="Local agent access">
+                  {grants.map((grant) => (
+                    <TokenRow key={grant.token_id} token={grant} projects={data.projects} />
+                  ))}
+                </ul>
+              )}
+              {/* P24.80: each run of agent-header mints one token; they are the local agent's sessions, so
+                  the grant row above carries their newest call and the tokens fold away under it */}
+              {helperTokens.length === 0 ? null : (
+                <>
+                  <p className="text-sm" data-testid="local-agent-sessions">
+                    Sessions: {liveHelperCount} live
+                  </p>
+                  <details className="space-y-2">
+                    <summary className="cursor-pointer text-sm">
+                      Show the {helperTokens.length} session tokens
+                    </summary>
+                    <p className="text-sm text-muted-foreground">
+                      Each run of agent-header makes one; it expires after 12 hours, and the agent
+                      runs the helper again.
+                    </p>
+                    <ul className="space-y-2" aria-label="Session tokens">
+                      {helperTokens.map((token) => (
+                        <TokenRow key={token.token_id} token={token} projects={data.projects} />
+                      ))}
+                    </ul>
+                  </details>
+                </>
+              )}
+            </section>
             <OAuthClientsSection />
-          </TabsContent>
-          <TabsContent value="calls" className="pt-4">
-            <RecentCalls tokens={data.tokens} />
           </TabsContent>
         </Tabs>
       )}

@@ -1,6 +1,8 @@
 # C-09 Meta Ads
 
-> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.11 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-25 — P25.23 (not connectable yet); 2026-11-27 — P11.56 · Source: blueprint §10.11 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+> **Not connectable yet (P14.08):** MIA ships this connector, but this version has no scheduled sync for it, so Meta Ads cannot be connected yet: the panel shows its card as "Not syncing in this version" and refuses its key. The rest of this page describes the connector as built.
 
 - **Version:** Graph/Marketing API v26.0 (2026-07-29). Versions live ~12-13 months. Version pin T-08; migration is a maintenance task outside the P phases (R-01).
 - **Credential:**

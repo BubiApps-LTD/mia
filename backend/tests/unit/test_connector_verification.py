@@ -6,7 +6,7 @@ ADR-0033 ships the connectors BubiApps has no account for as **docs-verified**: 
 the official API documentation only. Each ``connector.yaml`` declares ``verification: account`` or
 ``verification: docs``; the source catalog's "Verified" column, the README, the site's source pages and the
 panel's source card show the same label, and a connector-report issue form collects real-account
-differences without a credential.
+differences without a credential. P25.06: the README's account line names the account-verified sources.
 """
 
 import re
@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from mia import sitegen
-from mia.connectors.base.spec import ConnectorSpec, SpecError, Verification, parse_spec
+from mia.connectors.base.spec import Category, ConnectorSpec, SpecError, Verification, parse_spec
 from mia.connectors.registry import CONNECTORS
 
 REPO = Path(__file__).resolve().parents[3]
@@ -102,6 +102,20 @@ def test_the_readme_names_exactly_the_docs_verified_sources() -> None:
     assert "connector-report.yml" in line, "the README line must point at the connector report form"
     listed = {name.strip().rstrip(".") for name in line.split("):", 1)[1].split(". ")[0].split(",")}
     assert listed == {s.display_name for s in _specs() if s.verification is Verification.DOCS}
+
+
+def test_the_readme_names_exactly_the_account_checked_sources() -> None:
+    # P25.06 (J-25): the account line names the account-verified sources; ECB exchange rates are reference
+    # data, not a source, and the README counts them nowhere
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+    line = next((x for x in text.splitlines() if x.startswith("Checked on a real account:")), None)
+    assert line is not None, "README has no 'Checked on a real account:' line"
+    listed = {name.strip().rstrip(".") for name in line.split(":", 1)[1].split(". ")[0].split(",")}
+    assert listed == {
+        s.display_name
+        for s in _specs()
+        if s.verification is Verification.ACCOUNT and s.category is not Category.REFERENCE
+    }
 
 
 def test_the_site_labels_every_source() -> None:

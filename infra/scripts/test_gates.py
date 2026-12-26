@@ -157,7 +157,8 @@ def test_triggers(root):
 GOOD_COMPOSE = """\
 services:
   mia:
-    image: mia:dev
+    container_name: mia
+    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:1.2.3}
     user: "10001:10001"
     read_only: true
     tmpfs:
@@ -173,7 +174,9 @@ services:
         max-size: "10m"
         max-file: "5"
     ports:
-      - "127.0.0.1:8790:8790"
+      - "127.0.0.1:${MIA_PORT:-8790}:8790"
+    environment:
+      MIA_LOCAL_URL: http://127.0.0.1:${MIA_PORT:-8790}
     volumes:
       - mia-data:/data
     secrets:
@@ -220,13 +223,25 @@ def test_container(root):
     write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
     write(root, 'deploy/Caddyfile', GOOD_CADDYFILE)
     write(root, 'Dockerfile', GOOD_DOCKERFILE)
+    write(root, 'backend/pyproject.toml', '[project]\nname = "mia"\nversion = "1.2.3"\n')
     assert container_check.check(root) == [], container_check.check(root)
+    pinned = '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:1.2.3}'
     bad = {
+        # P21.07: the image default is the published image pinned to [project].version, never latest
+        "mia:1.2.3 (got 'ghcr.io/bubiapps-ltd/mia:latest')": _mia(pinned, '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:latest}'),
+        "mia:1.2.3 (got 'ghcr.io/bubiapps-ltd/mia')": _mia(pinned, '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia}'),
+        "mia:1.2.3 (got 'ghcr.io/bubiapps-ltd/mia:1.2.2')": _mia(pinned, '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:1.2.2}'),
+        "image default must be ghcr.io/bubiapps-ltd/mia:1.2.3 (got 'mia:dev')": _mia(pinned, 'mia:dev'),
         'user': _mia('"10001:10001"', '"0"'),
         'read_only': _mia('read_only: true', 'read_only: false'),
         '/tmp': _mia('      - /tmp\n', '      - /run\n'),
         'no-new-privileges': _mia('no-new-privileges:true', 'seccomp:unconfined'),
-        '127.0.0.1': _mia('"127.0.0.1:8790:8790"', '"8790:8790"'),
+        '127.0.0.1': _mia('"127.0.0.1:${MIA_PORT:-8790}:8790"', '"${MIA_PORT:-8790}:8790"'),
+        # P20.03: `docker exec mia` needs the fixed name; MIA_LOCAL_URL follows the published host port
+        'container_name must be mia': _mia('    container_name: mia\n', ''),
+        'container_name must be': _mia('container_name: mia', 'container_name: mia-1'),
+        'MIA_LOCAL_URL must be': _mia('"127.0.0.1:${MIA_PORT:-8790}:8790"', '"127.0.0.1:8791:8790"'),
+        'MIA_LOCAL_URL must': _mia('    environment:\n      MIA_LOCAL_URL: http://127.0.0.1:${MIA_PORT:-8790}\n', ''),
         'mia_master_key': _mia('    secrets:\n      - mia_master_key\n', ''),
         'writable mount': _mia('      - mia-data:/data\n',
                                                '      - mia-data:/data\n      - ./x:/app\n'),
@@ -247,6 +262,24 @@ def test_container(root):
         write(root, 'deploy/compose.yaml', text)
         problems = container_check.check(root)
         assert len(problems) == 1 and needle in problems[0], (needle, problems)
+    # P21.01: the key volume `mia-keys` at /keys replaces the secret; neither, or a key inside /data, fails.
+    secret = '    secrets:\n      - mia_master_key\n'
+    keys = _mia(secret, '').replace('      - mia-data:/data\n', '      - mia-data:/data\n      - mia-keys:/keys\n', 1)
+    keys = keys.replace('volumes:\n  mia-data: {}\n', 'volumes:\n  mia-data: {}\n  mia-keys: {}\n')
+    keys = keys.replace('secrets:\n  mia_master_key:\n    file: ./mia_master_key\n', '')
+    write(root, 'deploy/compose.yaml', keys)
+    assert container_check.check(root) == [], container_check.check(root)
+    for needle, text in {
+        'secret mia_master_key or the volume mia-keys': _mia(secret, ''),
+        'must mount at /keys': keys.replace('mia-keys:/keys', 'mia-keys:/data/keys'),
+        'inside /data': keys.replace('mia-keys:/keys', 'other-keys:/data/keys'),
+        'mia-data must not': keys.replace('mia-keys:/keys', 'mia-data:/keys'),
+        'MIA_MASTER_KEY_PATH': keys.replace('      MIA_LOCAL_URL:', '      MIA_MASTER_KEY_PATH: /data/k\n      MIA_LOCAL_URL:'),
+        'volume mia-keys must be declared': keys.replace('  mia-keys: {}\n', ''),
+    }.items():
+        write(root, 'deploy/compose.yaml', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
     # S-09 / U-06: the HTTPS proxy runs only under the `public` profile, locked down, away from the key and the
     # data volume; its Caddyfile serves the configured domain over HTTPS and proxies to mia:8790 only.
     write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
@@ -264,7 +297,7 @@ def test_container(root):
         'caddy: must not mount the secret': head + tail.replace('      - caddy-data:/data\n',
                                                           '      - caddy-data:/data\n    secrets:\n      - mia_master_key\n'),
         'caddy: must not mount mia-data': head + tail.replace('caddy-data:/data', 'mia-data:/data'),
-        'profiles: the default': GOOD_COMPOSE.replace('    image: mia:dev\n', '    image: mia:dev\n    profiles: [x]\n'),
+        'profiles: the default': GOOD_COMPOSE.replace('    user: "10001:10001"\n', '    user: "10001:10001"\n    profiles: [x]\n', 1),
     }
     bad['extra: needs a profile'] = GOOD_COMPOSE.replace('volumes:\n  mia-data', '  extra:\n    image: redis\nvolumes:\n  mia-data', 1)
     for needle, text in bad.items():
@@ -321,14 +354,37 @@ case " $* " in
   *" info "*) [ "$FAKE_FAIL" = info ] && exit 1; exit 0 ;;
   *" up "*) [ "$FAKE_FAIL" = up ] && exit 1; exit 0 ;;
   *" port "*) echo "127.0.0.1:$FAKE_PORT"; exit 0 ;;
+  *"{{range .Mounts}}"*) echo "anonvol1 anonvol2 "; exit 0 ;;
+  *" volume inspect "*) [ "$FAKE_FAIL" = tryvol ] && exit 0; exit 1 ;;
+  *" container inspect "*) exit 1 ;;
+  *" inspect "*) [ "$FAKE_FAIL" = oneline ] && { echo unhealthy; exit 0; }; echo healthy; exit 0 ;;
+  *" logs "*) [ "$FAKE_FAIL" = trybanner ] && exit 0
+              echo 'Then tell your agent: "Set up MIA with the demo data."'; exit 0 ;;
+  *" run "*) [ "$FAKE_FAIL" = run ] && exit 125
+             case " $* " in *" --rm "*) [ "$FAKE_FAIL" = tryrun ] && exit 125 ;; esac
+             echo "0123456789ab"; exit 0 ;;
   *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }
     case " $* " in
+      *" doctor --json "*) n=$(cat "$FAKE_LOG.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_LOG.n"
+                           id=mk_00112233445566aa
+                           [ "$FAKE_FAIL" = keyid ] && [ "$n" -gt 0 ] && id=mk_ffeeddccbbaa9988
+                           printf '{"checks": [{"name": "master key", "status": "warn", "detail": "key %s from the key volume /keys/mia_master_key"}]}\n' "$id"
+                           exit 1 ;;
+      *" agent-header "*) [ "$FAKE_FAIL" = header ] && { echo "MIA is starting" >&2; exit 2; }
+                          echo '{"Authorization": "Bearer mia_fake_helper_token_0123"}'; exit 0 ;;
+      *" setup-token "*) [ "$FAKE_FAIL" = setup ] && { echo "no state.sqlite" >&2; exit 1; }
+                         echo "MIA setup token: mia_setup_fake_code"; exit 0 ;;
       *" mcp-token "*) [ "$FAKE_FAIL" = token ] && { echo "token id: x"; exit 0; }
                        printf 'token (shown once, only its hash is stored):\nmia_fake_token\n'; exit 0 ;;
       *"MIA_SMOKE_TOKEN"*) [ "$FAKE_FAIL" = mcp ] && { echo "read tools FAIL: sql_query"; exit 1; }
                            echo "read tools ok: 10 tools"; exit 0 ;;
       *" mia doctor "*) [ "$FAKE_FAIL" = disk ] && { echo "[warn] disk: 9 GiB free; missing folders: repos"; exit 0; }
-                        echo "[  ok] disk: 9 GiB free"; exit 0 ;;
+                        echo "[  ok] disk: 9 GiB free"
+                        # P21.09: the compose stack's key comes from the file secret; keysrc names the key volume.
+                        src="secret file /run/secrets/mia_master_key"
+                        [ "$FAKE_FAIL" = keysrc ] && src="key volume /keys/mia_master_key"
+                        echo "[warn] master key: key mk_00112233445566aa from the $src; stored credentials not checked"
+                        exit 0 ;;
     esac
     echo "runtime ok"; exit 0 ;;
 esac
@@ -340,9 +396,18 @@ FAKE_PNPM = """#!/usr/bin/env bash
 echo "pnpm $* base=${MIA_E2E_BASE_URL:-}" >> "$FAKE_LOG"
 case " $* " in
   *" playwright test "*) [ -d "${TMPDIR:-/tmp}/" ] && echo "browser tmpdir ${TMPDIR:-/tmp}" >> "$FAKE_LOG"
+                         [ -n "${MIA_E2E_SETUP_CODE:-}" ] && echo "setup code ${MIA_E2E_SETUP_CODE}" >> "$FAKE_LOG"
                          [ "$FAKE_FAIL" = e2e ] && { echo "1 failed: wizard"; exit 1; }; echo "1 passed" ;;
 esac
 exit 0
+"""
+
+# A stand-in for uv (P22 review r2): verify:smoke ends with the slow scenario on the real demo load, about 60 s on
+# the host; the harness test only checks that it runs and that its measured seconds reach the report.
+FAKE_UV = """#!/usr/bin/env bash
+echo "uv $*" >> "$FAKE_LOG"
+[ "$FAKE_FAIL" = scn ] && { echo "1 failed"; exit 1; }
+echo "scn_time_to_first_answer: real demo load, first answer after 37 s"; echo "1 passed"; exit 0
 """
 
 
@@ -364,6 +429,8 @@ def _smoke(root, fail, port, **extra):
     os.chmod(os.path.join(root, 'bin', 'docker'), 0o755)
     write(root, 'bin/pnpm', FAKE_PNPM)
     os.chmod(os.path.join(root, 'bin', 'pnpm'), 0o755)
+    write(root, 'bin/uv', FAKE_UV)
+    os.chmod(os.path.join(root, 'bin', 'uv'), 0o755)
     log = os.path.join(root, f'docker-{fail or "ok"}.log')
     env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'],
                FAKE_LOG=log, FAKE_FAIL=fail, FAKE_PORT=str(port), MIA_SMOKE_HEALTH_TIMEOUT='3', **extra)
@@ -397,17 +464,57 @@ def test_smoke(root):
                        f'pnpm exec playwright test --project contrast base=http://127.0.0.1:{port}',
                        f'pnpm exec playwright test --project navigation base=http://127.0.0.1:{port}'], calls
         assert 'setup wizard completed' in out, out
+        # P16.15: the wizard's step 2 gets the code `mia setup-token` printed in the container
+        assert any(c.endswith(' mia setup-token') for c in compose), compose
+        assert 'setup code mia_setup_fake_code' in calls, calls
         assert 'rendered contrast holds' in out, out
         assert 'app shell navigation works' in out, out
         # P14.29: doctor runs before `mia init`, so a compose start alone must give an OK disk check.
         doctor = [i for i, c in enumerate(calls) if c.endswith(' mia doctor')]
         init = [i for i, c in enumerate(calls) if c.endswith(' mia init')]
         assert doctor and init and doctor[0] < init[0], calls
-        for fail in ('up', 'exec', 'e2e', 'token', 'mcp', 'disk'):
+        # P21.01: the one-line `docker run` with two named volumes starts healthy without a hand-made key;
+        # after `docker rm -f` the same line reuses the key (the same key_id in `mia doctor --json`).
+        runs = [c for c in calls if c.startswith('run ') and ' --rm ' not in c]
+        assert len(runs) == 2 and runs[0] == runs[1], runs
+        vols = [w for w in runs[0].split() if w.endswith(':/data') or w.endswith(':/keys')]
+        assert [v.split(':')[1] for v in vols] == ['/data', '/keys'] and all(v.startswith(project) for v in vols), runs
+        assert 'mia_master_key' not in runs[0] and '/run/secrets' not in runs[0], runs
+        name = runs[0].split('--name ', 1)[1].split()[0]
+        assert calls.index(f'rm -f {name}') > calls.index(runs[0]), calls
+        assert sum(c == f'exec {name} mia doctor --json' for c in calls) == 2, calls
+        assert 'same key mk_00112233445566aa' in out, out
+        assert any(c.startswith('volume rm ') and all(v.split(':')[0] in c for v in vols) for c in calls), calls
+        # P21.07: the throwaway demo line (`--rm`, anonymous /data and /keys, MIA_TRY=demo) starts healthy,
+        # its banner suggests the demo sentence, `agent-header` prints one Authorization header, and after
+        # `docker stop` the container and both anonymous volumes are gone.
+        tries = [c for c in calls if c.startswith('run ') and ' --rm ' in c]
+        assert len(tries) == 1, calls
+        assert ' -v /data -v /keys -e MIA_TRY=demo ' in tries[0] and ':/data' not in tries[0], tries
+        demo = tries[0].split('--name ', 1)[1].split()[0]
+        assert demo.startswith(project) and demo != name, (demo, name)
+        header = calls.index(f'exec {demo} agent-header')
+        stop = calls.index(f'stop {demo}')
+        assert calls.index(tries[0]) < header < stop, calls
+        assert all(calls.index(f'volume inspect {v}') > stop for v in ('anonvol1', 'anonvol2')), calls
+        assert 'throwaway demo' in out, out
+        # P21.09: the compose stack takes its key from the file secret.
+        assert 'compose master key from the file secret' in out, out
+        # P22 review r2: the slow scenario (a real demo load, about 60 s) runs through a stand-in uv here, so
+        # the harness test stays under its 60 s timeout on a loaded machine; the real run is verify:smoke's.
+        assert 'uv run pytest -q -m slow --show-capture=no tests/scenarios/test_scn_time_to_first_answer.py' \
+            in calls, calls
+        assert 'first demo answer after 37 s (target 180 s)' in out, out
+        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk', 'keysrc', 'run', 'oneline', 'keyid',
+                     'tryrun', 'header', 'trybanner', 'tryvol', 'scn'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]
             assert ' down ' in f' {last} ' and '-v' in last.split(), (fail, calls)
+            if fail in ('run', 'oneline', 'keyid'):  # the one-line container and its volumes go too
+                assert any(c.startswith('volume rm ') for c in calls), (fail, calls)
+            if fail in ('header', 'trybanner', 'tryvol'):  # the throwaway container goes with its volumes
+                assert any(c.startswith('rm -f -v ') and c.endswith('-try') for c in calls), (fail, calls)
         # P11 review r1: Chromium binds $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, and a socket path
         # holds at most 107 bytes; under a long TMPDIR (a deep worktree) Playwright gets a short one that is
         # removed afterwards.
@@ -587,6 +694,47 @@ def test_verify_task_dead_lane(root):
     ], summary
 
 
+
+def test_verify_task_demo_names(root):
+    # P22 root cause (P22-K2): tests and fixtures that spelled the demo app names (P22.07, P22.08) passed K1, which
+    # ran only the task's own test files, and turned K2 red at test_demo_identity.py's caller guard. A change under
+    # the guard's caller roots, or to the name constants, queues that guard in K1; other changes do not (K1_ORDER).
+    _k1_repo(root)
+    for rel in ('backend/tests/eval/fixtures/story-notes/decisions.md', 'backend/mia/demo/identity.py',
+                'panel/src/setup/wizard.test.tsx', 'panel/e2e/a.spec.ts', 'infra/smoke/a.py'):
+        write(root, rel, 'x\n')
+        code, out, summary, spans = _k1(root, 4)
+        os.remove(os.path.join(root, rel))
+        assert code == 0, out
+        assert 'PASS demo:names' in [ln.rsplit(' (', 1)[0] for ln in summary], (rel, summary)
+        assert any('pytest' in k and 'tests/unit/test_demo_identity.py' in k for k in spans), (rel, sorted(spans))
+    write(root, 'backend/tests/unit/test_x.py', 'x\n')
+    code, out, summary, _spans = _k1(root, 4, fail='test_demo_identity')
+    assert code == 1 and 'FAIL demo:names' in [ln.rsplit(' (', 1)[0] for ln in summary], summary
+
+def test_verify_task_panel_target(root):
+    # P24.76 (P24 review): `verify:task panel` passed `panel` to the backend pytest, which ended "file or directory
+    # not found: panel", so the panel checks had no K1 receipt. The target `panel` (or `panel/`) queues the panel
+    # steps (install, lint, typecheck, test, budget) even when no panel file changed, and is not a pytest target.
+    _k1_repo(root)
+    subprocess.run(['git', '-C', root, 'checkout', '-q', '--', 'panel/package.json'], check=True)
+    for target in ('panel', 'panel/'):
+        log = os.path.join(root, f'calls-panel-{len(target)}.log')
+        env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'], FAKE_LOG=log,
+                   FAKE_FAIL='^$', FAKE_SLOW='^$', VERIFY_JOBS='4')
+        r = subprocess.run(['bash', os.path.join(root, 'infra/scripts/verify.sh'), 'task', target,
+                            'backend/tests/unit/test_x.py'], capture_output=True, text=True, env=env, timeout=120)
+        assert r.returncode == 0, r.stdout + r.stderr
+        names = [ln.rsplit(' (', 1)[0] for ln in r.stdout.splitlines() if ln.split(' ', 1)[0] in ('PASS', 'FAIL', 'SKIP')]
+        for step in ('panel install', 'panel lint', 'panel typecheck', 'panel test', 'panel budget'):
+            assert f'PASS {step}' in names, (target, names)
+        assert 'PASS pytest backend/tests/unit/test_x.py' in names, (target, names)
+        assert not any('pytest' in n and 'panel' in n for n in names), (target, names)
+    # Without the target an unchanged panel queues no panel step.
+    _code, out, summary, _spans = _k1(root, 4)
+    assert not any(ln.startswith('PASS panel') for ln in summary), summary
+
+
 # An `echo` that writes multi-line text as two writes with a pause between them, as a loaded machine can: a reader
 # that stops at the first line (`grep -q`) has exited by the second write, which then dies of SIGPIPE.
 SPLIT_ECHO_SHIM = """echo() { local s="$*"
@@ -624,7 +772,8 @@ K2_ORDER = ['docs:check', 'blueprint:check', 'invariants:check', 'gates:test', '
             'egress:test', 'ssrf:test', 'oauth:test', 'replacement:test', 'erasure:test', 'writes:recovery',
             'mcp:budget', 'mcp:conformance', 'mcp:parity', 'isolation:test', 'memory:budget', 'connector:contract',
             'warehouse:rebuild', 'migrations:test', 'panel:security', 'repo:test', 'pytest', 'panel install',
-            'panel lint', 'panel typecheck', 'panel test', 'panel budget', 'site:check', 'deps:check', 'pytest perf']
+            'panel lint', 'panel typecheck', 'panel test', 'panel budget', 'site:check', 'media:check', 'readme:truth',
+            'deps:check', 'pytest perf']
 
 
 def _k2(root, jobs, fail='^$', slow='^uv run pytest -q -n'):
@@ -678,6 +827,7 @@ def main():
                  test_commands, test_triggers,
                  test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
                  test_verify_task_dead_lane, test_verify_task_changed_list_sigpipe, test_verify_task_empty_result,
+                 test_verify_task_demo_names, test_verify_task_panel_target,
                  test_verify_batch_lanes):
         with tempfile.TemporaryDirectory() as root:
             test(root)

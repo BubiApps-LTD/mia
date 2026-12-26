@@ -19,12 +19,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import insert
 
 from mia.app import create_app
+from mia.demo.identity import ADS_PROJECT_ID
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.setup import load_demo
 from mia.state.schema import gaps
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = ADS_PROJECT_ID
 
 
 def _csrf(client: TestClient) -> dict[str, str]:
@@ -40,7 +42,9 @@ def _sql(client: TestClient, project: str, sql: str, **extra: Any) -> Any:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
@@ -60,7 +64,9 @@ def test_routes_need_a_session_and_csrf() -> None:
         ):
             assert c.get(path).status_code == 401, path
         assert c.post("/api/data/sql", json={}).status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         body = {"project": "portfolio", "sql": "SELECT 1"}
         assert c.post("/api/data/sql", json=body).status_code == 403
 
@@ -112,7 +118,6 @@ def test_preview_is_project_scoped(demo: TestClient) -> None:
     assert body["provenance"].startswith("provenance: core.ad_campaigns")
     assert body["scope"] == PUZZLE
     assert body["row_count"] == 2
-    assert body["truncated"] is True
     project = body["columns"].index("project_id")
     assert {r[project] for r in body["rows"]} == {PUZZLE}
 
@@ -121,6 +126,40 @@ def test_preview_is_project_scoped(demo: TestClient) -> None:
     assert len({r[project] for r in portfolio["rows"]}) > 1
     unknown = demo.get("/api/data/tables/core.ad_campaigns/preview", params={"project": "prj-nope"})
     assert unknown.status_code == 400
+
+
+def test_preview_runs_the_statement_the_panel_shows(demo: TestClient) -> None:
+    """J-19 (a), P20.08: the preview is ``SELECT * FROM <table> LIMIT <limit>``, nothing else.
+
+    "Open in SQL" opens that statement on the console; both give the same rows, so the preview never runs a
+    hidden ``LIMIT limit + 1``. Its ``truncated`` flag is the table's own (P20.12, below).
+    """
+    for project, limit in ((PUZZLE, 2), ("portfolio", 3), (PUZZLE, 1000)):
+        preview = demo.get(
+            "/api/data/tables/core.ad_campaigns/preview", params={"project": project, "limit": limit}
+        ).json()
+        statement = f"SELECT * FROM core.ad_campaigns LIMIT {limit}"  # noqa: S608 - a fixed table, an int
+        console = _sql(demo, project, statement, max_rows=1000).json()
+        for key in ("columns", "rows", "row_count", "scope"):
+            assert preview[key] == console[key], (project, limit, key)
+        assert preview["row_count"] <= limit
+
+
+def test_preview_says_when_its_row_limit_hides_rows(demo: TestClient) -> None:
+    """P20.12: the statement's own ``LIMIT`` hides row ``limit + 1``, yet the preview still says "more rows".
+
+    ``truncated`` is true exactly when the table holds more rows in the scope than the preview shows: at the
+    limit, one below, one above, and well above it, per scope (U-09).
+    """
+    for project in (PUZZLE, "portfolio"):
+        total = _sql(demo, project, "SELECT count(*) FROM core.ad_campaigns").json()["rows"][0][0]
+        assert total >= 3, project
+        for limit in (1, total - 1, total, total + 1, 1000):
+            preview = demo.get(
+                "/api/data/tables/core.ad_campaigns/preview", params={"project": project, "limit": limit}
+            ).json()
+            assert preview["row_count"] == min(limit, total), (project, limit)
+            assert preview["truncated"] is (total > limit), (project, limit, total)
 
 
 def test_sql_console_runs_through_the_mcp_sandbox(demo: TestClient) -> None:

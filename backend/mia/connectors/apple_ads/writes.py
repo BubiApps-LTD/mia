@@ -207,6 +207,7 @@ def _currency(params: Mapping[str, Any], live: Mapping[str, Any]) -> str:
 class SetStatus:
     source = SOURCE
     action_type = "set_status"
+    params = frozenset({"keywords", "negative_keywords", "status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("campaign", "adgroup", "keyword"))
@@ -282,6 +283,7 @@ class SetStatus:
 class SetDailyBudget:
     source = SOURCE
     action_type = "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("campaign",))
@@ -307,6 +309,7 @@ class SetDailyBudget:
 class SetBidTarget:
     source = SOURCE
     action_type = "set_bid_target"
+    params = frozenset({"field", "value"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("adgroup", "keyword"))
@@ -352,6 +355,7 @@ class SetBidTarget:
 class TargetingCountries:
     source = SOURCE
     action_type = "targeting_countries"
+    params = frozenset({"add", "remove"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("campaign",))
@@ -385,6 +389,7 @@ class TargetingCountries:
 class KeywordsAdd:
     source = SOURCE
     action_type = "keywords_add"
+    params = frozenset({"keywords"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("adgroup",))
@@ -421,6 +426,7 @@ class KeywordsAdd:
 class NegativeKeywordsAdd:
     source = SOURCE
     action_type = "negative_keywords_add"
+    params = frozenset({"keywords"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("campaign", "adgroup"))

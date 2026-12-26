@@ -25,10 +25,12 @@ from mia.connectors.base.errors import hold_hint
 from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.manage.credentials import CredentialField, credential_fields
+from mia.manage.guardrails import connectable
 from mia.manage.publish import Published, WarehousePublish, warehouse_publish
 from mia.scheduler.history import max_history_depth
 from mia.scheduler.manual import needs_sign_in, unscheduled_streams, uses_service_account, waiting_part
 from mia.scheduler.model import DEFAULT_SYNC_EVERY
+from mia.state.builtin import is_builtin
 from mia.state.connections import (
     FAILING,
     ConnectionStreamStore,
@@ -44,10 +46,11 @@ from mia.state.connections import (
     publication_moment,
     writes_enabled,
 )
+from mia.state.demo import demo_connections
 from mia.state.holds import StreamHold, StreamHoldStore
 from mia.state.part_names import PartNameStore
-from mia.state.projects import Connection, ProjectSnapshot, ProjectStore
-from mia.vault import Vault
+from mia.state.projects import REPO_SOURCE, Connection, ProjectSnapshot, ProjectStore
+from mia.vault import REDACTED, REDACTOR, Vault
 
 __all__ = [
     "BackfillInfo",
@@ -61,6 +64,7 @@ __all__ = [
     "HistoryCounts",
     "HistoryLane",
     "IncrementalLane",
+    "RunInfo",
     "StreamInfo",
     "SyncInfo",
     "bound_selectors",
@@ -195,12 +199,19 @@ class ConnectionSummary(_Body):
     credential_set: bool
     demo: bool
     """A connection of the demo data set (P13.27, R-04): it has demo data in the lake and never syncs."""
+    demo_data: bool = False
+    """``mia demo`` registered it (P20.13): its demo rows stay in the lake after Disconnect, so this stays
+    true when ``demo`` (the state) turns false. An owner's own connection never says it."""
     needs_sign_in: bool
     """A saved user-OAuth client (Google Ads) without its sign-in token: nothing syncs (P13.25)."""
     writes_available: bool
     """The source has write actions (an ad network): the connection page offers "Enable writes"."""
     writes_enabled: bool
     """A separate write credential is saved ("Enable writes" completed, D-13); never the credential."""
+    available_in_this_version: bool
+    """MIA can connect its source for real in this version (P24.55): the shipped connector syncs on a schedule
+    (``mia.manage.guardrails.connectable``); the built-in ECB rates and GitHub too. False for Meta Ads and
+    TikTok Ads, which ship as demo data only."""
     projects: list[ConnectionProject]
     streams_on: int
     streams_total: int
@@ -294,6 +305,50 @@ class ErrorInfo(_Body):
     while the error is open. Open errors are listed first."""
 
 
+class RunInfo(_Body):
+    """One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s
+    ``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:
+    nothing computed)."""
+
+    stream: str
+    kind: str
+    """``pull``, ``backfill``, ``gap_fill`` or ``gap_scan``."""
+    status: Literal["running", "done", "failed", "queued"]
+    window_start: str | None
+    window_end: str | None
+    started_at: str | None
+    finished_at: str | None
+    error_kind: str | None
+    """A failed run's error kind (``auth``, ``permission``...); ``None`` otherwise."""
+    error: str | None
+    """A failed run's error, first line, at most ``RUN_ERROR_CHARS`` characters, every credential shape
+    masked (S-01; untrusted source text, S-08); ``None`` for a run without one."""
+    rows: int | None
+    """The rows of the lake pulls the run recorded, as the source returned them (P24.18); ``None`` when
+    unknown: a run that recorded no pull, a gap scan, a run older than this field."""
+
+
+RUN_ERROR_CHARS = 200
+"""The most characters of a run's error the run history serves: a summary line, never a raw body."""
+
+
+def scrub_secrets(text: str) -> str:
+    """``text`` with every value the process redactor knows and every credential shape masked (P24.05)."""
+    from mia.mcp.secret_guard import secret_shapes  # the shapes come from the connector registry
+
+    text = REDACTOR.redact(text)
+    for shape in secret_shapes():
+        text = shape.sub(REDACTED, text)
+    return text
+
+
+def _run_error(error: str | None) -> str | None:
+    if not error:
+        return None
+    first = scrub_secrets(error).strip().splitlines()[0] if error.strip() else ""
+    return (first[: RUN_ERROR_CHARS - 1] + "…") if len(first) > RUN_ERROR_CHARS else (first or None)
+
+
 class ConnectionDetail(_Body):
     connection: ConnectionSummary
     connector_available: bool
@@ -305,6 +360,9 @@ class ConnectionDetail(_Body):
     bindings: list[ConnectionBindingInfo]
     streams: list[StreamInfo]
     errors: list[ErrorInfo]
+    recent_runs: list[RunInfo] = Field(default_factory=list)
+    """The connection's last ``RECENT_RUNS`` started jobs plus the failed run of every open sync error not
+    among them, newest first (P24.05, P24.56)."""
 
 
 # --- builders ---------------------------------------------------------------------------------------------
@@ -343,15 +401,16 @@ def _own_covered(pulled_through: date | None, published: str | None) -> str | No
     return min(pulled_through.isoformat(), published)
 
 
-def is_demo(status: str, credential_set: bool) -> bool:
+def is_demo(connection_id: str, status: str, credential_set: bool) -> bool:
     """A connection the demo data set registered (``mia demo`` or the wizard's demo choice, P13.27).
 
     The panel and the GitHub flow create a connection only together with its credential (``untested``
     or, for GitHub, ``active`` after its test); Disconnect sets ``disconnected``. So an ``active``
     connection without a saved credential is one the demo registered: its data sits in the lake and the
-    scheduler never pulls it.
+    scheduler never pulls it. A built-in connection (``builtin-``, P14.06) is active without a credential
+    too, but it is public reference data, never the demo's (P24.85).
     """
-    return status == "active" and not credential_set
+    return status == "active" and not credential_set and not is_builtin(connection_id)
 
 
 def bound_selectors(connectors: Mapping[str, CardConnector]) -> dict[str, str]:
@@ -471,10 +530,13 @@ def _summary(
         status=c.status,
         expires_at=_iso(c.expires_at),
         credential_set=credential_set,
-        demo=is_demo(c.status, credential_set),
+        demo=is_demo(c.connection_id, c.status, credential_set),
+        demo_data=is_demo(c.connection_id, c.status, credential_set)
+        or (c.connection_id in demo_connections(engine) and not is_builtin(c.connection_id)),
         needs_sign_in=signed_out,
         writes_available=c.source in PLATFORMS,
         writes_enabled=c.source in PLATFORMS and writes_enabled(engine, c.connection_id),
+        available_in_this_version=c.source == REPO_SOURCE or connectable(c.source),
         projects=[
             ConnectionProject(project_id=pid, name=names.get(pid, pid), parts=count)
             for pid, count in sorted(parts.items())
@@ -635,11 +697,29 @@ def connection_detail(view: ConnectionView, connection_id: str) -> ConnectionDet
                 window_start=e.window_start,
                 window_end=e.window_end,
                 failed_at=_iso(e.failed_at),
-                error=e.error,
+                error=scrub_secrets(e.error),
                 error_kind=e.error_kind,
                 resolved_at=_iso(e.resolved_at),
             )
             for e in activity.errors
+        ],
+        recent_runs=[
+            RunInfo(
+                stream=r.stream,
+                kind=r.kind,
+                status=r.status,  # type: ignore[arg-type]  # the scheduler writes only JobStatus values
+                window_start=r.window_start,
+                window_end=r.window_end,
+                started_at=_iso(r.started_at),
+                finished_at=_iso(r.finished_at),
+                error_kind=r.error_kind,
+                error=_run_error(r.error),
+                rows=r.rows,
+            )
+            for r in streams_store.recent_runs(
+                connection_id,
+                include=frozenset(e.job_id for e in activity.errors if e.resolved_at is None and e.job_id),
+            )
         ],
     )
 

@@ -38,7 +38,7 @@ MIA never sends anything for a manual step.
 import hashlib
 import hmac
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -49,21 +49,38 @@ from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, false, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from mia.actions import executor, state_machine
+from mia.actions import catalog, executor, state_machine
 from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
-from mia.actions.manual import ManualLink, ManualSteps, Outcome, changed_held, compare, reason_detail, short
+from mia.actions.manual import (
+    APPLIED_FIELD,
+    ENGINE_ACTOR,
+    NOT_APPLIED_FIELD,
+    NOT_CONFIRMED_FIELD,
+    STALENESS_CHECK,
+    ManualLink,
+    ManualSteps,
+    Outcome,
+    compare,
+    field_outcomes,
+    kept_read_back,
+    reason_detail,
+    short,
+)
+from mia.actions.manual import GUARDRAIL_PREFIX as GUARDRAIL_PREFIX  # re-exported (P24.49)
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
 from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
 from mia.actions.store import ActionRecord, ProposalStore, dumps, iso, plain
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.memory.screen import MemoryScreenError, screen_secrets
 from mia.state.connections import writes_enabled
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches, proposal_actions
+from mia.vault import REDACTOR, Redactor
 
 KEY_BYTES: Final = 32
-SYSTEM: Final = "system"
+SYSTEM: Final = ENGINE_ACTOR
 
 ApprovalKey = Callable[[], bytes]
 """The installation's approval HMAC key (32 bytes); the app keeps it as a vault record."""
@@ -71,6 +88,22 @@ ApprovalKey = Callable[[], bytes]
 
 class ApprovalError(ValueError):
     """The approval or execution request is refused; nothing changed. The message is safe to show."""
+
+
+class RejectTextError(ApprovalError):
+    """A rejection's text holds a stored credential or a credential shape; nothing changed (P24 review r2).
+
+    The text is kept on the audit event that ``actions_get`` returns to read tokens, so it is refused like a
+    held memory write's rejection note. The message never repeats the text."""
+
+
+REJECT_TEXT_REFUSED: Final = (
+    "the rejection text holds a stored credential or a credential shape (key, token, password); "
+    "remove it and reject again, and rotate the credential if it was pasted anywhere"
+)
+
+WRITES_OFF: Final = "ad account changes are off: nothing was approved; turn them on in Guardrails first"
+"""The refusal of an approval while the master switch is off (P24.50); the action stays pending."""
 
 
 @dataclass(frozen=True)
@@ -105,6 +138,24 @@ def _write_lock(conn: SAConnection) -> None:
     conn.execute(update(action_dispatches).where(false()).values(released_at=action_dispatches.c.released_at))
 
 
+def stale_read(action: ActionRecord, live: LiveEntity, changed: list[str]) -> dict[str, Any]:
+    """The live read a staleness refusal keeps on its event (P24.49): for every field the action was to
+    set and every touched field that changed on the platform since the proposal, the value MIA read then
+    (expected), the value read now (live) and ``held`` (true when it is still the value of proposal time).
+    A proposed field that did not change is kept too (P24.74), so the panel shows its live value instead
+    of 'Not read'. Nothing was sent; platform data as read (U-01)."""
+    fields = sorted(set(action.after) | set(changed))
+    now = plain({f: live.fields.get(f) for f in fields})
+    before = plain({f: action.before.get(f) for f in fields})
+    return {
+        "read_at": iso(live.read_at),
+        "check": STALENESS_CHECK,
+        "fields": [
+            {"field": f, "expected": before[f], "live": now[f], "held": now[f] == before[f]} for f in fields
+        ],
+    }
+
+
 class ApprovalService:
     """Approves, executes and reconciles write actions over ``state.sqlite``."""
 
@@ -119,8 +170,11 @@ class ApprovalService:
         specs: WriteSpecs = WRITE_SPECS,
         clock: Callable[[], datetime] | None = None,
         ui_link: ManualLink | None = None,
+        matchers: Callable[[], Iterable[Redactor]] | None = None,
     ) -> None:
         self._state = state
+        self._matchers = matchers or (lambda: (REDACTOR,))
+        """The stored credential values a rejection text is screened against (the app adds the vault's)."""
         self._ui_link = ui_link
         self._live_read = live_read
         self._assignment = assignment
@@ -176,8 +230,18 @@ class ApprovalService:
                 select(action_approvals.c.approval_id).where(action_approvals.c.action_id == action_id)
             ).scalar_one_or_none()
 
-    def _move(self, action_id: str, old: str, new: str, detail: str, *, release: bool = False) -> Outcome:
-        """Move ``action_id`` from ``old`` to ``new`` (and release its entity lock) in one transaction."""
+    def _move(
+        self,
+        action_id: str,
+        old: str,
+        new: str,
+        detail: str,
+        *,
+        release: bool = False,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> Outcome:
+        """Move ``action_id`` from ``old`` to ``new`` (and release its entity lock) in one transaction;
+        ``read_back`` (P24.28) is kept on the event."""
         store, now = self._store(), self._clock()
         with self._engine().begin() as conn:
             current = conn.execute(
@@ -185,7 +249,7 @@ class ApprovalService:
             ).scalar_one()
             if current != old:
                 return Outcome(action_id, str(current), "the action changed status meanwhile")
-            store.move(conn, action_id, new, actor=SYSTEM, now=now, detail=short(detail))
+            store.move(conn, action_id, new, actor=SYSTEM, now=now, detail=short(detail), read_back=read_back)
             if release:
                 self._release(conn, action_id, new, now)
         return Outcome(action_id, new, detail)
@@ -200,13 +264,26 @@ class ApprovalService:
 
     # --- approve / reject (panel only) ----------------------------------------------------------------------
 
-    def approve(self, action_id: str, *, session_id: str, reauthenticated: bool = False) -> str:
+    def approve(
+        self,
+        action_id: str,
+        *,
+        session_id: str,
+        reauthenticated: bool = False,
+        review_digest: str | None = None,
+    ) -> str:
         """Record the panel approval of one pending action; returns the approval ID.
 
         ``reauthenticated`` says the panel confirmed the user's password or TOTP for this approval; an
-        action marked ``reauth_required`` cannot be approved without it."""
+        action marked ``reauth_required`` cannot be approved without it. ``review_digest`` marks an approval
+        given on the single-use review page an agent's ``actions_review_link`` opened (P17.27, ADR-0044): it
+        always needs ``reauthenticated``, whatever the action's risk, and the action's payload digest must
+        still be the one the link was made for."""
         if not isinstance(session_id, str) or not session_id:
             raise ApprovalError("an approval needs the panel session")
+        if review_digest is not None and reauthenticated is not True:
+            raise ApprovalError("an approval from a review link needs re-authentication (password or TOTP)")
+        self.check_writes_on()
         key = self._signing_key()
         store, now = self._store(), self._clock()
         store.expire_due(now)
@@ -223,6 +300,8 @@ class ApprovalService:
             digest = action.digest()
             if not hmac.compare_digest(digest, action.payload_digest):
                 raise ApprovalError("the action's payload does not match its digest")
+            if review_digest is not None and not hmac.compare_digest(digest, review_digest):
+                raise ApprovalError("the action changed after the review link was made")
             conn.execute(
                 insert(action_approvals).values(
                     approval_id=approval_id,
@@ -242,14 +321,39 @@ class ApprovalService:
                 "approved",
                 actor=f"panel:{session_id}",
                 now=now,
-                detail=f"approval {approval_id}" + (" (re-authenticated)" if reauthenticated else ""),
+                detail=f"approval {approval_id}"
+                + (" (re-authenticated)" if reauthenticated else "")
+                + (" from a review link" if review_digest is not None else ""),
             )
         return approval_id
 
-    def reject(self, action_id: str, *, session_id: str, reason: str | None = None) -> None:
-        """Reject one pending action in the panel."""
+    def check_writes_on(self) -> None:
+        """Refuse an approval while the master switch is off (P24.50): nothing is approved and the action
+        stays ``pending_approval``, so the user can approve it once ad account changes are on. Execute
+        checks the switch again (S-05)."""
+        if not GuardrailStore(self._engine(), self._clock).settings().master_switch:
+            raise ApprovalError(WRITES_OFF)
+
+    def reject(
+        self,
+        action_id: str,
+        *,
+        session_id: str,
+        reason: str | None = None,
+        reason_code: str | None = None,
+    ) -> None:
+        """Reject one pending action in the panel, with one of :data:`catalog.REJECT_CODES` and optional
+        text (P24.12; ``other`` needs text). The code and the text land on the audit event the agent reads."""
         if not isinstance(session_id, str) or not session_id:
             raise ApprovalError("a rejection needs the panel session")
+        text = reason.strip() if isinstance(reason, str) else ""
+        if reason_code is not None and reason_code not in catalog.REJECT_CODES:
+            raise ApprovalError(f"the reason code must be one of {', '.join(catalog.REJECT_CODES)}")
+        if reason_code == catalog.REJECT_CODE_OTHER and not text:
+            raise ApprovalError("a rejection with the code other needs a text")
+        if len(text) > catalog.REJECT_TEXT_MAX:
+            raise ApprovalError(f"the rejection text is longer than {catalog.REJECT_TEXT_MAX} characters")
+        self.check_reject_text(text)
         store = self._store()
         action = store.action(action_id)
         if action is None:
@@ -260,12 +364,24 @@ class ApprovalService:
                 "rejected",
                 actor=f"panel:{session_id}",
                 now=self._clock(),
-                detail=short(reason.strip()) if reason and reason.strip() else "rejected in the panel",
+                detail=short(text) if text else catalog.REJECT_DEFAULT_DETAIL,
+                reason_code=reason_code,
             )
         except state_machine.TransitionError:
             raise ApprovalError(
                 f"the action is {action.status}; only a pending action can be rejected"
             ) from None
+
+    def check_reject_text(self, reason: str | None) -> None:
+        """Raise :class:`RejectTextError` when ``reason`` holds a stored credential or a credential shape
+        (P24 review r2): a caller that must not spend anything first (a single-use link) checks before."""
+        text = reason.strip() if isinstance(reason, str) else ""
+        if not text:
+            return
+        try:
+            screen_secrets("reason", text, matchers=tuple(self._matchers()))
+        except MemoryScreenError:
+            raise RejectTextError(REJECT_TEXT_REFUSED) from None
 
     # --- execute ------------------------------------------------------------------------------------------
 
@@ -380,7 +496,7 @@ class ApprovalService:
         try:
             GuardrailStore(engine, self._clock).settings().check_enabled(action.source, action.action_type)
         except GuardrailViolation as exc:
-            return f"guardrail: {exc}"
+            return f"{GUARDRAIL_PREFIX}{exc}"
         if (action.source, action.action_type) not in self._specs:
             return f"{action.action_type} on {action.source} is not supported by this version"
         return None
@@ -388,8 +504,10 @@ class ApprovalService:
     async def _prepare(self, action: ActionRecord, approval: _Approval) -> DispatchRequest | Outcome:
         """Re-checks, staleness, guardrails, then the dispatch intent; an :class:`Outcome` if refused."""
 
-        def fail(detail: str, status: str = "failed") -> Outcome:
-            return self._move(action.action_id, "approved", status, f"{detail}; nothing was sent")
+        def fail(detail: str, status: str = "failed", read_back: Mapping[str, Any] | None = None) -> Outcome:
+            return self._move(
+                action.action_id, "approved", status, f"{detail}; nothing was sent", read_back=read_back
+            )
 
         refusal = await anyio.to_thread.run_sync(self._static_recheck, action)
         if refusal is not None:
@@ -408,7 +526,12 @@ class ApprovalService:
         _, changed = compare(action.before, live.fields)
         if changed:
             return await anyio.to_thread.run_sync(
-                fail, f"changed on the platform since the proposal: {', '.join(changed)}", "stale"
+                partial(
+                    fail,
+                    f"changed on the platform since the proposal: {', '.join(changed)}",
+                    "stale",
+                    stale_read(action, live, changed),
+                )
             )
         spec = self._specs[(action.source, action.action_type)]
         try:
@@ -416,7 +539,10 @@ class ApprovalService:
         except ActionRejectedError as exc:
             return await anyio.to_thread.run_sync(fail, f"the platform constraint refuses it: {exc}")
         touched = set((*change.touched, STATUS_FIELD))
-        if plain(dict(change.after)) != action.after or touched != set(action.before):
+        # a read-only field an older version did not record yet is no difference (P24 review r2)
+        recorded = set(action.before)
+        touched -= set(change.read_only) - recorded
+        if plain(dict(change.after)) != action.after or touched != recorded:
             return await anyio.to_thread.run_sync(
                 fail, "the planned change differs from the proposal", "stale"
             )
@@ -442,7 +568,7 @@ class ApprovalService:
             reservation(conn, now, exclude={action.action_id}),
         )[0]
         if isinstance(verdict, GuardrailViolation):
-            return f"guardrail: {verdict}"
+            return f"{GUARDRAIL_PREFIX}{verdict}"
         if [
             a
             for a in self._store().blocking(action.source, action.connection_id, action.entity, conn)
@@ -519,10 +645,17 @@ class ApprovalService:
         )
 
     async def _moved(
-        self, action_id: str, old: str, new: str, detail: str, *, release: bool = False
+        self,
+        action_id: str,
+        old: str,
+        new: str,
+        detail: str,
+        *,
+        release: bool = False,
+        read_back: Mapping[str, Any] | None = None,
     ) -> Outcome:
         return await anyio.to_thread.run_sync(
-            partial(self._move, action_id, old, new, detail, release=release)
+            partial(self._move, action_id, old, new, detail, release=release, read_back=read_back)
         )
 
     async def _settle(self, action: ActionRecord, result: str, detail: str | None) -> Outcome:
@@ -543,30 +676,39 @@ class ApprovalService:
         except Exception as exc:  # sent but not verified: reconcile later
             failure = type(exc).__name__
         else:
-            status, note = self._verdict(action, live, "")
-            return await self._moved(aid, "dispatching", status, note, release=True)
+            status, note, kept = self._verdict(action, live, "")
+            return await self._moved(aid, "dispatching", status, note, release=True, read_back=kept)
         return await self._moved(aid, "dispatching", "unknown", f"sent, but the read-back failed ({failure})")
 
     @staticmethod
-    def _verdict(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
-        matching, differing = changed_held(action, live.fields)
+    def _verdict(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str, dict[str, Any]]:
+        """(status, audit detail, the read-back kept on the event, P24.28) of a read-back."""
+        status, note = ApprovalService._outcome(action, live, prefix)
+        return status, note, kept_read_back(action, live)
+
+    @staticmethod
+    def _outcome(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
+        outcomes = field_outcomes(action, kept_read_back(action, live))
+        applied = [f for f, o in sorted(outcomes.items()) if o == APPLIED_FIELD]
+        unconfirmed = [f for f, o in sorted(outcomes.items()) if o == NOT_CONFIRMED_FIELD]
+        differing = [f for f, o in sorted(outcomes.items()) if o == NOT_APPLIED_FIELD]
         when = iso(live.read_at)
         if not differing:
             return f"{prefix}applied", f"read-back at {when} matches every changed field"
-        moved = [f for f in differing if action.before.get(f) == action.after[f]]
-        if matching and moved:
+        if unconfirmed:
             # the changed values were read through another resource or strategy (a campaign moved to another
             # budget that already held the amount): nothing is confirmed on the entity MIA wrote to, so the
             # note lists no field as applied and the action log publishes none of them (P11 review r2)
+            moved = [f for f in differing if action.before.get(f) == action.after[f]]
             return (
                 f"{prefix}partially_applied",
                 f"read-back at {when}: applied none; not applied {', '.join(differing)}; "
-                f"{', '.join(matching)} read through the moved {', '.join(moved)}, not confirmed",
+                f"{', '.join(unconfirmed)} read through the moved {', '.join(moved)}, not confirmed",
             )
-        if matching:
+        if applied:
             return (
                 f"{prefix}partially_applied",
-                f"read-back at {when}: applied {', '.join(matching)}; not applied {', '.join(differing)}",
+                f"read-back at {when}: applied {', '.join(applied)}; not applied {', '.join(differing)}",
             )
         return f"{prefix}failed", f"read-back at {when}: not applied ({', '.join(differing)})"
 
@@ -620,8 +762,8 @@ class ApprovalService:
             except Exception as exc:  # still unknown; the next run tries again
                 out.append(Outcome(aid, "unknown", f"live read failed ({type(exc).__name__})"))
                 continue
-            status, note = self._verdict(action, live, "reconciled_")
-            out.append(await self._moved(aid, "unknown", status, note, release=True))
+            status, note, kept = self._verdict(action, live, "reconciled_")
+            out.append(await self._moved(aid, "unknown", status, note, release=True, read_back=kept))
         return out
 
     def _open_actions(self) -> list[tuple[ActionRecord, bool, bool]]:

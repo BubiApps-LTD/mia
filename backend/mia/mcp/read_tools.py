@@ -552,6 +552,14 @@ class Sample(BaseModel):
     rows: list[list[Any]]
 
 
+class CaveatInfo(BaseModel):
+    text: str
+    origin: Literal["catalog", "source", "generated"] = Field(
+        description="catalog: MIA's note; source: the source's declared caveat (untrusted text); generated: "
+        "MIA's scan-coverage line."
+    )
+
+
 class CatalogDescribe(_Out):
     table: str
     description: str | None
@@ -560,6 +568,10 @@ class CatalogDescribe(_Out):
     sources: list[str]
     join_recipes: list[str]
     pitfalls: list[str]
+    caveats: list[CaveatInfo] = Field(
+        default_factory=list,
+        description="Every caveat the provenance line counts, in its order: one count on every surface.",
+    )
     restatement_window: str | None
     last_pull: str | None
     in_generation: bool = True
@@ -616,9 +628,30 @@ class ConnectionRecovery(BaseModel):
     next_step: str = Field(description="What happens next and who acts (MIA's text).")
 
 
+class RepoStatus(BaseModel):
+    """One repository bound in the scope (P22.05): how MIA keeps it and its last sync."""
+
+    repo: str = Field(description="owner/name as GitHub reports it.")
+    connection_id: str = Field(description="The GitHub connection it is bound through.")
+    sync: str = Field(
+        description="'hourly fetch from github.com' (its repo_sync jobs are the streams row "
+        "repo:<owner>/<name>), or 'demo (local, no sync)': the demo's own local copy, written by mia demo, "
+        "never fetched, no job."
+    )
+    status: str = Field(description="ok, failed or never.")
+    head_commit: str | None
+    commits: int | None = Field(description="Commits of history the copy holds (for repo_log).")
+    synced_at: str | None = Field(description="Last successful sync (the demo: when mia demo wrote it), UTC.")
+    error: str | None = Field(default=None, description="The last failure, from git (untrusted).")
+
+
 class SyncStatus(_Out):
     scope: str | None
     streams: list[SyncStream]
+    repositories: list[RepoStatus] = Field(
+        default_factory=list,
+        description="Repositories bound in the scope and how MIA keeps them (empty in a job_ids poll).",
+    )
     connections: list[ConnectionRecovery] = Field(
         default_factory=list,
         description="The scope's connections on auth_error or with recent 401 strikes: why they stopped, "

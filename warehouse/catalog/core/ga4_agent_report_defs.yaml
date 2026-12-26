@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ga4_agent_report_defs
+title: GA4 reports agents ran or saved
 description: >-
   Every GA4 report or funnel definition an agent ran or saved with source_query_ga4 (report_def_id agent_*),
   per project and property: what each agent_* answer in core.ga4_report_rows asked GA4 for. Copied from

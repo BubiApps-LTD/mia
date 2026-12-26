@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
@@ -16,6 +16,7 @@ import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { forgetFinishLater } from "@/setup/finish-later";
 import {
+  demoWindowLabel,
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
   previousStep,
@@ -25,7 +26,18 @@ import {
 import { expectAccessible } from "@/test/axe";
 
 const PASSWORD = "correct horse battery staple";
+/** The code `mia setup-token` printed (P16.15): step 2 sends it with the password. */
+const SETUP_CODE = "mia_setup_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const KEY_BYTES = new Uint8Array(32).fill(7);
+/**
+ * P22.08: starter questions as the backend returns them after a done demo load. The panel shows the texts it
+ * gets, so these stand in with made-up app names; the real ones are built from the demo name constants in
+ * `mia.demo.questions` and tested there (P22 root cause: no test spells a demo name).
+ */
+const DEMO_QUESTIONS: SetupState["starter_questions"] = [
+  { text: "Why is Quill Harbor earning less than my other apps?", needs: "all_projects" },
+  { text: "Which Pebble Tiles campaign should I pause?", needs: "project" },
+];
 
 /** An in-memory stand-in for the panel API of P2.02/P2.03, enough to drive the wizard. */
 class FakePanel {
@@ -42,8 +54,18 @@ class FakePanel {
   mode: "demo" | "connect" | null = null;
   demo: SetupState["demo"]["status"] = "idle";
   projectId: string | null = null;
+  /** The first project's name; the agent may give any script (P24.11). */
+  projectName = "Snap Notes";
   completed = false;
+  /** What GET /api/setup lists once the demo load is done (P22.08); always empty on the connect path. */
+  starterQuestions: SetupState["starter_questions"] = DEMO_QUESTIONS;
+  /** Whether the connections report synced data (R-23: Done asks the founder's question then). */
+  hasData = false;
   tokens = 0;
+  /** Tokens agent-header minted (P21.03): setup principals that die at completion, never a reason to finish. */
+  helperTokens = 0;
+  /** Whether the local agent grant (P21.08) is live. */
+  grant = false;
   /** The panel's public HTTPS URL; null keeps remote agents (and ChatGPT) blocked. */
   publicUrl: string | null = null;
   /** Every POST /api/setup/project, whatever its body. */
@@ -88,7 +110,7 @@ class FakePanel {
     return {
       project: {
         project_id: "p-abc",
-        name: "Snap Notes",
+        name: this.projectName,
         aliases: ["notes", "snap"],
         description: null,
         reporting_currency_hint: null,
@@ -115,6 +137,47 @@ class FakePanel {
     };
   }
 
+  /** GET /api/mcp: the panel's own tokens, then the helper tokens and the local agent grant (P24.59). */
+  mcpTab() {
+    const info = (id: string, kind: "token" | "helper" | "grant") => ({
+      token_id: id,
+      name: kind === "grant" ? "Local agent (agent-header)" : "setup wizard",
+      scopes: ["read"],
+      projects: null,
+      tables: null,
+      user_level_tables: true,
+      created_at: "2026-10-31T09:00:00Z",
+      revoked_at: null,
+      active: true,
+      kind,
+      expires_at: kind === "helper" ? "2026-10-31T21:00:00Z" : null,
+      last_call_at: null,
+    });
+    return {
+      endpoint: "http://127.0.0.1:8080/mcp",
+      public_url: this.publicUrl,
+      tokens: [
+        ...Array.from({ length: this.tokens }, (_, index) =>
+          info(`tok_${String(index + 1)}`, "token"),
+        ),
+        ...Array.from({ length: this.helperTokens }, (_, index) =>
+          info(`helper_${String(index + 1)}`, "helper"),
+        ),
+        ...(this.grant ? [info("grant_local", "grant")] : []),
+      ],
+      projects: [{ project_id: "p-abc", name: "Snap Notes" }],
+      presets: [
+        { id: "analyst", label: "Analyst", scopes: ["read", "sync", "memory"] },
+        {
+          id: "setup",
+          label: "Set up MIA with my agent",
+          scopes: ["read", "sync", "memory", "configure", "secrets"],
+        },
+      ],
+      default_preset: "setup",
+    };
+  }
+
   auth(): AuthStatus {
     return {
       setup_required: !this.passwordSet,
@@ -134,10 +197,20 @@ class FakePanel {
         downloaded_at: this.keyConfirmed ? "2026-10-31T12:01:00Z" : null,
       },
       mode: this.mode,
-      demo: { status: this.demo, error: null },
+      // P20.06: the first demo load fixes the window the panel shows
+      demo:
+        this.demo === "idle"
+          ? { status: this.demo, error: null, window_start: null, window_end: null }
+          : {
+              status: this.demo,
+              error: null,
+              window_start: "2025-12-21",
+              window_end: "2026-12-20",
+            },
       project_id: this.projectId,
       completed: this.completed,
       completed_at: this.completed ? "2026-10-31T12:05:00Z" : null,
+      starter_questions: this.mode === "demo" && this.demo === "done" ? this.starterQuestions : [],
     };
   }
 
@@ -158,7 +231,7 @@ class FakePanel {
         if (this.authHold !== null) await this.authHold;
         return json(this.auth());
       case "POST /api/auth/setup":
-        expect(body).toEqual({ password: PASSWORD });
+        expect(body).toEqual({ password: PASSWORD, code: SETUP_CODE });
         this.passwordSet = true;
         this.signedIn = true;
         return json(this.auth(), 201);
@@ -280,7 +353,7 @@ class FakePanel {
             last_sync_at: null,
             sync: {
               activity: "idle",
-              has_data: false,
+              has_data: this.hasData,
               feeds_total: 1,
               feeds_done: 0,
               feeds_failed: 0,
@@ -340,22 +413,10 @@ class FakePanel {
         this.apps.push(body as FakePanel["apps"][number]);
         return json(this.project(), 201);
       case "GET /api/mcp":
-        return json({
-          endpoint: "http://127.0.0.1:8080/mcp",
-          public_url: this.publicUrl,
-          tokens: Array.from({ length: this.tokens }, (_, index) => ({
-            token_id: `tok_${String(index + 1)}`,
-            name: "setup wizard",
-            scopes: ["read"],
-            projects: null,
-            tables: null,
-            user_level_tables: true,
-            created_at: "2026-10-31T09:00:00Z",
-            revoked_at: null,
-            active: true,
-          })),
-          projects: [{ project_id: "p-abc", name: "Snap Notes" }],
-        });
+        return json(this.mcpTab());
+      case "PUT /api/mcp/agent-grant":
+        this.grant = true;
+        return json(this.mcpTab());
       case "POST /api/mcp/tokens":
         this.tokens += 1;
         this.tokenRequests.push(body);
@@ -465,7 +526,7 @@ function type(label: string, value: string) {
 }
 
 const KEY_BOX = "I saved the key file somewhere other than this server";
-const CHOICE = "How do you want to start?";
+const CHOICE = "Let your agent set up MIA";
 
 /** The names of the buttons in the step's button row, left to right (V-24: Back first). */
 function actionRow(): string[] {
@@ -477,6 +538,20 @@ function actionRow(): string[] {
 }
 
 /** A signed-in owner whose password is set; the wizard starts at the encryption key step. */
+/** P22.08: the starter questions as a list with one copy button each, and the token each one needs. */
+function expectStarterQuestions() {
+  const list = screen.getByRole("list", { name: "Ask your agent" });
+  const items = within(list).getAllByRole("listitem");
+  expect(items.map((item) => item.querySelector("q")?.textContent)).toEqual(
+    DEMO_QUESTIONS.map((q) => q.text),
+  );
+  expect(items[0]).toHaveTextContent("needs a token for all projects");
+  expect(items[1]).toHaveTextContent("needs a token for its project");
+  for (const q of DEMO_QUESTIONS) {
+    expect(within(list).getByRole("button", { name: `Copy: ${q.text}` })).toBeInTheDocument();
+  }
+}
+
 function signedInPanel() {
   const panel = new FakePanel();
   panel.passwordSet = true;
@@ -500,6 +575,7 @@ const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve()
 beforeEach(() => {
   setCsrfToken(null);
   window.sessionStorage.clear();
+  window.localStorage.clear(); // the key download is remembered per browser (P24.95)
   forgetFinishLater(); // the page view's own "Finish later" step outlives a cleared storage
   saved = [];
   URL.createObjectURL = vi.fn((blob: Blob) => {
@@ -537,6 +613,10 @@ describe("setup wizard", () => {
     expect(router.state.location.search).toEqual({ step: 2 });
     type("Password", "1234567");
     type("Repeat the password", "1234567");
+    click("Save password");
+    // P16.15: the step needs the code mia setup-token printed; the install is not first-come
+    expect(await screen.findByRole("alert")).toHaveTextContent("setup code");
+    type("Setup code", SETUP_CODE);
     click("Save password");
     expect(await screen.findByRole("alert")).toHaveTextContent("at least 8 characters");
     type("Password", PASSWORD);
@@ -590,45 +670,60 @@ describe("setup wizard", () => {
         "Three sample app projects with ads, revenue and store data. Ask your agent questions in a couple of minutes.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Set up my apps" })).toBeInTheDocument();
+    // P24.11 (X-31): agent first; the demo is one choice and the by-hand steps sit collapsed
+    expect(screen.getByRole("heading", { level: 2, name: "Explore the demo" })).toBeInTheDocument();
+    expect(screen.getByText("Set up by hand").closest("details")).not.toHaveAttribute("open");
     click("Try with demo data");
     // P13.27 (R-24): a spinner and the time it takes; Back waits until the load is done
     const loading = await screen.findByText("Loading demo data… about a minute.");
     expect(loading.querySelector("svg.animate-spin")).not.toBeNull();
     expect(button("Back")).toBeDisabled();
     await screen.findByText(/The demo data is loaded/);
+    // P20.06: step 4's loaded state says which dates the demo covers
+    expect(screen.getByText("Demo data: 2025-12-21 – 2026-12-20 (UTC)")).toBeInTheDocument();
+    // P22.08: the demo-ready screen lists the API's starter questions, each with its own copy button
+    expectStarterQuestions();
+    expect(screen.queryByText(FOUNDER_QUESTION)).toBeNull();
     expect(button("Back")).toBeEnabled();
     click("Continue");
 
     // 8. connect your agent: the project and source steps are skipped in demo mode
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     // R-24: greyed with the reason, never struck through
     expect(within(progress).getAllByText("Not needed for the demo")).toHaveLength(3);
     for (const skipped of progress.querySelectorAll("[data-demo-skipped]")) {
       expect(skipped.className).not.toMatch(/line-through/);
     }
-    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
-    // P13.21: the same flow as the Agents page: place, client, a token named after both, the steps
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Agent access");
+    // P13.21, P20.04: the same flow as the Agents page: client, place, a token named after both, the steps
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
-      "1. Where does your agent run?",
-      "2. Pick your client",
+      "This machine (Claude Code, Codex)",
+      "Allow this agent",
+      "Other clients (optional)",
+      "1. Pick your client",
+      "2. Where does it run?",
       "3. Create an access token",
       "4. Set up Claude Desktop",
     ]);
-    expect(await screen.findByLabelText("Token name")).toHaveValue("Claude Desktop on this server");
+    expect(await screen.findByLabelText("Token name")).toHaveValue(
+      "Claude Desktop on this computer",
+    );
     fireEvent.click(screen.getByRole("radio", { name: "Claude Code" }));
-    expect(screen.getByLabelText("Token name")).toHaveValue("Claude Code on this server");
+    expect(screen.getByLabelText("Token name")).toHaveValue("Claude Code on this computer");
     expect(button("Copy Claude Code command")).toBeDisabled();
     expect(button("Finish setup")).toBeDisabled();
     click("Create token");
     await screen.findByText("Copy this token now. You can't view it again.");
     expect(panel.tokenRequests).toEqual([
       {
-        name: "Claude Code on this server",
-        scopes: ["read"],
+        name: "Claude Code on this computer",
+        // P20.04 (X-25): the form's default preset can set MIA up
+        scopes: ["read", "sync", "memory", "configure", "secrets"],
         projects: null,
         user_level_tables: true,
+        // P24.60 (OPS-03): the form starts on 90 days
+        expires_in_days: 90,
       },
     ]);
     click("Copy Claude Code command");
@@ -644,6 +739,7 @@ describe("setup wizard", () => {
     // path created no empty project of the owner's (V-13)
     await step("Done");
     expect(screen.getByText("You're set up.")).toBeInTheDocument();
+    expect(screen.getByText("Demo data: 2025-12-21 – 2026-12-20 (UTC)")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "What the setup created" })).toBeNull();
     const checklist = screen.getByRole("region", { name: "Setup checklist" });
     expect(checklist).toHaveTextContent("Encryption key saved");
@@ -654,16 +750,19 @@ describe("setup wizard", () => {
     expect(within(checklist).queryByText(/Snap Notes/)).toBeNull();
     expect(within(checklist).queryByRole("link", { name: "Connect a source" })).toBeNull();
     expect(panel.projectId).toBeNull();
-    // R-23: the demo has data, so Done asks the founder's question; Done has no Back
-    expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
-      FOUNDER_QUESTION,
-    );
-    click("Copy Ask your agent");
-    // P13.32: one label for the question
+    // P22.08: in demo mode Done lists the starter questions instead of the founder's question; no Back
+    expectStarterQuestions();
+    expect(screen.queryByText(FOUNDER_QUESTION)).toBeNull();
+    click(`Copy: ${DEMO_QUESTIONS[0]?.text ?? ""}`);
+    // P13.32: one label for the questions
     expect(screen.queryByText(/Question for your agent/)).toBeNull();
-    expect(writeText).toHaveBeenCalledWith(FOUNDER_QUESTION);
+    expect(writeText).toHaveBeenCalledWith(DEMO_QUESTIONS[0]?.text);
+    expect(await screen.findByText("Question copied")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
     expect(screen.getByRole("link", { name: "Open Agents" })).toHaveAttribute("href", "/agents");
     expect(panel.completed).toBe(true);
     expect(panel.mode).toBe("demo");
@@ -681,6 +780,8 @@ describe("setup wizard", () => {
     click("Continue");
 
     await step(CHOICE);
+    // P24.11: today's steps 5-7 sit under the collapsed "Set up by hand"
+    fireEvent.click(screen.getByText("Set up by hand"));
     click("Set up my apps");
 
     await step("First project");
@@ -747,7 +848,7 @@ describe("setup wizard", () => {
 
     // step 7: the same editor as the project's Repos tab; skippable until a repository is added
     await step("GitHub");
-    expect(await screen.findByText("No GitHub token is connected yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No GitHub token is connected yet")).toBeInTheDocument();
     type("Token", "github_pat_11ACME_synthetic");
     click("Connect token");
     await screen.findByRole("list", { name: "GitHub tokens" });
@@ -758,7 +859,7 @@ describe("setup wizard", () => {
     await screen.findByRole("table", { name: "Repositories of this project" });
     click("Continue");
 
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await screen.findByLabelText("Token name");
     click("Create token");
     await screen.findByText(/Copy this token now/);
@@ -791,7 +892,7 @@ describe("setup wizard", () => {
     click("Continue");
     await step("GitHub");
     click("Skip for now");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     await waitFor(() => {
       expect(within(progress).getAllByText("(skipped)")).toHaveLength(1);
@@ -881,6 +982,45 @@ describe("setup wizard", () => {
     expect(panel.keyRequests).toEqual([null, { password: "wrong" }, { password: PASSWORD }]);
   });
 
+  it("marks the key step done only once the backup is confirmed (P24.95)", async () => {
+    // the agent chose the mode before the human downloaded the key: the wizard opens past step 3
+    const panel = signedInPanel();
+    panel.mode = "connect";
+    renderPanel(panel);
+    const progress = await screen.findByRole("navigation", { name: "Setup progress" });
+    const keyLink = await within(progress).findByRole("link", { name: /^Encryption key/ });
+    // red before P24.95: "Encryption key (completed)" with a tick before any download
+    expect(keyLink).not.toHaveTextContent("(completed)");
+    expect(keyLink.querySelector("[data-step-marker] svg")).toBeNull();
+    fireEvent.click(keyLink);
+    await step("Encryption key");
+    expect(button("Download key file")).toBeInTheDocument();
+  });
+
+  it("keeps a download across a reload or a second tab of this browser (P24.95)", async () => {
+    const panel = signedInPanel();
+    const first = renderPanel(panel);
+    await step("Encryption key");
+    click("Download key file");
+    await screen.findByText(/to your browser as a download\. Keep it somewhere safe/);
+    expect(first.state.location.search).toEqual({ step: 3 });
+    cleanup();
+    window.sessionStorage.clear(); // a second tab starts with its own session storage
+
+    renderPanel(panel, "/setup?step=3");
+    await step("Encryption key");
+    // red before P24.95: the download was forgotten and the box stayed disabled until a second download
+    await screen.findByText(/to your browser as a download\. Keep it somewhere safe/);
+    const box = screen.getByLabelText(KEY_BOX);
+    expect(box).toBeEnabled();
+    fireEvent.click(box);
+    click("Continue");
+    await waitFor(() => {
+      expect(panel.keyConfirmed).toBe(true);
+    });
+    expect(panel.keyRequests).toEqual([null]); // one download, no password-protected second one
+  });
+
   it("asks before continuing without a backup; Cancel stays on the key step", async () => {
     const panel = signedInPanel();
     renderPanel(panel);
@@ -942,11 +1082,27 @@ describe("setup wizard", () => {
     // completed steps are links in the grouped stepper; future steps are not
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     expect(within(progress).getByRole("list", { name: "Set up your server" })).toBeInTheDocument();
-    expect(within(progress).getByRole("list", { name: "Add your data" })).toBeInTheDocument();
-    expect(within(progress).getByRole("list", { name: "Connect your agent" })).toBeInTheDocument();
+    // P24.11 (X-31): agent-first order, the by-hand steps last
+    expect(
+      within(progress)
+        .getAllByRole("list")
+        .map((list) => list.getAttribute("aria-labelledby")),
+    ).toHaveLength(3);
+    expect(
+      within(progress)
+        .getAllByRole("list")
+        .map(
+          (list) =>
+            document.getElementById(list.getAttribute("aria-labelledby") ?? "")?.textContent,
+        ),
+    ).toEqual(["Set up your server", "Let your agent do the rest", "Or set up by hand"]);
     expect(within(progress).queryByRole("link", { name: /Connect your agent/ })).toBeNull();
     const projectLink = within(progress).getByRole("link", { name: /^First project/ });
     expect(projectLink).toHaveTextContent("First project (completed)");
+    // P24.67 (ADR-0057): a completed step is a success wash with its tick, never a brass fill
+    const done = projectLink.querySelector("[data-step-marker]") as HTMLElement;
+    expect(done.className).toContain("bg-success-soft");
+    expect(done.className).not.toMatch(/bg-primary/);
     fireEvent.click(projectLink);
     await step("First project");
     expect(router.state.location.search).toEqual({ step: 5 });
@@ -954,7 +1110,11 @@ describe("setup wizard", () => {
     const current = within(progress).getByText("First project").closest("li") as HTMLElement;
     expect(current).toHaveAttribute("aria-current", "step");
     expect(current).not.toHaveTextContent("(completed)");
-    expect(current).toHaveTextContent("5");
+    // P24.36: a by-hand step's ring holds a dot, not a number on the agent path's count
+    const ring = current.querySelector("[data-step-marker]") as HTMLElement;
+    expect(ring.querySelector("svg")).toBeNull();
+    expect(ring.textContent).toBe("");
+    expect(current).toHaveTextContent("(instead of step 4)");
   });
 
   // Regression (P13 review r1): Back sat inside the step's form without type="button" and submitted it.
@@ -982,6 +1142,7 @@ describe("setup wizard", () => {
     await step("Welcome");
     click("Start setup");
     await step("Admin password");
+    type("Setup code", SETUP_CODE);
     type("Password", PASSWORD);
     type("Repeat the password", PASSWORD);
     click("Save password");
@@ -1008,6 +1169,7 @@ describe("setup wizard", () => {
     panel.authHold = new Promise<void>((resolve) => {
       release = resolve;
     });
+    type("Setup code", SETUP_CODE);
     type("Password", PASSWORD);
     type("Repeat the password", PASSWORD);
     click("Save password");
@@ -1019,21 +1181,349 @@ describe("setup wizard", () => {
     await step("Encryption key");
   });
 
+  it("shows the health question in demo mode when the API lists no starter question", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.completed = true;
+    panel.starterQuestions = [];
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
+      HEALTH_QUESTION,
+    );
+    expect(screen.queryByText(FOUNDER_QUESTION)).toBeNull();
+  });
+
+  it("keeps the founder's question on the connect path once data exists", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    panel.completed = true;
+    panel.hasData = true;
+    panel.connections = [
+      {
+        connection_id: "c-1",
+        display_name: "Example Revenue",
+        level: "project",
+        owner_project_id: "p-abc",
+        status: "ok",
+        credential_set: true,
+        needs_sign_in: false,
+        expires_at: null,
+      },
+    ];
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
+        FOUNDER_QUESTION,
+      );
+    });
+    expect(screen.queryByText(DEMO_QUESTIONS[0]?.text ?? "")).toBeNull();
+  });
+
   it("goes back from the agent step to the choice in demo mode", async () => {
     const panel = projectPanel();
     panel.mode = "demo";
     panel.demo = "done";
     renderPanel(panel);
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     click("Back");
     await step(CHOICE);
     expect(screen.getByText(/The demo data is loaded/)).toBeInTheDocument();
+  });
+
+  // P24.11 (X-31): the admin setup page (P16.15) did the password and the key; the wizard keeps only what a
+  // human must do and shows the agent's steps as progress read from the setup state (setup_status).
+  it("keeps only the human steps once the admin setup page did them, agent first", async () => {
+    const panel = signedInPanel();
+    panel.keyServed = true;
+    panel.keyConfirmed = true;
+    renderPanel(panel);
+    await step(CHOICE);
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(within(progress).queryByText("Admin password")).toBeNull();
+    expect(within(progress).queryByText("Encryption key")).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    // connect the agent first: token-less helper lines, the same as the first-start banner prints
+    const sections = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(sections.slice(0, 3)).toEqual([
+      "1. Connect your agent",
+      "2. Ask your agent",
+      "What your agent does",
+    ]);
+    click("Copy Claude Code command");
+    expect(writeText).toHaveBeenLastCalledWith(
+      `claude mcp add-json mia '{"type": "http", "url": "http://127.0.0.1:8080/mcp", "headersHelper": "docker exec mia agent-header"}'`,
+    );
+    click("Copy Codex config");
+    expect(writeText).toHaveBeenLastCalledWith(
+      '# ~/.codex/config.toml\n[mcp_servers.mia]\nurl = "http://127.0.0.1:8080/mcp"\nhttp_headers_helper = "docker exec mia agent-header"',
+    );
+    expect(screen.queryByText(/mia_secret_token/)).toBeNull();
+    click("Copy What to ask your agent");
+    expect(writeText).toHaveBeenLastCalledWith("Set up MIA for my apps.");
+    // nothing done yet: every agent step waits, each with what to ask in plain words
+    const list = screen.getByRole("list", { name: "What your agent does" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.dataset.agentStep)).toEqual([
+      "mode",
+      "first_project",
+      "apps",
+      "sources",
+      "repository",
+    ]);
+    expect(rows.map((row) => row.dataset.state)).toEqual([
+      "waiting",
+      "waiting",
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
+    expect(rows[0]).toHaveTextContent(
+      "Waiting for your agent · Ask your agent to set up MIA for your apps, or to load the demo data.",
+    );
+    expect(rows[3]).toHaveTextContent("You type each key on a MIA page it opens for you.");
+    expect(list).not.toHaveTextContent(/setup_step|connection_create|project_repo_add/);
+    expect(button("Continue")).toBeDisabled();
+    expect(button("Continue")).toHaveAccessibleDescription(
+      "Continue opens once your agent has created the first project.",
+    );
+
+    // the agent works over MCP: the list follows the setup state without a reload
+    panel.mode = "connect";
+    panel.projectId = "p-abc";
+    panel.projectName = "Проект 東京";
+    panel.apps.push({ platform: "ios", name: "東京", bundle_id: "com.example.tokyo" });
+    await waitFor(
+      () => {
+        expect(
+          within(list)
+            .getAllByRole("listitem")
+            .map((row) => row.dataset.state),
+        ).toEqual(["done", "done", "done", "waiting", "waiting"]);
+      },
+      { timeout: 12_000 },
+    );
+    // the project's name renders whole, as text
+    const project = list.querySelector('[data-agent-step="first_project"]') as HTMLElement;
+    expect(project).toHaveTextContent("First project: Проект 東京");
+    expect(button("Continue")).toBeEnabled();
+    click("Continue");
+    await step("Keep your agent connected");
+  }, 30_000);
+
+  // KARAR review r1: a connection the agent made whose key the human has not saved yet is no source; the
+  // Sources line keeps waiting (with what to ask) until the key is saved on the page the agent opened.
+  it("keeps Sources waiting while the agent's connection still waits for its key", async () => {
+    const panel = signedInPanel();
+    panel.keyServed = true;
+    panel.keyConfirmed = true;
+    panel.mode = "connect";
+    panel.projectId = "p-abc";
+    panel.apps.push({ platform: "ios", name: "Notes", bundle_id: "com.example.notes" });
+    panel.connections = [
+      {
+        connection_id: "c-1",
+        display_name: "Example Revenue",
+        level: "project",
+        owner_project_id: "p-abc",
+        status: "active",
+        credential_set: false,
+        needs_sign_in: false,
+        expires_at: null,
+      },
+    ];
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const list = screen.getByRole("list", { name: "What your agent does" });
+    const sources = () => list.querySelector('[data-agent-step="sources"]') as HTMLElement;
+    await waitFor(() => {
+      expect(list.querySelector('[data-agent-step="apps"]')).toHaveAttribute("data-state", "done");
+    });
+    // the project and its connections have answered: still waiting for the key
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sources()).toHaveAttribute("data-state", "waiting");
+    expect(sources()).toHaveTextContent("Ask your agent to connect your sources.");
+
+    // the human saves the key: the next poll marks Sources done
+    const [connection] = panel.connections;
+    if (connection !== undefined) connection.credential_set = true;
+    await waitFor(
+      () => {
+        expect(sources()).toHaveAttribute("data-state", "done");
+      },
+      { timeout: 12_000 },
+    );
+  }, 30_000);
+
+  it("keeps today's steps 5-7 reachable under Set up by hand", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel);
+    await step(CHOICE);
+    const byHand = screen.getByText("Set up by hand").closest("details") as HTMLElement;
+    expect(byHand).not.toHaveAttribute("open");
+    fireEvent.click(screen.getByText("Set up by hand"));
+    expect(byHand).toHaveAttribute("open");
+    click("Set up my apps");
+    await step("First project");
+    expect(panel.mode).toBe("connect");
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(within(progress).getByRole("list", { name: "Or set up by hand" })).toHaveTextContent(
+      "First project",
+    );
+  });
+
+  // P24.36 (INDIE-12, OPS-15): the stepper numbers the agent path 1-6 and the by-hand path apart.
+  it("numbers the agent path Welcome 1 to Done 6 and gives the by-hand steps no digit", async () => {
+    // a fresh install: every step ahead shows its number, Welcome to Done read 1 to 6 in order
+    renderPanel(new FakePanel());
+    await step("Welcome");
+    const agentMarkers = () =>
+      Array.from(
+        screen
+          .getByRole("navigation", { name: "Setup progress" })
+          .querySelectorAll<HTMLElement>('[data-step-marker][data-path="agent"]'),
+      );
+    expect(agentMarkers().map((m) => m.textContent)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    cleanup();
+    // on step 4 (the password and key done on the admin page, so hidden) the agent steps keep their place
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(agentMarkers().map((m) => m.dataset.position)).toEqual(["1", "4", "5", "6"]);
+    expect(
+      agentMarkers()
+        .map((m) => m.textContent)
+        .slice(1),
+    ).toEqual(["4", "5", "6"]);
+    const byHand = within(progress).getByRole("list", { name: "Or set up by hand" });
+    expect(within(byHand).getAllByRole("listitem")).toHaveLength(3);
+    expect(byHand.querySelectorAll("[data-step-marker]")).toHaveLength(3);
+    for (const marker of byHand.querySelectorAll<HTMLElement>("[data-step-marker]"))
+      expect(marker.textContent).not.toMatch(/\d/);
+    expect(byHand).toHaveTextContent("(instead of step 4)");
+  });
+
+  it("names the step in the header by the path the human is on", async () => {
+    const agent = projectPanel();
+    agent.mode = "demo";
+    agent.demo = "done";
+    renderPanel(agent, "/setup?step=8");
+    await step("Keep your agent connected");
+    expect(screen.getByText("MIA setup · Step 5 of 6")).toBeInTheDocument();
+    cleanup();
+    const byHand = projectPanel();
+    byHand.projectId = null;
+    byHand.mode = "connect";
+    renderPanel(byHand, "/setup?step=5");
+    await step("First project");
+    expect(screen.getByText("MIA setup · Set up by hand · 1 of 3")).toBeInTheDocument();
+  });
+
+  it("keeps each agent step's icon beside its text, never wrapped above it", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const rows = document.querySelectorAll<HTMLElement>("[data-agent-step]");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.className).not.toMatch(/flex-wrap/);
+      expect(row.querySelector("svg")?.getAttribute("class")).toMatch(/\bshrink-0\b/);
+    }
+  });
+
+  it("lists the demo load as the agent's step and the project steps as not needed", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    panel.mode = "demo";
+    panel.demo = "failed";
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const list = screen.getByRole("list", { name: "What your agent does" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => [row.dataset.agentStep, row.dataset.state])).toEqual([
+      ["mode", "done"],
+      ["demo_load", "failed"],
+      ["first_project", "not_needed"],
+      ["apps", "not_needed"],
+      ["sources", "not_needed"],
+      ["repository", "not_needed"],
+    ]);
+    expect(rows[1]).toHaveTextContent(
+      "Failed; ask your agent to try again · Ask your agent to load the demo data.",
+    );
+    expect(button("Try the demo data again")).toBeInTheDocument();
   });
 
   it("opens a step from the URL, never past where the setup stands", async () => {
     const panel = signedInPanel();
     renderPanel(panel, "/setup?step=8");
     await step("Encryption key");
+  });
+
+  // P24.59 (INDIE-07): step 4 is the one "Connect your agent"; step 8 says what keeps the agent connected.
+  it("names step 8 Agent access, headed Keep your agent connected", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    renderPanel(panel, "/setup?step=8");
+    await step("Keep your agent connected");
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Agent access");
+    expect(progress).not.toHaveTextContent("Connect your agent");
+  });
+
+  // P24.59 (INDIE-07): a helper token is a setup principal that dies at completion, so it never lets the
+  // owner finish; the local agent grant or a kind "token" token does.
+  it("finishes step 8 only with the local agent allowed or a token, never a helper token", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.helperTokens = 1;
+    renderPanel(panel, "/setup?step=8");
+    await step("Keep your agent connected");
+    const machine = await screen.findByRole("region", {
+      name: "This machine (Claude Code, Codex)",
+    });
+    expect(
+      within(machine).getByText(
+        "After setup, agent-header makes a token only if you allow it here.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(machine).getByRole("button", { name: "Allow this agent" })).toBeInTheDocument();
+    const others = screen.getByRole("region", { name: "Other clients (optional)" });
+    expect(within(others).getByLabelText("Token name")).toBeInTheDocument();
+    expect(button("Finish setup")).toBeDisabled();
+    // allowing the agent here is enough to finish
+    fireEvent.click(within(machine).getByRole("button", { name: "Allow this agent" }));
+    expect(await within(machine).findByText(/^Allowed: Read data/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(button("Finish setup")).toBeEnabled();
+    });
+    expect(panel.tokenRequests).toEqual([]);
+  });
+
+  it("finishes step 8 with a live grant and no token", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.grant = true;
+    renderPanel(panel, "/setup?step=8");
+    await step("Keep your agent connected");
+    const machine = await screen.findByRole("region", {
+      name: "This machine (Claude Code, Codex)",
+    });
+    expect(await within(machine).findByText("Allowed: Read data")).toBeInTheDocument();
+    expect(within(machine).queryByRole("button", { name: "Allow this agent" })).toBeNull();
+    await waitFor(() => {
+      expect(button("Finish setup")).toBeEnabled();
+    });
   });
 
   // Regression (E-06): "Finish setup" was enabled before any token existed.
@@ -1045,11 +1535,11 @@ describe("setup wizard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await step("GitHub");
     click("Skip for now");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await screen.findByLabelText("Token name");
     expect(button("Finish setup")).toBeDisabled();
     expect(button("Finish setup")).toHaveAccessibleDescription(
-      "Create a token first: your agent can't read anything without one.",
+      "Allow the agent on this machine or create a token: after setup your agent can't reach MIA without one.",
     );
     fireEvent.click(button("Finish setup"));
     expect(panel.completed).toBe(false);
@@ -1068,7 +1558,7 @@ describe("setup wizard", () => {
     // its call arrives with its OAuth token, which the panel's token list never shows
     panel.calls = [{ called_at: new Date().toISOString(), token_name: "ChatGPT" }];
     renderPanel(panel);
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await screen.findByLabelText("Token name");
     expect(button("Finish setup")).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: "ChatGPT" }));
@@ -1090,7 +1580,7 @@ describe("setup wizard", () => {
     panel.demo = "done";
     panel.tokens = 1;
     renderPanel(panel);
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     await waitFor(() => {
       expect(button("Finish setup")).toBeEnabled();
     });
@@ -1103,7 +1593,7 @@ describe("setup wizard", () => {
     panel.completed = true;
     panel.tokens = 1;
     panel.calls = [
-      { called_at: new Date().toISOString(), token_name: "Claude Code on this server" },
+      { called_at: new Date().toISOString(), token_name: "Claude Code on this computer" },
     ];
     renderPanel(panel, "/setup?step=9");
     await step("Done");
@@ -1120,7 +1610,7 @@ describe("setup wizard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await step("GitHub");
     click("Skip for now");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     await waitFor(() => {
       expect(within(progress).getAllByText("(skipped)")).toHaveLength(2);
@@ -1141,6 +1631,7 @@ describe("setup wizard", () => {
     renderPanel(panel, "/setup?step=2");
     await step("Admin password");
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    type("Setup code", SETUP_CODE);
     type("Password", PASSWORD);
     type("Repeat the password", PASSWORD);
     click("Save password");
@@ -1170,7 +1661,7 @@ describe("setup wizard", () => {
     click("Finish later");
 
     expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/");
+    expect(router.state.location.pathname).toBe("/projects");
     expect(panel.signOuts).toBe(0);
     expect(panel.signedIn).toBe(true);
     await expectAccessible();
@@ -1178,7 +1669,7 @@ describe("setup wizard", () => {
     const checklist = await screen.findByRole("list", { name: "Setup steps" });
     const [first] = within(checklist).getAllByRole("listitem");
     if (first === undefined) throw new Error("the setup checklist is empty");
-    expect(first).toHaveTextContent("Setup wizard: step 7 of 9, GitHub");
+    expect(first).toHaveTextContent("Setup wizard: set up by hand, 3 of 3, GitHub");
     const resume = within(first).getByRole("link", { name: "Continue setup" });
     expect(resume).toHaveAttribute("href", "/setup?step=7");
     fireEvent.click(resume);
@@ -1211,13 +1702,104 @@ describe("setup wizard", () => {
     await step("Sign in to continue the setup");
     type("Password", PASSWORD);
     click("Sign in");
-    await step("Connect your agent");
+    await step("Keep your agent connected");
   });
 
   it("sends the home page to the wizard until the setup is complete", async () => {
     const panel = new FakePanel();
     renderPanel(panel, "/");
     await step("Welcome");
+  });
+});
+
+// P24.64 (XF-05, XF-16): on a phone the stepper is one row; the focused heading has no box; links underline.
+describe("setup wizard on a phone", () => {
+  function narrowScreen() {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(
+        (query: string) =>
+          ({
+            matches: query === "(max-width: 767px)",
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          }) as unknown as MediaQueryList,
+      ),
+    );
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("folds the stepper into one row that opens the full list", async () => {
+    narrowScreen();
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const compact = document.querySelectorAll<HTMLDetailsElement>("details[data-stepper-compact]");
+    expect(compact).toHaveLength(1);
+    const row = compact[0] as HTMLDetailsElement;
+    expect(row.open).toBe(false);
+    const summary = row.querySelector("summary");
+    expect(summary?.querySelector("[data-stepper-summary]")).toHaveTextContent(
+      /^Step 4 of 6 · Your agent sets up$/,
+    );
+    expect(summary).toHaveTextContent("Show all steps");
+    const navs = screen.getAllByRole("navigation", { name: "Setup progress", hidden: true });
+    expect(navs).toHaveLength(1);
+    expect(row.contains(navs[0] as HTMLElement)).toBe(true);
+    fireEvent.click(summary as HTMLElement);
+    expect(row.open).toBe(true);
+    // Finish later stays under the row as the phone's way out
+    expect(row.contains(button("Finish later"))).toBe(false);
+  });
+
+  it("names a by-hand step in the row by its own path", async () => {
+    narrowScreen();
+    const panel = projectPanel();
+    panel.mode = "connect";
+    renderPanel(panel, "/setup?step=6");
+    await step("Sources");
+    expect(document.querySelector("[data-stepper-summary]")).toHaveTextContent(
+      /^Set up by hand · 2 of 3 · Sources$/,
+    );
+  });
+
+  it("keeps the full list open, with no row, on a wide screen", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    expect(document.querySelector("details[data-stepper-compact]")).toBeNull();
+    expect(document.querySelector("[data-stepper-summary]")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Setup progress" })).toBeVisible();
+  });
+
+  it("moves focus to the new step's heading, which draws no focus box", async () => {
+    renderPanel(new FakePanel());
+    await step("Welcome");
+    click("Start setup");
+    const heading = await step("Admin password");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(heading.id).toBe("setup-step-heading");
+    expect(heading.className).toContain("focus:outline-none");
+  });
+
+  it("underlines the link to Agents on the Done step", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.completed = true;
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    const link = await screen.findByRole("link", { name: "Create token" });
+    expect(link).toHaveAttribute("href", "/agents");
+    expect(link).toHaveClass("underline");
+    expect(link.className).not.toContain("hover:underline");
   });
 });
 
@@ -1274,5 +1856,20 @@ describe("previousStep and shownStep", () => {
     expect(shownStep(6, 8, true)).toBe(8);
     expect(shownStep(5, 4, true)).toBe(4);
     expect(shownStep(2, 8, false)).toBe(2);
+  });
+});
+
+describe("demoWindowLabel", () => {
+  it("shows the UTC days the demo covers, and nothing before the window is fixed", () => {
+    expect(demoWindowLabel({ window_start: "2025-12-21", window_end: "2026-12-20" })).toBe(
+      "Demo data: 2025-12-21 – 2026-12-20 (UTC)",
+    );
+    expect(demoWindowLabel({ window_start: "2027-03-01", window_end: "2028-02-29" })).toBe(
+      "Demo data: 2027-03-01 – 2028-02-29 (UTC)",
+    );
+    expect(demoWindowLabel({ window_start: null, window_end: null })).toBeNull();
+    expect(demoWindowLabel({})).toBeNull();
+    expect(demoWindowLabel(undefined)).toBeNull();
+    expect(demoWindowLabel({ window_start: "2026-13-01", window_end: "2026-12-20" })).toBeNull();
   });
 });

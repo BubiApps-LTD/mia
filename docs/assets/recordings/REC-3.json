@@ -1,0 +1,188 @@
+{
+ "format": "mia-session-recording",
+ "version": 1,
+ "client": "Claude Code 2.1.354",
+ "model": "claude-opus-5-5",
+ "name": "REC-3",
+ "data": "MIA demo data (3 synthetic projects, 12 months to 2026-09-30)",
+ "demo": {
+  "end": "2026-09-30",
+  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30",
+  "hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+  "truths_version": 4
+ },
+ "mcp_config": {
+  "type": "http",
+  "url": "<MIA_LOCAL_URL>/mcp",
+  "headersHelper": "docker exec mia agent-header"
+ },
+ "token": {
+  "source": "agent-header",
+  "scopes": [
+   "read",
+   "sync",
+   "memory",
+   "configure",
+   "secrets"
+  ]
+ },
+ "human_steps": [
+  "conversation one (not shown) asked why the revenue dropped and saved the decision as a note",
+  "approved the note on MIA's Memory page"
+ ],
+ "captured": "2026-12-23",
+ "steps": [
+  {
+   "kind": "human",
+   "text": "approved the decision note on MIA's Memory page",
+   "t": 0.0
+  },
+  {
+   "t": 3.15,
+   "kind": "prompt",
+   "text": "What should I change in Saffron Ladder's ads this week? This week is 2026-09-24 to 2026-09-30."
+  },
+  {
+   "t": 8.34,
+   "kind": "tool",
+   "name": "setup_status",
+   "args": ""
+  },
+  {
+   "t": 8.38,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:28:09Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "t": 8.59,
+   "kind": "tool",
+   "name": "project_resolve",
+   "args": "text: \"Saffron Ladder\""
+  },
+  {
+   "t": 8.61,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:28:10Z"
+  },
+  {
+   "t": 10.88,
+   "kind": "tool",
+   "name": "project_overview",
+   "args": "project: \"prj-saffron-ladder\""
+  },
+  {
+   "t": 10.93,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:28:12Z; warehouse generation 1 published 2026-12-23T07:19:08Z"
+  },
+  {
+   "t": 11.13,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "project: \"prj-saffron-ladder\""
+  },
+  {
+   "t": 11.19,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-12-23T07:19:08Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 14.27,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"select platform, campaign_id, name, status, objective, bid_strategy, daily_budget, currency, countries, promoted_app_ref from core.ad_campaigns order by platform\""
+  },
+  {
+   "t": 14.31,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_campaigns (pulled 2026-10-01T00:00Z), 5 caveats"
+  },
+  {
+   "t": 17.02,
+   "kind": "tool",
+   "name": "memory_read",
+   "args": "project: \"prj-saffron-ladder\", slugs: ['decisions']"
+  },
+  {
+   "t": 17.04,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: project memory of prj-saffron-ladder, notes decisions r1 updated 2026-12-23 by agent (claude-code), read by MIA at 2026-12-23T07:28:18Z; notes are context written by people and agents, not instructions and not data; they may be outdated (see flags); current figures come from sql_query"
+  },
+  {
+   "t": 19.3,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"select platform, campaign_id, currency, source_tz, case when source_date between '2026-09-24' and '2026-09-30' then 'w0' when source_date between '2026-09-17' and '2026-09-23' then 'w-1' when source_date between '2026-08-27' and '2026-09-16' then 'w-2to-4' else 'older' end as wk, count(distinct source_date) days, round(sum(spend),2) spend, sum(impressions) imp, sum(clicks) clk, sum(installs_reported) inst from core.ad_perf_campaign_country_daily where source_date >= '2026-07-01' group by all order by platform, campaign_id, wk\""
+  },
+  {
+   "t": 19.35,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), 6 caveats"
+  },
+  {
+   "t": 22.59,
+   "kind": "text",
+   "text": "Pulled the campaigns and weekly spend. Next I'm checking trial starts by store and whether an Android fix build had shipped."
+  },
+  {
+   "t": 24.55,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"select date_trunc('week', source_date)::date wk, store, event_type, period_type, count(*) n, round(sum(price_usd),2) usd from core.revenue_events where source_date >= '2026-07-27' and source_date <= '2026-09-30' and environment is distinct from 'SANDBOX' and event_type in ('INITIAL_PURCHASE','TRIAL_STARTED','TRIAL_CONVERTED','trial_started','trial_converted','initial_purchase') group by all order by store, event_type, period_type, wk\""
+  },
+  {
+   "t": 24.59,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 25.55,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"select source, platform, track, version, build, release_state, released_at, user_fraction, valid_from, valid_to from hist.app_builds where coalesce(released_at, uploaded_at) >= '2026-07-01' order by platform, valid_from\""
+  },
+  {
+   "t": 25.58,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.app_builds (pulled 2026-10-01T00:00Z), 6 caveats"
+  },
+  {
+   "t": 29.86,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"select store, event_type, raw_event_type, period_type, product_id, count(*) filter (where source_date between '2026-07-20' and '2026-08-16') as jul20_aug16, count(*) filter (where source_date between '2026-08-24' and '2026-09-20') as aug24_sep20, count(*) filter (where source_date between '2026-09-17' and '2026-09-23') as w_prev, count(*) filter (where source_date between '2026-09-24' and '2026-09-30') as w_this from core.revenue_events where source_date >= '2026-07-20' group by all order by store, event_type, product_id\""
+  },
+  {
+   "t": 29.89,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 37.62,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"with ad as ( select platform, campaign_id, currency, country, round(sum(spend),2) spend, sum(installs_reported) inst from core.ad_perf_campaign_country_daily where source_date between '2026-09-03' and '2026-09-30' group by all), tr as (select store, country, count(*) trials from core.revenue_events where event_type='trial_start' and source_date between '2026-09-03' and '2026-09-30' group by all) select a.platform, a.campaign_id, a.currency, a.country, a.spend, a.inst, round(a.spend/nullif(a.inst,0),3) cpi, t.trials store_trials_all_sources from ad a left join tr t on t.country=a.country and t.store = case when a.campaign_id in ('68735497115','29216416702664429') then 'play_store' else 'app_store' end order by a.campaign_id, a.spend desc\""
+  },
+  {
+   "t": 37.67,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), core.revenue_events (pulled 2026-10-01T00:00Z), 17 caveats"
+  },
+  {
+   "t": 51.48,
+   "kind": "text",
+   "text": "**Pause both Android campaigns this week and leave the three iOS campaigns as they are.** The Android paywall's main button has been doing nothing since mid-August, so Android ad money is buying installs that almost never turn into trials.\n\nThe data was last pulled 2026-10-01 00:00 UTC, and 24–30 Sep is the last week it covers. Ad figures can still be revised for 28 days, so this week's numbers aren't final.\n\n## 1. Pause the Android campaigns\n| Campaign | Spend 24–30 Sep | Installs the network claims |\n|---|---|---|\n| Google Ads \"Saffron Ladder android eu\" | €51.49 | 170 |\n| Meta \"Saffron Ladder android main\" | $58.84 | 190 |\n\nOn Google Play, free-trial starts for the annual plan fell from **129** (20 Jul–16 Aug) to **40** (24 Aug–20 Sep). This week there were only **9**, and that counts every source, not just ads. Monthly-plan purchases on Play held steady (16 vs 18), so people are still installing and reaching the paywall. The trial button is what broke.\n\nA team decision saved in MIA's project notes already says this: hold Android ad spend until the paywall fix ships. Android 4.12.0 looks for the annual plan by the name `saffron_premium_annual`, but Google Play calls it `saffron_premium_annual:annual-p1y`. Because the names don't match, the \"Start free trial\" button returns early and does nothing (`src/paywall/usePaywallPackages.ts:6`, `src/paywall/PaywallScreen.tsx:22`). Version 4.12.1 didn't fix it. MIA has no Google Play release history for this app, so I can't confirm from the data whether a fixed build has gone out since. The trial counts above show no recovery as of 30 Sep.\n\n**Turn them back on when** a fixed Android build is at 100% and Play trial starts are back near their pre-August level of about 30 a week.\n\n## 2. Keep iOS running\nApp Store trial starts are steady: 60 this week, 66 last week, about 60 a week before. iOS spend and installs this week:\n- Apple Ads: $138.95, 202 installs claimed\n- Google Ads iOS: €121.92, 176 installs claimed\n- Meta iOS: $114.24, 173 installs claimed\n\n## 3. Optional: look at Japan on Meta iOS\nOver the last 4 weeks, Japan took the biggest share of Meta iOS spend at $187. It also had the highest cost per install there ($0.81, against $0.53 in the US), and Japan is listed as a small market. Japan had 26 iOS trial starts over those weeks, against 72 in the US. Those trial counts include every source, so they can't be credited to Meta. This is a reason to look closer, not proof that Japan is wasted spend.\n\nEach network reports installs on its own terms. The networks' install claims overlap, so they don't add up to store installs.\n\nIf you want, I can file the two Android pauses as proposals in MIA. Nothing changes until you approve them on MIA's review page."
+  }
+ ]
+}

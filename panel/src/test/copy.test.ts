@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -21,12 +24,28 @@ const sources = import.meta.glob<string>(
 /** Not copy: API routes ("PATCH /api/…/streams/{stream}") and bare identifiers ("connection-streams"). */
 const TECHNICAL = /\/api\/|^[a-z0-9_.:{}/-]+$/;
 
+const EQUALITY = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+]);
+
+/** A literal compared with a value (`c.name === "master key"`) names data from the API; it is never shown. */
+function compared(node: ts.Node): boolean {
+  const parent = node.parent as ts.Node | undefined;
+  return (
+    parent !== undefined && ts.isBinaryExpression(parent) && EQUALITY.has(parent.operatorToken.kind)
+  );
+}
+
 /** Every piece of copy in one file: string literals, template parts and JSX text, with its line. */
 function copyOf(path: string, text: string): { line: number; value: string }[] {
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const found: { line: number; value: string }[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    if (ts.isStringLiteral(node) && compared(node)) return;
     if (
       ts.isStringLiteral(node) ||
       ts.isNoSubstitutionTemplateLiteral(node) ||
@@ -48,6 +67,10 @@ function copyOf(path: string, text: string): { line: number; value: string }[] {
 
 /** Retired wording and the rule that retired it. */
 const RETIRED: [RegExp, string][] = [
+  [
+    /\bGEN\b|\bgeneration\b|^(published )?snapshot$/i,
+    'J-18 (P24.01): "Published 2026-12-21 14:05 UTC", never an internal generation number',
+  ],
   [/\bmaster key\b/i, 'glossary: "encryption key" (docs and CLI keep "master key")'],
   [/official setup guide/i, "a guide link names its destination (connector.yaml guide titles)"],
   [/\b(un)?bind(s|ing|ings)?\b|\bbound\b/i, 'glossary: "assign" / "remove assignment"'],
@@ -121,15 +144,28 @@ describe("panel copy (P13.14)", () => {
     expect(offending).toEqual([]);
   });
 
-  it("shows dates as local time, with the exact UTC time only on hover (U-55, P13.23)", () => {
-    const offending = Object.entries(sources).flatMap(([path, text]) =>
-      text
-        .split("\n")
-        .map((line, i) => ({ line, at: `${path.replace(/^\.\.\//, "src/")}:${String(i + 1)}` }))
-        .filter(({ line }) => line.includes("formatUtc("))
-        .filter(({ line }) => !/function formatUtc\(|\btitle\b/.test(line))
-        .map(({ at, line }) => `${at}: ${line.trim()}`),
-    );
+  // P24.22 (INDIE-05, GROWTH-08, OPS-06; supersedes U-55, ADR-0064): every time on screen comes from
+  // src/lib/time.ts in one UTC format, with the reader's time only on hover. A second formatter, a
+  // locale clock ("4:50 AM") or the retired LocalTime would bring back two formats for one instant.
+  it("has one time formatter", () => {
+    const FORMATTERS: [RegExp, string][] = [
+      [/\bLocalTime\b/, "LocalTime (use UtcTime from @/components/utc-time)"],
+      [/\bformatDateTime\b/, "formatDateTime (use utcText from @/lib/time)"],
+      [/\.toLocale(Date|Time)String\(/, "toLocaleDateString/toLocaleTimeString"],
+      [/\.toLocaleString\(\s*(undefined\b|[^)]*\{)/, "toLocaleString with options or no locale"],
+      [/\bIntl\.(DateTimeFormat|RelativeTimeFormat)\b/, "Intl.DateTimeFormat/RelativeTimeFormat"],
+    ];
+    const offending = Object.entries(sources)
+      .filter(([path]) => path !== "../lib/time.ts")
+      .flatMap(([path, text]) =>
+        text
+          .split("\n")
+          .flatMap((line, i) =>
+            FORMATTERS.filter(([pattern]) => pattern.test(line)).map(
+              ([, what]) => `${path.replace(/^\.\.\//, "src/")}:${String(i + 1)}: ${what}`,
+            ),
+          ),
+      );
     expect(offending).toEqual([]);
   });
 
@@ -137,6 +173,24 @@ describe("panel copy (P13.14)", () => {
     const offending = copy
       .filter((c) => c.value.length <= 40 && ARTICLE_BUTTON.test(c.value))
       .filter((c) => !GLOSSARY_ACTIONS.has(c.value))
+      .map((c) => `${c.where} "${c.value}"`);
+    expect(offending).toEqual([]);
+  });
+
+  // P24.08 (J-18): no copy names an MCP tool; agent-facing hints say "ask your agent to …" in plain words.
+  // The tool words of src/lib/tool-words.ts are the one place that knows the names, as map keys.
+  it("names no MCP tool", () => {
+    const schemas = readFileSync(
+      resolve(import.meta.dirname, "../../../docs/mcp/tool-schemas.md"),
+      "utf8",
+    );
+    const tools = [...schemas.matchAll(/^## ([a-z][a-z0-9_]+)$/gm)].map((m) => m[1] ?? "");
+    expect(tools.length).toBeGreaterThan(90);
+    const pattern = new RegExp(`(^|[^A-Za-z0-9_])(${tools.join("|")})($|[^A-Za-z0-9_])`);
+    const offending = copy
+      // test fixtures play the server, whose summaries do name tools
+      .filter((c) => !/^(\.\/|src\/test\/)|-fixture\.ts:/.test(c.where))
+      .filter((c) => pattern.test(c.value))
       .map((c) => `${c.where} "${c.value}"`);
     expect(offending).toEqual([]);
   });

@@ -11,12 +11,17 @@ import {
   actionHint,
   actionLabel,
   constraintText,
+  campaignNamesOf,
+  ENTITY_WORDS,
+  entityName,
   platformLabel,
+  RULE_LABELS,
+  sentence,
   UNDO_NOTICE,
-  words,
 } from "@/actions/shared";
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import { accountLabel } from "@/lib/ad-account";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { SwitchField } from "@/components/switch-field";
 import {
@@ -33,7 +38,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/projects/shared";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 
 type Result = { data?: WriteSettings; error?: unknown };
 
@@ -122,9 +127,7 @@ function MasterSwitch({ on, reauthentication }: { on: boolean; reauthentication:
         }}
         hint={on ? MASTER_ON_TEXT : MASTER_OFF_TEXT}
       />
-      <p className="text-sm text-muted-foreground">
-        MIA asks for your password again before these changes: {reauthentication}.
-      </p>
+      <p className="text-sm text-muted-foreground">{reauthentication}</p>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
@@ -251,12 +254,6 @@ function AccountLimits({ platforms }: { platforms: PlatformSettings[] }) {
   );
 }
 
-/** "set_daily_budget" -> "Set daily budget". */
-function sentence(name: string): string {
-  const text = words(name);
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 function Platform({ platform }: { platform: PlatformSettings }) {
   const client = useApi();
   const change = useSettingsChange();
@@ -277,6 +274,15 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   // A platform with no connection has nothing to change; one with a type still on keeps its switches,
   // so it can be turned off.
   if (platform.accounts.length === 0 && !platform.actions.some((a) => a.enabled)) {
+    // P24.43: a platform this version can't connect has no link to Connections, which would refuse it
+    if (!platform.connectable) {
+      return (
+        <li className="rounded-lg border border-border bg-card px-4 py-3 text-sm">
+          <span className="font-medium">{name}</span>: not available in this version. MIA can&apos;t
+          connect it yet, so its rules can&apos;t be set.
+        </li>
+      );
+    }
     return (
       <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3 text-sm">
         <span>
@@ -295,6 +301,7 @@ function Platform({ platform }: { platform: PlatformSettings }) {
         <h3 aria-hidden="true" className="font-semibold">
           Changes your agent may suggest for {name}
         </h3>
+        {platform.demo ? <DemoSandboxNote source={platform.platform} className="text-sm" /> : null}
         <p className="text-sm text-muted-foreground">Each switch saves as soon as you flip it.</p>
         <ul className="space-y-2" aria-label={`${name} action types`}>
           {platform.actions.map((action) => (
@@ -334,18 +341,10 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   );
 }
 
-/** Each limit as a labelled field with its unit (V-15). An unknown limit falls back to its words. */
-const LIMIT_LABELS: Record<string, string> = {
-  budget_increase_per_action: "Max budget increase per change",
-  budget_decrease_per_action: "Max budget decrease per change",
-  bid_target_change_per_action: "Max bid target change",
-  countries_added_per_action: "Max countries added per change",
-  keywords_added_per_action: "Max keywords added per change",
-  actions_applied_per_day: "Max changes per day",
-};
+/** Each limit as a labelled field with its unit (V-15); the labels are the guardrails' (`RULE_LABELS`). */
 
 function limitLabel(limit: LimitInfo): string {
-  const name = LIMIT_LABELS[limit.name] ?? sentence(limit.name);
+  const name = RULE_LABELS[limit.name] ?? sentence(limit.name);
   return limit.percent ? `${name} (%)` : name;
 }
 
@@ -428,26 +427,6 @@ function LimitsForm({ limits }: { limits: LimitInfo[] }) {
   );
 }
 
-/**
- * A ceiling's entity in words: the synced campaign's name, else "Campaign 123". `campaigns` is the ceiling's
- * own connection's campaigns, as two platforms can share a campaign ID (P13.29).
- */
-function entityName(entity: string, campaigns: Map<string, string | null> | undefined): string {
-  const slash = entity.indexOf("/");
-  if (slash < 0) return entity;
-  const kind = entity.slice(0, slash);
-  const id = entity.slice(slash + 1);
-  const name = kind === "campaign" ? campaigns?.get(id) : undefined;
-  if (name !== undefined && name !== null) return name;
-  return `${ENTITY_WORDS[kind] ?? sentence(kind)} ${id}`;
-}
-
-const ENTITY_WORDS: Record<string, string> = {
-  campaign: "Campaign",
-  adset: "Ad set",
-  adgroup: "Ad group",
-};
-
 /** The entity kinds a daily budget change targets on `platform` (Meta ad sets, TikTok ad groups too). */
 function budgetKinds(settings: WriteSettings, platform: string | undefined): string[] {
   const kinds = settings.platforms
@@ -485,11 +464,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const nameOf = (id: string) => accounts.find((a) => a.connection_id === id)?.label ?? id;
-  const campaignNames = new Map(
-    accounts.map(
-      (a) => [a.connection_id, new Map(a.campaigns.map((c) => [c.campaign_id, c.name]))] as const,
-    ),
-  );
+  const campaignNames = campaignNamesOf(settings);
 
   async function save(
     body: { connection_id: string; entity: string; amount: string | null; currency: string | null },
@@ -517,7 +492,12 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
         a campaign without one.
       </p>
       {settings.ceilings.length === 0 ? (
-        <p className="text-sm">No ceiling yet.</p>
+        <EmptyState
+          compact
+          title="No ceiling yet"
+          ask="Ask your agent to list your campaigns' daily budgets so you can pick the ceilings."
+          steps={["Then set a ceiling per campaign with the form below."]}
+        />
       ) : (
         <ul className="space-y-1 text-sm" aria-label="Budget ceilings">
           {settings.ceilings.map((c) => {
@@ -635,11 +615,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
                 />
               )}
             </Field>
-          ) : waiting ? (
-            <p id={waitingId} className="mt-6 max-w-xs text-sm text-muted-foreground">
-              Campaigns appear here after {platformLabel(selected.platform)} syncs.
-            </p>
-          ) : (
+          ) : waiting ? null : (
             <Field label="Campaign">
               {(id) => (
                 <select
@@ -700,6 +676,11 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
           >
             Save ceiling
           </Button>
+          {waiting ? (
+            <p id={waitingId} className="basis-full text-sm text-muted-foreground">
+              Campaigns appear here after {platformLabel(selected.platform)} syncs.
+            </p>
+          ) : null}
         </form>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
@@ -760,12 +741,18 @@ export function GuardrailsPage() {
               Recent changes to these settings
             </summary>
             {data.events.length === 0 ? (
-              <p className="mt-1">No change yet.</p>
+              <EmptyState
+                compact
+                className="mt-1"
+                title="No change yet"
+                ask="Ask your agent to read the guardrails and explain each limit."
+                steps={["Changes you make on this page show up here."]}
+              />
             ) : (
               <ul className="mt-1 space-y-1" aria-label="Setting changes">
                 {data.events.map((e, n) => (
                   <li key={`${e.at}-${String(n)}`}>
-                    <LocalTime value={e.at} /> · {e.setting} ={" "}
+                    <UtcTime value={e.at} /> · {e.setting} ={" "}
                     <code className="font-mono">{e.value}</code> · {e.actor}
                   </li>
                 ))}

@@ -74,6 +74,9 @@ jobs = Table(
     # the first passed connection test after a failed job's auth/permission error (revision 0037, P15.31;
     # ISO 8601 UTC, seconds); a later test never moves it; NULL = none yet, or another kind of job
     Column("credential_checked_at", Text),
+    # the rows of the lake pulls a pull/backfill/gap-fill job recorded, as the source returned them (revision
+    # 0046, P24.18; ``PullRecord.rows``, nothing computed, U-01); NULL = it recorded none, or another kind
+    Column("row_count", Integer),
     Index("ix_jobs_ready", "status", "priority", "not_before"),
     Index(
         "ux_jobs_active_dedupe",
@@ -375,6 +378,11 @@ mcp_tokens = Table(
     # revision 0006 (P3.09, S-10): table allowlist (JSON list; NULL = every table) and user-level switch
     Column("tables", Text),
     Column("user_level_tables", Integer, nullable=False, server_default=text("1")),
+    # revision 0041 (P21.03, ADR-0058): expiry (ISO 8601 UTC; NULL = never), kind (token or helper) and the
+    # setup principal flag of a helper token minted while setup is open
+    Column("expires_at", Text),
+    Column("kind", Text, nullable=False, server_default=text("'token'")),
+    Column("setup_principal", Integer, nullable=False, server_default=text("0")),
     CheckConstraint("all_projects IN (0, 1)", name="ck_mcp_tokens_all_projects_bool"),
     Index("ux_mcp_tokens_token_hash", "token_hash", unique=True),
 )
@@ -398,6 +406,8 @@ mcp_calls = Table(
     Column("duration_ms", Integer, nullable=False),
     Column("row_count", Integer),  # rows returned on a result page; NULL for other results
     Column("error", Text),  # the error the agent saw; NULL on success
+    # revision 0044 (P24.03, X-23): the call's validated ``project`` argument; NULL = none or project unknown
+    Column("project_id", Text),
     Index("ix_mcp_calls_token_id", "token_id", "call_id"),
 )
 
@@ -528,6 +538,10 @@ action_events = Table(
     Column("to_status", Text, nullable=False),
     Column("actor", Text, nullable=False),  # token:<id> / panel:<session> / system
     Column("detail", Text),
+    Column("reason_code", Text),  # a rejection's code (P24.12, revision 0043); NULL otherwise
+    # the values read back after a send, a reconciliation or a manual check (P24.28, revision 0045): JSON
+    # {read_at, fields:[{field, expected, live, held}]}; NULL otherwise
+    Column("read_back", Text),
     Index("ix_action_events_action_id", "action_id", "event_id"),
 )
 
@@ -788,6 +802,11 @@ human_links = Table(
     Column("used_at", Text),  # ISO 8601 UTC; set once, by the compare-and-set of ``consume``
     Column("outcome", Text, nullable=False, server_default=text("'pending'")),  # one of HUMAN_LINK_OUTCOMES
     Column("outcome_reason", Text),  # redacted; untrusted source text when a test failed
+    # 1: sent by URL elicitation (revision 0040, P16.26), so a client without URL mode never received it
+    Column("elicited", Integer, nullable=False, server_default=text("0")),
+    # the first link of the step a printed replacement link stands in for (revision 0042, P16 review r1);
+    # NULL for a link that replaces none, so independent requests with the same binding stay apart
+    Column("replaces", Text),
     CheckConstraint(
         "purpose IN ('credential', 'oauth', 'admin_setup', 'token_reveal', 'review', 'confirm')",
         name="ck_human_links_purpose",
@@ -895,6 +914,9 @@ memory_proposals = Table(
     Column("decided_at", Text),  # ISO 8601 UTC of the panel decision
     Column("decided_by", Text),  # panel session
     Column("decision_note", Text),
+    Column("distinct_from", Text),  # JSON list of a held create's distinct_from; NULL = none (0038)
+    Column("rotated", Text),  # JSON list of the runlog entries a held append rotated out; NULL = none (0039)
+    Column("decision_code", Text),  # a rejection's code (P24.12, revision 0043); NULL otherwise
     CheckConstraint(_MEMORY_AUTHOR_CHECK, name="ck_memory_proposals_author_kind"),
     CheckConstraint(_MEMORY_ACTION_CHECK, name="ck_memory_proposals_action"),
     CheckConstraint(

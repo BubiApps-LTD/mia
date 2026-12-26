@@ -1,0 +1,649 @@
+{
+ "format": "mia-media-manifest",
+ "version": 1,
+ "_doc": "P25.01, ADR-0061: every README and site landing asset; checked by infra/scripts/gate media:check (infra/scripts/media.py, which documents the fields). Rebuild an entry with python3 infra/scripts/media.py --rebuild ID.",
+ "assets": [
+  {
+   "id": "logo",
+   "files": {
+    "light": "docs/assets/brand/mia-logo.svg",
+    "dark": "docs/assets/brand/mia-logo-dark.svg"
+   },
+   "generator": "python3 infra/scripts/brand_build.py",
+   "inputs": {
+    "docs/assets/brand/src/glyphs.json": "sha256:a8160a476592d8ca01202a307e7a4720ac9ba9de38ebf7bbb7b1cab611ee502a",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": null,
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 16384,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "MIA",
+   "fold": true
+  },
+  {
+   "id": "readme-install",
+   "files": {
+    "dark": "docs/assets/readme-install.svg",
+    "static-dark": "docs/assets/readme-install-static.svg"
+   },
+   "generator": null,
+   "inputs": {},
+   "demo_hash": null,
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 8192,
+   "min_font_px": {
+    "desktop": 12,
+    "phone": 4
+   },
+   "alt": "MIA install in three steps: master key, docker compose up, connect your agent",
+   "fold": true
+  },
+  {
+   "id": "demo-session",
+   "files": {
+    "dark": "site/public/recordings/demo-session.svg",
+    "static-dark": "site/public/recordings/demo-session-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name demo-session",
+   "transcript": "site/recordings/demo-session.json",
+   "inputs": {
+    "site/recordings/demo-session.json": "sha256:d9cc5dbf06ffa7a272ef0da4ab7d88fb83b90af52f81ff38a315f413ec68d528",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Mossy Riddle ios sea",
+    "2026-10-01"
+   ],
+   "budget_bytes": 49152,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "Claude Code asks MIA which Mossy Riddle campaigns lost installs: it resolves the project, reads the catalog, runs one SQL query through the sandbox, then answers with a small table, the tables it used and their caveats. Every MIA answer carries a provenance line."
+  },
+  {
+   "id": "REC-0",
+   "files": {
+    "dark": "docs/assets/recordings/REC-0-dark.svg",
+    "light": "docs/assets/recordings/REC-0-light.svg",
+    "phone-dark": "docs/assets/recordings/REC-0-phone-dark.svg",
+    "phone-light": "docs/assets/recordings/REC-0-phone-light.svg",
+    "static-dark": "docs/assets/recordings/REC-0-dark-static.svg",
+    "static-light": "docs/assets/recordings/REC-0-light-static.svg",
+    "static-phone-dark": "docs/assets/recordings/REC-0-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/recordings/REC-0-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name REC-0",
+   "transcript": "docs/assets/recordings/REC-0.json",
+   "inputs": {
+    "docs/assets/recordings/REC-0.json": "sha256:6b3099544682999e24f944e7fdb966fd71134d7f967acaeb854fd9a8944306d4",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Cedar Ritual earned the most in September 2026"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "Zero to first answer: MIA starts in Docker, Claude Code sets it up with the demo data while the owner sets the password on MIA's own page, then answers that Cedar Ritual earned the most in September 2026."
+  },
+  {
+   "id": "REC-1",
+   "files": {
+    "dark": "docs/assets/recordings/REC-1-dark.svg",
+    "light": "docs/assets/recordings/REC-1-light.svg",
+    "phone-dark": "docs/assets/recordings/REC-1-phone-dark.svg",
+    "phone-light": "docs/assets/recordings/REC-1-phone-light.svg",
+    "static-dark": "docs/assets/recordings/REC-1-dark-static.svg",
+    "static-light": "docs/assets/recordings/REC-1-light-static.svg",
+    "static-phone-dark": "docs/assets/recordings/REC-1-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/recordings/REC-1-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name REC-1",
+   "transcript": "docs/assets/recordings/REC-1.json",
+   "inputs": {
+    "docs/assets/recordings/REC-1.json": "sha256:94a825a325e5976ffc1cd0545c7ace4d26235e90fec332a0da711e3e07f6e510",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "paywall: preselect the annual trial plan",
+    "trial starts fell 69% (141 → 44)"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "Claude Code asks MIA why Saffron Ladder earns less than the other demo apps: tool calls over RevenueCat and store rows and the app's repository, each with its provenance line, then a six-line answer down to Google Play release 4.12.0 and PR #212."
+  },
+  {
+   "id": "REC-2",
+   "files": {
+    "dark": "docs/assets/recordings/REC-2-dark.svg",
+    "light": "docs/assets/recordings/REC-2-light.svg",
+    "phone-dark": "docs/assets/recordings/REC-2-phone-dark.svg",
+    "phone-light": "docs/assets/recordings/REC-2-phone-light.svg",
+    "static-dark": "docs/assets/recordings/REC-2-dark-static.svg",
+    "static-light": "docs/assets/recordings/REC-2-light-static.svg",
+    "static-phone-dark": "docs/assets/recordings/REC-2-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/recordings/REC-2-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name REC-2",
+   "transcript": "docs/assets/recordings/REC-2.json",
+   "inputs": {
+    "docs/assets/recordings/REC-2.json": "sha256:37ca49e34414e5626b2390a9bd583205a9639766c886c83fc751c351cf874ed1",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Release 4.12.0 broke the trial button on Android"
+   ],
+   "budget_bytes": 98304,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "The full Saffron Ladder investigation: revenue, installs, trials, store releases, analytics and the code through MIA, ending on release 4.12.0 breaking the Android trial button."
+  },
+  {
+   "id": "REC-3",
+   "files": {
+    "dark": "docs/assets/recordings/REC-3-dark.svg",
+    "light": "docs/assets/recordings/REC-3-light.svg",
+    "phone-dark": "docs/assets/recordings/REC-3-phone-dark.svg",
+    "phone-light": "docs/assets/recordings/REC-3-phone-light.svg",
+    "static-dark": "docs/assets/recordings/REC-3-dark-static.svg",
+    "static-light": "docs/assets/recordings/REC-3-light-static.svg",
+    "static-phone-dark": "docs/assets/recordings/REC-3-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/recordings/REC-3-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name REC-3",
+   "transcript": "docs/assets/recordings/REC-3.json",
+   "inputs": {
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "hold Android ad spend until the paywall fix ships"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "Conversation two: the owner approved the note conversation one saved, and the agent starts from that decision to hold Android ad spend until the paywall fix ships."
+  },
+  {
+   "id": "REC-4",
+   "files": {
+    "dark": "docs/assets/recordings/REC-4-dark.svg",
+    "light": "docs/assets/recordings/REC-4-light.svg",
+    "phone-dark": "docs/assets/recordings/REC-4-phone-dark.svg",
+    "phone-light": "docs/assets/recordings/REC-4-phone-light.svg",
+    "static-dark": "docs/assets/recordings/REC-4-dark-static.svg",
+    "static-light": "docs/assets/recordings/REC-4-light-static.svg",
+    "static-phone-dark": "docs/assets/recordings/REC-4-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/recordings/REC-4-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name REC-4",
+   "transcript": "docs/assets/recordings/REC-4.json",
+   "inputs": {
+    "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345",
+    "site/src/data/source-grid.json": "sha256:9fff8c5c40be9129c911e614124dec4454f8bd705f4932b2ba429f4da60bf24a"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "it spent about $9.1k and earned about $290",
+    "status: ENABLE → DISABLE"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "Claude Code finds the Mossy Riddle campaign to pause, proposes it, and the session ends on MIA's review card, where the owner approves with the password again."
+  },
+  {
+   "id": "REC-5",
+   "files": {
+    "dark": "docs/assets/recordings/REC-5-dark.svg",
+    "light": "docs/assets/recordings/REC-5-light.svg",
+    "phone-dark": "docs/assets/recordings/REC-5-phone-dark.svg",
+    "phone-light": "docs/assets/recordings/REC-5-phone-light.svg",
+    "static-dark": "docs/assets/recordings/REC-5-dark-static.svg",
+    "static-light": "docs/assets/recordings/REC-5-light-static.svg",
+    "static-phone-dark": "docs/assets/recordings/REC-5-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/recordings/REC-5-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name REC-5",
+   "transcript": "docs/assets/recordings/REC-5.json",
+   "inputs": {
+    "docs/assets/recordings/REC-5.json": "sha256:231140468120daf2887a5d0542b8f57c8c8f1001057fc194a84ed4ca42ce6e92",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "on 2026-09-28 it knew only 21 September"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "What changed in Cedar Ritual last week, read with as_of: what MIA knew at the start of the week, at its end and now."
+  },
+  {
+   "id": "REC-6",
+   "files": {
+    "dark": "docs/assets/recordings/REC-6-dark.svg",
+    "light": "docs/assets/recordings/REC-6-light.svg",
+    "phone-dark": "docs/assets/recordings/REC-6-phone-dark.svg",
+    "phone-light": "docs/assets/recordings/REC-6-phone-light.svg",
+    "static-dark": "docs/assets/recordings/REC-6-dark-static.svg",
+    "static-light": "docs/assets/recordings/REC-6-light-static.svg",
+    "static-phone-dark": "docs/assets/recordings/REC-6-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/recordings/REC-6-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name REC-6",
+   "transcript": "docs/assets/recordings/REC-6.json",
+   "inputs": {
+    "docs/assets/recordings/REC-6.json": "sha256:10cad071af4dad334bcfd82bbce4d9462b654e9e1e7601bffa7d241f080e095d",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Cedar Ritual kept about $1,133, Saffron Ladder about $430 and Mossy Riddle about $255"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "The weekly question: how much is left this week after ad spend and refunds, per demo app, computed by the agent from MIA's rows."
+  },
+  {
+   "id": "hero",
+   "files": {
+    "dark": "docs/assets/readme/hero-dark.svg",
+    "light": "docs/assets/readme/hero-light.svg",
+    "phone-dark": "docs/assets/readme/hero-phone-dark.svg",
+    "phone-light": "docs/assets/readme/hero-phone-light.svg",
+    "static-dark": "docs/assets/readme/hero-dark-static.svg",
+    "static-light": "docs/assets/readme/hero-light-static.svg",
+    "static-phone-dark": "docs/assets/readme/hero-phone-dark-static.svg",
+    "static-phone-light": "docs/assets/readme/hero-phone-light-static.svg"
+   },
+   "generator": "python3 infra/scripts/readme_hero.py",
+   "transcript": "docs/assets/recordings/REC-1.json",
+   "inputs": {
+    "docs/assets/readme/hero.json": "sha256:e101aee23978c2f463456947f0bc2ff31d173fa3cfb6fafc5a7a6d62bb559909",
+    "docs/assets/recordings/REC-1.json": "sha256:94a825a325e5976ffc1cd0545c7ace4d26235e90fec332a0da711e3e07f6e510",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345",
+    "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
+    "site/src/data/source-grid.json": "sha256:9fff8c5c40be9129c911e614124dec4454f8bd705f4932b2ba429f4da60bf24a",
+    "panel/src/sources/marks/*.svg": "sha256:9f01a737c4b2445ee78cfad04863289c03dbaa6b2c7bc7ee407dd3289a90dadd",
+    "docs/assets/brand/mia-logo.svg": "sha256:c4c43d3aaf2bea4d80ffc0e27c01e4a97c396c01946bd81f26230ee724076612",
+    "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Why is Saffron Ladder earning less than my other apps?",
+    "paywall: preselect the annual trial plan",
+    "the data stops at the Oct 1 pull",
+    "revenue counts only events with an exchange rate"
+   ],
+   "budget_bytes": 122880,
+   "min_font_px": {
+    "desktop": 11,
+    "phone": 11
+   },
+   "alt": "MIA's app data sources and the app's GitHub repository feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, comparing July with September 2026, Claude Code read RevenueCat and store rows and the app's repository through MIA: Saffron revenue 3,290 to 2,446 EUR, Google Play revenue 1,127 to 466 EUR, Android trial starts 141 to 44, iOS kept about 60 trial starts a week, Google Play release 4.12.0 on Aug 21. The cause is PR #212: it looks for the product ID saffron_premium_annual, and on Play that ID is saffron_premium_annual:annual-p1y, so no plan gets selected. The link to #212 is inferred from timing and the code; revenue counts only events with an exchange rate.",
+   "fold": true,
+   "site": {
+    "site/public/media/hero-dark.svg": "docs/assets/readme/hero-dark.svg",
+    "site/public/media/hero-light.svg": "docs/assets/readme/hero-light.svg",
+    "site/public/media/hero-phone-dark.svg": "docs/assets/readme/hero-phone-dark.svg",
+    "site/public/media/hero-phone-light.svg": "docs/assets/readme/hero-phone-light.svg",
+    "site/public/media/hero-dark-static.svg": "docs/assets/readme/hero-dark-static.svg",
+    "site/public/media/hero-light-static.svg": "docs/assets/readme/hero-light-static.svg",
+    "site/public/media/hero-phone-dark-static.svg": "docs/assets/readme/hero-phone-dark-static.svg",
+    "site/public/media/hero-phone-light-static.svg": "docs/assets/readme/hero-phone-light-static.svg"
+   }
+  },
+  {
+   "id": "readme-questions",
+   "files": {
+    "light": "docs/assets/readme/questions.svg",
+    "dark": "docs/assets/readme/questions-dark.svg"
+   },
+   "generator": "python3 infra/scripts/readme_figures.py --name questions",
+   "transcript": "docs/assets/recordings/REC-6.json",
+   "inputs": {
+    "docs/assets/recordings/REC-6.json": "sha256:10cad071af4dad334bcfd82bbce4d9462b654e9e1e7601bffa7d241f080e095d",
+    "docs/assets/recordings/REC-5.json": "sha256:231140468120daf2887a5d0542b8f57c8c8f1001057fc194a84ed4ca42ce6e92",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Cedar Ritual kept about $1,133, Saffron Ladder about $430 and Mossy Riddle about $255",
+    "on 2026-09-28 it knew only 21 September"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "display_px": {
+    "desktop": 400,
+    "phone": 324
+   },
+   "readme": true,
+   "alt": "Two questions from the recordings: what each demo app kept this week after ad spend and refunds, and what changed in Cedar Ritual last week, read with as_of."
+  },
+  {
+   "id": "readme-memory",
+   "files": {
+    "light": "docs/assets/readme/memory.svg",
+    "dark": "docs/assets/readme/memory-dark.svg"
+   },
+   "generator": "python3 infra/scripts/readme_figures.py --name memory",
+   "transcript": "docs/assets/recordings/REC-3.json",
+   "inputs": {
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "hold Android ad spend until the paywall fix ships"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "display_px": {
+    "desktop": 400,
+    "phone": 324
+   },
+   "readme": true,
+   "alt": "Project memory: a decision saved as a note in one conversation, approved on MIA's Memory page, read back by the agent in the next conversation."
+  },
+  {
+   "id": "readme-setup",
+   "files": {
+    "light": "docs/assets/readme/setup.svg",
+    "dark": "docs/assets/readme/setup-dark.svg"
+   },
+   "generator": "python3 infra/scripts/readme_figures.py --name setup",
+   "transcript": "docs/assets/recordings/REC-0.json",
+   "inputs": {
+    "docs/assets/recordings/REC-0.json": "sha256:6b3099544682999e24f944e7fdb966fd71134d7f967acaeb854fd9a8944306d4",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Cedar Ritual earned the most in September 2026"
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "display_px": {
+    "desktop": 400,
+    "phone": 324
+   },
+   "readme": true,
+   "alt": "Setup in five steps: docker run, ask your agent to set MIA up with the demo data, set the password on MIA's own page, the agent's setup calls, the first answer."
+  },
+  {
+   "id": "readme-sources",
+   "files": {
+    "light": "docs/assets/readme/sources.svg",
+    "dark": "docs/assets/readme/sources-dark.svg"
+   },
+   "generator": "python3 infra/scripts/readme_figures.py --name sources",
+   "inputs": {
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345",
+    "backend/mia/connectors/registry.py": "sha256:b8cd2e50a26933c7209b747062ceada8f828e02213dc2761d88238b20d0ad57f",
+    "site/src/data/source-grid.json": "sha256:9fff8c5c40be9129c911e614124dec4454f8bd705f4932b2ba429f4da60bf24a",
+    "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
+    "panel/src/sources/marks/*.svg": "sha256:9f01a737c4b2445ee78cfad04863289c03dbaa6b2c7bc7ee407dd3289a90dadd",
+    "docs/assets/brand/mia-logo.svg": "sha256:c4c43d3aaf2bea4d80ffc0e27c01e4a97c396c01946bd81f26230ee724076612",
+    "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f"
+   },
+   "demo_hash": null,
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "display_px": {
+    "desktop": 400,
+    "phone": 324
+   },
+   "readme": true,
+   "alt": "The sources MIA reads, grouped as ads, revenue, stores, analytics, ad revenue and attribution; ECB exchange rates are built in."
+  },
+  {
+   "id": "readme-how-it-works",
+   "files": {
+    "light": "docs/assets/readme/how-it-works.svg",
+    "dark": "docs/assets/readme/how-it-works-dark.svg"
+   },
+   "generator": "python3 infra/scripts/readme_figures.py --name how-it-works",
+   "inputs": {
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345",
+    "infra/scripts/readme_figures.py": "sha256:e9255d8968bbcc204bf502fe83a996a7f4aa6ac742429006a5e0e5051a96b70f"
+   },
+   "demo_hash": null,
+   "truths_version": null,
+   "claims": [
+    "MIA does not compute metrics."
+   ],
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "display_px": {
+    "desktop": 400,
+    "phone": 324
+   },
+   "readme": true,
+   "alt": "How MIA works: your sources, MIA on your server, one MCP server, your agent, and you approving each ad change on MIA's own page."
+  },
+  {
+   "id": "panel-home",
+   "kind": "screenshot",
+   "files": {
+    "light": "docs/assets/readme/panel-home-light.png",
+    "dark": "docs/assets/readme/panel-home-dark.png"
+   },
+   "generator": "bash -c \"cd panel && pnpm readme-stills\"",
+   "inputs": {
+    "panel/e2e/readme.spec.ts": "sha256:07b441944a8b57a59f9a967337d4ec337d468cd402ee9c7d0fd7784c12a368fc",
+    "panel/e2e/readme-fixture.ts": "sha256:e2f7be66dc30b5bbc7e202fd0da8826b0bad37f6fcbe6fe1a6f07c3965f717d2",
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
+    "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
+    "panel/src/**/*.tsx": "sha256:94a207afae47e1d3ca7e70248edcc512d1db902c040c1b924c6e4b65943629bf",
+    "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 196608,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "readme": true,
+   "alt": "MIA's Home page on the demo data: one ad change waits for approval, the agent's last session, freshness per project and source, and the memory change Admin approved."
+  },
+  {
+   "id": "panel-approvals",
+   "kind": "screenshot",
+   "files": {
+    "light": "docs/assets/readme/panel-approvals-light.png",
+    "dark": "docs/assets/readme/panel-approvals-dark.png"
+   },
+   "generator": "bash -c \"cd panel && pnpm readme-stills\"",
+   "inputs": {
+    "panel/e2e/readme.spec.ts": "sha256:07b441944a8b57a59f9a967337d4ec337d468cd402ee9c7d0fd7784c12a368fc",
+    "panel/e2e/readme-fixture.ts": "sha256:e2f7be66dc30b5bbc7e202fd0da8826b0bad37f6fcbe6fe1a6f07c3965f717d2",
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
+    "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
+    "panel/src/**/*.tsx": "sha256:94a207afae47e1d3ca7e70248edcc512d1db902c040c1b924c6e4b65943629bf",
+    "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 196608,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "readme": true,
+   "alt": "The approval card of the suggested change from REC-4: pause one demo TikTok campaign, the status now on the platform and after the change, the password asked again, and the agent's account."
+  },
+  {
+   "id": "panel-memory",
+   "kind": "screenshot",
+   "files": {
+    "light": "docs/assets/readme/panel-memory-light.png",
+    "dark": "docs/assets/readme/panel-memory-dark.png"
+   },
+   "generator": "bash -c \"cd panel && pnpm readme-stills\"",
+   "inputs": {
+    "panel/e2e/readme.spec.ts": "sha256:07b441944a8b57a59f9a967337d4ec337d468cd402ee9c7d0fd7784c12a368fc",
+    "panel/e2e/readme-fixture.ts": "sha256:e2f7be66dc30b5bbc7e202fd0da8826b0bad37f6fcbe6fe1a6f07c3965f717d2",
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
+    "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
+    "panel/src/**/*.tsx": "sha256:94a207afae47e1d3ca7e70248edcc512d1db902c040c1b924c6e4b65943629bf",
+    "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 196608,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "readme": true,
+   "alt": "MIA's Memory page for a demo project: the decisions note the agent saved, with its revision, author and the decision it holds."
+  },
+  {
+   "id": "video-demo",
+   "files": {
+    "film": "docs/assets/video/demo/index.html",
+    "captions": "docs/assets/video/captions.json"
+   },
+   "transcript": "docs/assets/recordings/REC-2.json",
+   "inputs": {
+    "docs/assets/recordings/REC-0.json": "sha256:6b3099544682999e24f944e7fdb966fd71134d7f967acaeb854fd9a8944306d4",
+    "docs/assets/recordings/REC-2.json": "sha256:37ca49e34414e5626b2390a9bd583205a9639766c886c83fc751c351cf874ed1",
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
+    "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
+    "docs/assets/readme/panel-memory-dark.png": "sha256:42c192842a1aaa5b1651994986d908aebbea435db86d35f977ebc4f3f84d4c2c",
+    "docs/assets/readme/panel-approvals-dark.png": "sha256:8ffc46d35ace0778dbcb90392115e7a6ad4184829c582ffd7d204086d7b43e9a",
+    "docs/assets/readme/sources-dark.svg": "sha256:8cd665e2ee5d70bf44fdb041e6996e0c5d5520e09b2d13c8fa313075bbb8bfc6",
+    "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f",
+    "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345"
+   },
+   "claims": [
+    "Release 4.12.0 broke the trial button on Android."
+   ],
+   "renders": {
+    "mp4": "docs/assets/video/build/demo.mp4",
+    "seconds": [
+     60,
+     90
+    ],
+    "budget_bytes": 10485760,
+    "upload": "owner action: a GitHub release asset"
+   },
+   "alt": "An 80 s silent film recorded on MIA's demo data: an agent sets MIA up, finds why Saffron Ladder earns less (release 4.12.0 broke the Android trial button), saves a decision to memory and waits for the admin's approval of a paused campaign.",
+   "generator": "python3 infra/scripts/video.py",
+   "kind": "video",
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 26,
+    "phone": 26
+   },
+   "renderer": "hyperframes@0.10.46 (HYPERFRAMES_NO_TELEMETRY=1)"
+  },
+  {
+   "id": "video-loop",
+   "files": {
+    "loop": "docs/assets/video/loop15/index.html"
+   },
+   "transcript": "docs/assets/recordings/REC-1.json",
+   "inputs": {
+    "docs/assets/recordings/REC-1.json": "sha256:94a825a325e5976ffc1cd0545c7ace4d26235e90fec332a0da711e3e07f6e510",
+    "docs/assets/brand/tokens.json": "sha256:a76e611ca545cc231a5b356c1055fdf3b161c24c17d80e1425c91d13ef77a345",
+    "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c"
+   },
+   "claims": [
+    "paywall: preselect the annual trial plan",
+    "Events in currencies the ECB doesn't publish are left out."
+   ],
+   "renders": {
+    "mp4": "docs/assets/video/build/loop15.mp4",
+    "poster": "docs/assets/video/build/loop15-poster.png",
+    "seconds": [
+     15,
+     15
+    ],
+    "budget_bytes": 3145728,
+    "upload": "owner action: a GitHub release asset"
+   },
+   "alt": "A 15 s loop: the agent asks MIA why Saffron Ladder earns less, reads RevenueCat and store rows and the app's repository, and finds the cause: PR #212, which preselects the annual trial plan by a product ID that Google Play writes differently. Events in currencies the ECB doesn't publish are left out of the revenue.",
+   "generator": "python3 infra/scripts/video.py",
+   "kind": "video",
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "budget_bytes": 65536,
+   "min_font_px": {
+    "desktop": 26,
+    "phone": 26
+   },
+   "renderer": "hyperframes@0.10.46 (HYPERFRAMES_NO_TELEMETRY=1)",
+   "site": {
+    "site/public/media/loop15.mp4": "docs/assets/video/build/loop15.mp4",
+    "site/public/media/loop15-poster.png": "docs/assets/video/build/loop15-poster.png"
+   }
+  }
+ ]
+}

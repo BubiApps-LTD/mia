@@ -3,17 +3,38 @@
 import { Link } from "@tanstack/react-router";
 import { InboxIcon, PlugIcon } from "lucide-react";
 
+import { DemoSandboxNote } from "@/actions/demo-sandbox-note";
 import type { ConnectionSummary } from "@/api/client";
-import { useConnections, useProjects, useUnassigned } from "@/api/queries";
+import { useConnections, useProjects, useSettings, useUnassigned } from "@/api/queries";
 import { PublishBanner } from "@/components/publish-banner";
 import { EmptyState, QueryState } from "@/components/states";
+import { StatusHeader } from "@/components/status-header";
 import { Badge } from "@/components/ui/badge";
+import { OpenRequests } from "@/connections/open-requests";
 import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
-import { connectionProjects, noSyncReason, unassignedCount } from "@/connections/state";
+import {
+  BUILTIN_PREFIX,
+  builtinOffText,
+  connectionHealth,
+  connectionProjects,
+  noSyncReason,
+  unassignedCount,
+} from "@/connections/state";
 import { unassignedText } from "@/projects/overview-state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
+import { groupByState } from "@/connections/groups";
+import { FRESHNESS_WORDS, summarizeFreshness } from "@/shell/freshness";
 import { SourceCatalogDialog } from "@/sources/source-catalog";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 function ConnectionMark({ connection }: { connection: ConnectionSummary }) {
   return isProviderId(connection.source) ? (
@@ -60,10 +81,19 @@ function AssignedProjects({
 export function ConnectionsList() {
   const connections = useConnections();
   const projects = useProjects();
+  // P24.85: a built-in source with no next run says why from its Outbound calls row, as the ECB tile does
+  const settings = useSettings();
+  const offReasons = new Map(
+    (settings.data?.outbound ?? []).map((row) => [row.source, row.off_reason ?? null]),
+  );
   const projectNames = new Map((projects.data ?? []).map((p) => [p.project_id, p.name]));
   const unassigned = useUnassigned();
   const waiting = unassignedCount(unassigned.data);
   const empty = connections.data !== undefined && connections.data.length === 0;
+  const freshness =
+    connections.data === undefined
+      ? null
+      : summarizeFreshness(connections.data.map((c) => connectionHealth(c).kind));
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -74,6 +104,13 @@ export function ConnectionsList() {
         Every account you&apos;ve connected. Shared accounts (like a Google Ads manager account) are
         connected once and assigned to any project.
       </p>
+      {freshness?.state == null ? null : (
+        <StatusHeader
+          tone={freshness.state}
+          word={FRESHNESS_WORDS[freshness.state]}
+          cause={freshness.label}
+        />
+      )}
       <PublishBanner warehouse={connections.data?.[0]?.warehouse} />
       {waiting === 0 ? null : (
         <div
@@ -97,63 +134,106 @@ export function ConnectionsList() {
             <EmptyState
               icon={PlugIcon}
               title="No connections yet"
-              action={<SourceCatalogDialog projectId={null} />}
+              ask="Ask your agent to connect your first source; it sends you a page for the key."
+              steps={[
+                <SourceCatalogDialog key="catalog" projectId={null} />,
+                <Link key="agent" to="/agents" className="font-medium text-primary underline">
+                  Connect your agent first
+                </Link>,
+              ]}
             >
               Connect a source to start pulling its data. A shared account is connected once and
               then assigned to your projects.
             </EmptyState>
           ) : (
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">Saved connections</caption>
-              <thead>
-                <tr className="border-b-2 border-border">
-                  <th scope="col" className="py-2">
+            <Table className="w-full text-left text-sm">
+              <TableCaption className="sr-only">Saved connections</TableCaption>
+              <TableHeader>
+                <TableRow className="border-b-2 border-border">
+                  <TableHead scope="col" className="py-2 whitespace-normal">
                     Connection
-                  </th>
-                  <th scope="col">Kind</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Sync</th>
-                  <th scope="col">Projects</th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((c) => (
-                  <tr key={c.connection_id} className="border-b border-border">
-                    <td className="py-2 pr-3">
-                      <span className="flex items-center gap-3">
-                        <ConnectionMark connection={c} />
-                        <Link
-                          to="/connections/$connectionId"
-                          params={{ connectionId: c.connection_id }}
-                          className="font-medium underline-offset-4 hover:underline"
-                        >
-                          {c.display_name}
-                        </Link>
-                      </span>
-                    </td>
-                    <td className="pr-3">
-                      <KindBadge level={c.level} />
-                    </td>
-                    <td className="pr-3">
-                      <HealthBadge connection={c} />
-                    </td>
-                    <td className="pr-3">
-                      <SyncLine
-                        connection={c}
-                        className="text-sm"
-                        fallback={noSyncReason(c) ?? "Not syncing"}
-                      />
-                    </td>
-                    <td>
-                      <AssignedProjects connection={c} projectNames={projectNames} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Kind
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Status
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Sync
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Projects
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              {groupByState(list).map(({ bucket, connections: group }) => (
+                <TableBody
+                  key={bucket}
+                  aria-label={`${FRESHNESS_WORDS[bucket]} (${String(group.length)})`}
+                >
+                  <TableRow className="border-b border-border">
+                    <TableHead
+                      scope="rowgroup"
+                      colSpan={5}
+                      className="pt-4 pb-1 text-xs font-semibold tracking-wide whitespace-normal text-muted-foreground uppercase"
+                    >
+                      {FRESHNESS_WORDS[bucket]} · {String(group.length)}
+                    </TableHead>
+                  </TableRow>
+                  {group.map((c) => (
+                    <TableRow key={c.connection_id} className="border-b border-border">
+                      <TableCell className="py-2 pr-3 whitespace-normal">
+                        <span className="flex items-center gap-3">
+                          <ConnectionMark connection={c} />
+                          <span className="min-w-0">
+                            <Link
+                              to="/connections/$connectionId"
+                              params={{ connectionId: c.connection_id }}
+                              className="font-medium underline-offset-4 hover:underline"
+                            >
+                              {c.display_name}
+                            </Link>
+                            {/* P24.55: a demo ad connection's changes run on the demo sandbox */}
+                            {c.writes_available && c.demo ? (
+                              <DemoSandboxNote source={c.source} />
+                            ) : null}
+                          </span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="pr-3 whitespace-normal">
+                        <KindBadge level={c.level} />
+                      </TableCell>
+                      <TableCell className="pr-3 whitespace-normal">
+                        <HealthBadge connection={c} />
+                      </TableCell>
+                      <TableCell className="pr-3 whitespace-normal">
+                        {c.connection_id.startsWith(BUILTIN_PREFIX) &&
+                        builtinOffText(offReasons.get(c.source)) !== null ? (
+                          // P24.85: an off built-in source says why, never "Waiting for first sync"
+                          <span className="text-sm">
+                            {builtinOffText(offReasons.get(c.source))}
+                          </span>
+                        ) : (
+                          <SyncLine
+                            connection={c}
+                            className="text-sm"
+                            fallback={noSyncReason(c) ?? "Not syncing"}
+                          />
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-normal">
+                        <AssignedProjects connection={c} projectNames={projectNames} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              ))}
+            </Table>
           )
         }
       </QueryState>
+      <OpenRequests />
     </section>
   );
 }

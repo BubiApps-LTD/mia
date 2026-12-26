@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CopyIcon, SearchIcon } from "lucide-react";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it } from "vitest";
@@ -129,6 +129,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { expectAccessible } from "@/test/axe";
+import { contrast } from "@/test/contrast";
+import { BUTTON_BASE_CLASS, BUTTON_VARIANT_CLASSES } from "@/theme/controls";
 
 // Component kit (P13.02, ADR-0035, ui-stack §2 and §6). There is no /dev gallery route; each kit file
 // has a render test here instead: it renders, behaves (open, toggle, select), and passes axe.
@@ -233,9 +235,11 @@ const RENDER: Record<string, () => Promise<void>> = {
       </p>,
     );
     expect(screen.getByText("Connected").className).toContain("bg-success-soft");
-    expect(screen.getByText("Sync failed").className).toContain(
-      "text-destructive-solid-foreground",
-    );
+    // P24.67 (ADR-0057): a failure is a red wash with a red border, the same shape as 'Connected'
+    const failed = screen.getByText("Sync failed").className;
+    expect(failed).toContain("bg-destructive-soft");
+    expect(failed).toContain("border-destructive/40");
+    expect(failed).not.toContain("destructive-solid");
     await expectAccessible();
   },
   breadcrumb: async () => {
@@ -650,6 +654,15 @@ const RENDER: Record<string, () => Promise<void>> = {
     fireEvent.mouseDown(sources, { button: 0 });
     expect(sources).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Source list");
+    // P24.70: a pointer press marks the trigger so the focus ring stays off; a key press clears the mark
+    fireEvent.pointerDown(sources, { button: 0 });
+    expect(sources).toHaveAttribute("data-pointer-focus");
+    expect(sources.className).toContain("not-data-[pointer-focus]:focus-visible:ring-2");
+    fireEvent.keyDown(sources, { key: "ArrowLeft" });
+    expect(sources).not.toHaveAttribute("data-pointer-focus");
+    fireEvent.pointerDown(sources, { button: 0 });
+    fireEvent.blur(sources);
+    expect(sources).not.toHaveAttribute("data-pointer-focus");
     await expectAccessible();
   },
   textarea: async () => {
@@ -767,5 +780,80 @@ describe("component kit gates", () => {
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\) \{[^}]*\{[^}]*--tw-enter-scale: 1 !important;[^}]*--tw-animation-duration: 100ms !important;[^}]*transition-duration: 100ms !important;/,
     );
+  });
+});
+
+/** The custom properties of the token block whose selector list is exactly `selector` (index.css). */
+function themeTokens(selector: string): Record<string, string> {
+  const css = readFileSync(join(SRC, "index.css"), "utf8");
+  const start = css.indexOf(`${selector} {`);
+  expect(start, selector).toBeGreaterThanOrEqual(0);
+  const body = css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start));
+  return Object.fromEntries(
+    [...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1] as string, m[2] as string]),
+  );
+}
+
+describe("disabled primary button (P24.01, J-13)", () => {
+  it("has its own disabled token pair, distinct from enabled and lower in contrast, in both themes", () => {
+    const themes = {
+      light: themeTokens(':root,\n:root[data-theme="light"]'),
+      dark: themeTokens(':root[data-theme="dark"]'),
+    };
+    for (const [name, set] of Object.entries(themes)) {
+      const fill = set["primary-disabled"];
+      const text = set["primary-disabled-foreground"];
+      expect(fill, `${name} --primary-disabled`).toBeDefined();
+      expect(text, `${name} --primary-disabled-foreground`).toBeDefined();
+      expect(fill, name).not.toBe(set["primary"]);
+      const enabled = contrast(set["primary-foreground"] as string, set["primary"] as string);
+      const disabled = contrast(text as string, fill as string);
+      // reads as disabled: clearly lower than the enabled pair, still legible as a label
+      expect(disabled, name).toBeLessThan(enabled - 2);
+      expect(disabled, name).toBeGreaterThanOrEqual(2);
+      // the fill sits apart from the page so the button keeps its shape
+      expect(fill, name).not.toBe(set["background"]);
+    }
+  });
+
+  it("draws the disabled pair without hover or press, with the not-allowed cursor", () => {
+    const base = BUTTON_BASE_CLASS.split(" ");
+    const primary = BUTTON_VARIANT_CLASSES.default.split(" ");
+    expect(base).toContain("disabled:cursor-not-allowed");
+    expect(base).not.toContain("disabled:pointer-events-none");
+    expect(primary).toEqual(
+      expect.arrayContaining([
+        "disabled:bg-primary-disabled",
+        "disabled:text-primary-disabled-foreground",
+        "disabled:opacity-100",
+      ]),
+    );
+    // hover and press only while enabled
+    expect(primary.filter((c) => /^(hover:|active:|motion-safe:)/.test(c))).toEqual([]);
+    expect(primary).toContain("not-disabled:hover:bg-primary/90");
+  });
+
+  it("is aria-disabled and ignores click and Enter", () => {
+    let clicks = 0;
+    render(
+      <Button
+        disabled
+        onClick={() => {
+          clicks += 1;
+        }}
+      >
+        Apply
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Apply" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "Enter" });
+    fireEvent.keyUp(button, { key: "Enter" });
+    expect(clicks).toBe(0);
+    cleanup();
+    render(<Button>Apply</Button>);
+    expect(screen.getByRole("button", { name: "Apply" })).not.toHaveAttribute("aria-disabled");
   });
 });

@@ -262,4 +262,4 @@ def test_the_transactions_stream_says_where_rest_transactions_come_from() -> Non
         "Store and Play Store only); an export bucket adds renewal_number, refunded_at, offer and tax columns"
     )
     for stream in ("subscription_transactions", "customer_events"):
-        assert RevenueCatConnector().plannable(stream, connection) == "written by the nightly customers scan"
+        assert RevenueCatConnector().plannable(stream, connection) == "comes with the nightly customers scan"

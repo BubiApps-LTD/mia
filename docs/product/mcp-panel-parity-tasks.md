@@ -1,7 +1,8 @@
 # P16–P17 task specs: MCP and panel parity, agent-first setup
 
-> Last updated: 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
+> Last updated: 2026-12-21 — P17.32 (built note); 2026-12-21 — P17.27 (built note, ⛓P20.02); 2026-12-21 — P17.21 (built note, ⛓P20.02); 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
 > Kept here so TODO stays within its budget. Each task names one acceptance test (red before the change), the docs it updates and its paths, and fits one K1 session.
+> **Amended 2026-12-21:** the owner decided M31 (option 1), M32 (option 1) and M33 (option 2 plus the token-less header helper). Where a section below still describes another option, or builds a page link without `page_origin`, [the amendments](public-readiness-setup-tasks.md#released-amendments) win (P16.02, P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32); the executor of each task corrects its own section here.
 
 ## Why these phases
 
@@ -24,7 +25,7 @@ Each decision is a manual row in `TODO.md`, gated by a decision task at the star
 
 - **M31 → P16.01 (ADR-0044, changes U-02).** Question: "Should an agent be able to send you a single-use link to approve one proposed ad change on MIA's own page (you re-enter your panel password or TOTP each time), or should approvals stay reachable only by opening the panel yourself?" Options: (1) **recommended:** a link-based review page, per action, with re-authentication every time; U-02 is reworded to "No MCP tool approves or executes; an MCP tool may only open a human approval channel bound to the panel credentials, per action." (2) Panel only; the agent may only say "open Actions in the panel". (3) A link-based review page without re-authentication for actions below the guardrails. Blocks P17.27.
 - **M32 → P16.02 (ADR-0043, accepts a risk under U-08/S-01).** Question: "When your agent's app cannot open MIA's secure page by itself (no URL elicitation support), may MIA give the agent a single-use link to show you as plain text, so you open it in your browser, sign in to MIA and type the key there?" Options: (1) **recommended:** yes, a printed single-use link (15 minutes, panel sign-in required, the key never passes through chat). (2) No: on such clients the agent tells you to open the panel. (3) Option 1 plus a TTY-only `mia connection set-credential` command on the server. Blocks P16.10.
-- **M33 → P16.03 (ADR-0045, changes the S-03 wording for one page, accepts a bearer secret in the log, and changes the panel's first-launch step).** Question: "May MIA print a one-time setup token (valid 60 minutes, setup tools only, dead when setup completes) in the container log on first start, so your agent can start setup before you have set the admin password? The password, TOTP and key backup are then done on a single-use MIA page that the agent sends you, never in chat. The panel's own first step then also asks for that printed token, so nobody else can claim a fresh install first." Options: (1) **recommended:** yes; printed by `mia init`, on first start and by `mia setup-token`; `POST /api/auth/setup` needs the token's one-time code. (2) Print it only on demand with `mia setup-token`, never in the log. (3) Panel first: you set the password in the panel and create the agent token there; agent-first setup starts after wizard step 3. Blocks P16.14.
+- **M33 → P16.03 (ADR-0045, changes the S-03 wording for one page, accepts a bearer secret in the log, and changes the panel's first-launch step).** Question: "May MIA print a one-time setup token (valid 60 minutes, setup tools only, dead when setup completes) in the container log on first start, so your agent can start setup before you have set the admin password? The password, TOTP and key backup are then done on a single-use MIA page that the agent sends you, never in chat. The panel's own first step then also asks for that printed token, so nobody else can claim a fresh install first." Options: (1) **recommended:** yes; printed by `mia init`, on first start and by `mia setup-token`; `POST /api/auth/setup` needs the token's one-time code. (2) Print it only on demand with `mia setup-token`, never in the log. (3) Panel first: you set the password in the panel and create the agent token there; agent-first setup starts after wizard step 3. Blocks P16.14. **Decided 2026-12-21: option 2** plus the token-less header helper and demo reads for the setup principal ([ADR-0058](../architecture/adr/0058-agent-header-helper-and-demo-reads-for-setup.md)); recorded by P16.03.
 
 ## Defaults taken where docs and ADRs were silent
 
@@ -97,6 +98,8 @@ The plan uses these defaults; the owner may override any of them (record a chang
 ## P16.03 — Decision: bootstrap setup token and the single-use admin setup page.
 
 **Goal:** The owner's M33 answer says how an agent starts setup before an admin password exists, and S-03 says which single page is authenticated by a link. **Depends on:** ⏸M33.
+
+**Outcome (2026-12-21):** option 2. ADR-0045 is `Accepted (M33 option 2)`, amended by ADR-0058; S-03 carries the admin setup page sentence (the `AGENTS.md` one-liner is unchanged); the P16.14, P16.15 and P17.32 sections below follow option 2; the `mia init` and `mia setup-token` parity rows say no token is printed to a log.
 
 ### Design
 - Record the answer and flip [ADR-0045](../architecture/adr/0045-mcp-bootstrap-and-admin-scopes.md) to `Accepted (M33 option N)`. The scope part (`configure`, `secrets`, `admin`) is implemented by P16.06 whatever the answer.
@@ -246,6 +249,7 @@ The plan uses these defaults; the owner may override any of them (record a chang
   - **Red today:** a tool error, no link.
 - **Docs:** `docs/mcp/server.md`, ADR-0043 (built note).
 - **Paths:** `backend/mia/mcp/elicit.py`, `backend/tests/unit/test_mcp_elicit.py`, `docs/mcp/server.md`
+- **As built (2026-12-21, M32 option 1):** links come from `page_origin` (P20.02). "Only on request" is the `new_link` argument of `connection_credential_link`; a link that ran out unused is replaced on the next call. The earlier link is found by its binding (`HumanLinkStore.latest`), since such a client sends no `requestState`. `need_human_confirm` keeps its CLI fallback. See [server](../mcp/server.md#asking-the-human).
 
 <a id="p1611"></a>
 ## P16.11 — A source credential is entered on a single-use MIA page (`connection_credential_link`).
@@ -313,24 +317,25 @@ The plan uses these defaults; the owner may override any of them (record a chang
 <a id="p1614"></a>
 ## P16.14 — A fresh install prints a short-lived setup token that reaches only the setup tools.
 
-**Goal:** An agent can connect to a fresh install with a printed one-time setup token; the token reaches only an allow-list of setup tools and dies when setup completes. **Depends on:** ⛓P16.03, ⛓P16.06, ⛓P16.13. **Critical path.**
+**Goal:** An agent can connect to a fresh install with a one-time setup token that `mia setup-token` prints; the token reaches only an allow-list of setup tools and dies when setup completes. **Depends on:** ⛓P16.03, ⛓P16.06, ⛓P16.13. **Critical path.**
 
 ### Design
-- **Printing:** `mia init` and the first writer start of an install without an admin password print `MIA setup token: mia_setup_<43 chars>` (stdout and, per the M33 option, the container log). `mia setup-token` prints a new one.
-- **Lifetime:** only the token's SHA-256 is stored. One live token at a time: printing a new one revokes the old one. It is valid until the first of: 60 minutes after it was printed (never extended by use), `setup.completed_at` set (`backend/mia/state/setup.py:35`), or a newer token printed. A restart while setup is open prints a new one.
+- **Printing (M33 option 2):** only `mia setup-token` prints `MIA setup token: mia_setup_<43 chars>`, on its own stdout. `mia init`, the first writer start, the banner ([P21.02](public-readiness-setup-tasks.md#p2102)) and every log line never contain it.
+- **Lifetime:** only the token's SHA-256 is stored. One live token at a time: printing a new one revokes the old one. It is valid until the first of: 60 minutes after it was printed (never extended by use), `setup.completed_at` set (`backend/mia/state/setup.py:35`), or a newer token printed. The one-live rule covers `mia setup-token` tokens only; helper setup tokens of [P21.03](public-readiness-setup-tasks.md#p2103) stand outside it.
 - **Verification:** `StateTokenVerifier` (`backend/mia/mcp/tokens.py:299-309`) admits it as `MiaAccessToken(token_id="setup", scopes=["configure", "secrets"], projects=None)` with a `bootstrap=True` flag.
   - Only the tools in `BOOTSTRAP_TOOLS` admit it, whatever their usual scope: `setup_status`, `setup_step`, `setup_admin_link`, `project_create`, `app_add`, `sources_catalog`, `connection_create`, `connection_credential_link`, `connection_test`, `connection_discover`, `bindings_set`, `mcp_token_create`. Every other tool answers a tool error; tools not built yet simply do not exist.
   - It never reaches `sql_query`, `sync_request`, any read of synced data, any action tool or any admin tool other than `mcp_token_create` (whose reveal page needs the human's panel session, P17.21).
 - `mia_setup_` joins the P16.12 secret shapes.
 - **Acceptance test (red before the change):** `backend/tests/unit/test_setup_bootstrap.py`, new `test_bootstrap_token_reaches_only_setup_and_dies_after_setup`.
-  - **Fixture:** `mia init` on a temp folder; capture stdout; a manual clock.
+  - **Fixture:** `mia init` on a temp folder (it prints no token), then `mia setup-token`, whose stdout gives the token; captured logs; a manual clock.
   - **Asserts:**
+    - `mia init` stdout and the captured logs hold no `mia_setup_` shape.
     - The printed token calls `setup_status` and `setup_step(mode=connect)`; `sql_query` and `projects_list` are refused.
     - After `mia setup-token`, the old token gets 401 and the new one works.
     - At +61 minutes the token gets 401.
     - After `setup_step(step=complete)` (preconditions met through the panel API) the token gets 401.
-  - **Red today:** `mia init` prints no token, and the verifier admits nothing before a token is created.
-- **Docs:** `docs/mcp/server.md`, `docs/operations/deployment.md` (treat logs as sensitive while setup is open), `docs/security/secrets.md`, `docs/mcp/panel-parity.md` (`mia init`, `mia setup-token` rows).
+  - **Red today:** `mia setup-token` does not exist, and the verifier admits nothing before a token is created.
+- **Docs:** `docs/mcp/server.md`, `docs/operations/deployment.md` (the log never holds a token), `docs/security/secrets.md`, `docs/mcp/panel-parity.md` (`mia init`, `mia setup-token` rows).
 - **Paths:** `backend/mia/cli.py`, `backend/mia/app.py`, `backend/mia/mcp/tokens.py`, `backend/mia/mcp/setup_tools.py`, `backend/mia/state/setup.py`, `backend/tests/unit/test_setup_bootstrap.py`, `docs/mcp/server.md`, `docs/operations/deployment.md`, `docs/security/secrets.md`, `docs/mcp/panel-parity.md`
 
 <a id="p1615"></a>
@@ -338,10 +343,12 @@ The plan uses these defaults; the owner may override any of them (record a chang
 
 **Goal:** The admin password, TOTP and the master-key backup are done by the human on one single-use MIA page that the agent opens; the first-come `POST /api/auth/setup` is closed. **Depends on:** ⛓P16.08, ⛓P16.09, ⛓P16.14. **Critical path.**
 
+**Built (2026-12-21):** the page sets the password itself (`POST /api/admin-setup/{link_id}`, public until the password exists) and signs the browser in; TOTP and the key backup then use the panel's own session routes, so contract B is unchanged. `POST /api/auth/setup` takes `code`: the `mia setup-token` token or a live link's ID. The link is bound to the live setup token's hash; helper setup tokens (P21.03) are not built yet, so only the `mia setup-token` token opens it today ([as built](../mcp/tools.md#setup_admin_link-as-built-p1615)).
+
 ### Design
 - **Tool `setup_admin_link()`**, bootstrap only: returns `need_url` for an `admin_setup` link (P16.08, 60 minutes) bound to the bootstrap principal. On retry it returns `pending`, `done` or `expired`.
-- **Page** (`backend/mia/panel_api/admin_setup_page.py`): the only page authenticated by its link and the live bootstrap token's principal, never by the link alone after the password exists. It sets the admin password (`AuthService.set_initial_password`), offers TOTP enrolment, and serves the master-key download and confirm. ADR-0034 contract B is unchanged: the first serve needs no re-authentication, a later one does (`backend/mia/panel_api/setup.py:282-319`). It then signs the browser in. Nothing it handles is returned to MCP.
-- **First-come closed:** `POST /api/auth/setup` (`backend/mia/panel_api/auth.py:242-257`) now requires the one-time code of a live `admin_setup` link or of the printed setup token. The panel wizard's step 2 asks for the printed token (M33). A loopback exception is not added: `_client` reads only the socket peer (`auth.py:115-116`), so a reverse proxy on the same host would look like loopback. `PUBLIC_ROUTES` keeps the route, and `panel:security` checks the new rule.
+- **Page** (`backend/mia/panel_api/admin_setup_page.py`): the only page authenticated by its link and a live setup-principal token (the `mia setup-token` token or a helper setup token of [P21.03](public-readiness-setup-tasks.md#p2103)), never by the link alone after the password exists. It sets the admin password (`AuthService.set_initial_password`), offers TOTP enrolment, and serves the master-key download and confirm. ADR-0034 contract B is unchanged: the first serve needs no re-authentication, a later one does (`backend/mia/panel_api/setup.py:282-319`). It then signs the browser in. Nothing it handles is returned to MCP.
+- **First-come closed:** `POST /api/auth/setup` (`backend/mia/panel_api/auth.py:242-257`) now requires the one-time code of a live `admin_setup` link or of a live `mia setup-token` token. The panel wizard's step 2 asks for the code `mia setup-token` printed (M33 option 2). Its links come from `page_origin` ([P20.02](public-readiness-setup-tasks.md#p2002)). A loopback exception is not added: `_client` reads only the socket peer (`auth.py:115-116`), so a reverse proxy on the same host would look like loopback. `PUBLIC_ROUTES` keeps the route, and `panel:security` checks the new rule.
 - **Acceptance test (red before the change):** `backend/tests/unit/test_setup_bootstrap.py`, new `test_admin_setup_page_sets_the_password_and_closes_first_come`.
   - **Asserts:**
     - Through the bootstrap token, `setup_admin_link` returns one URL; a TestClient browser sets the password and TOTP, downloads the key once and confirms it; the retry returns `done`.
@@ -801,7 +808,9 @@ The plan uses these defaults; the owner may override any of them (record a chang
 <a id="p1721"></a>
 ## P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).
 
-**Goal:** The agent can create a token whose value the human sees once on a MIA page, never in chat. **Depends on:** ⛓P16.08, ⛓P16.09, ⛓P16.14. **Critical path.**
+**Goal:** The agent can create a token whose value the human sees once on a MIA page, never in chat. **Depends on:** ⛓P16.08, ⛓P16.09, ⛓P16.14, ⛓P20.02. **Critical path.**
+
+**Built (2026-12-21):** the reveal link comes from `page_origin` ([P20.02](public-readiness-setup-tasks.md#p2002), [amendments](public-readiness-setup-tasks.md#released-amendments)); a client without URL elicitation gets the printed link of P16.10 (`new_link`). The vault seals the checked *request*, not a token: the token is created on the page with the scopes and projects the human kept, so a link nobody opens never leaves a live token behind ([as built](../mcp/tools.md#mcp_token_create-as-built-p1721)).
 
 ### Design
 - `mcp_token_create(name, scopes, projects?, tables?)`, scope `admin` (or bootstrap):
@@ -916,7 +925,9 @@ The plan uses these defaults; the owner may override any of them (record a chang
 <a id="p1727"></a>
 ## P17.27 — The human approves one action on a single-use review page (`actions_review_link`).
 
-**Goal:** As decided in M31, the agent can open a per-action review page. The human approves there after re-authentication, and MCP never approves or executes. **Depends on:** ⛓P16.01, ⛓P16.08, ⛓P16.09. **Critical path.**
+**Goal:** As decided in M31, the agent can open a per-action review page. The human approves there after re-authentication, and MCP never approves or executes. **Depends on:** ⛓P16.01, ⛓P16.08, ⛓P16.09, ⛓P20.02. **Critical path.**
+
+**Built (2026-12-21):** the review link comes from `page_origin` ([P20.02](public-readiness-setup-tasks.md#p2002), [amendments](public-readiness-setup-tasks.md#released-amendments)); a client without URL elicitation gets the printed link of P16.10 (`new_link`). `ApprovalService.approve` takes the link's `review_digest` (it refuses without `reauthenticated=True`); the page can also reject; a payload change is simulated in the scenario by dropping the payload trigger, since the stored payload is otherwise immutable ([as built](../mcp/tools.md#actions_review_link-as-built-p1727)).
 
 ### Design
 - `actions_review_link(project, action_id)`, scope `propose`. It creates a `review` link (P16.08) bound to the action ID, its payload digest and the principal, and returns `need_url`. On retry it returns only `approved_and_applied`, `rejected`, `failed` (redacted), `pending` or `expired`. It never returns an approval ID or signature.
@@ -1006,7 +1017,7 @@ The plan uses these defaults; the owner may override any of them (record a chang
 
 ### Design
 - `backend/tests/scenarios/test_scn_mcp_only_setup.py::test_scn_mcp_only_setup`, using `McpAgent` (URL and form modes on) and `HumanBrowser`:
-  1. `mia init` on a temp folder; read the printed bootstrap token.
+  1. `mia init` on a temp folder, then `mia setup-token`; read the bootstrap token from that command's stdout.
   2. Read `mia://guide/setup`, then `setup_status`.
   3. `setup_admin_link`: the browser sets the password, downloads and confirms the key backup.
   4. `setup_step(mode=connect)`, then `setup_step(first_project)`, then `app_add` with an App Store link.
@@ -1020,6 +1031,8 @@ The plan uses these defaults; the owner may override any of them (record a chang
   - **Red today:** the bootstrap token and the setup tools do not exist.
 - **Docs:** `docs/product/user-journeys.md` (J-01 agent-first path), `README.md` quick start (connect your agent first), `docs/development/verification.md` (scenario list).
 - **Paths:** `backend/tests/scenarios/test_scn_mcp_only_setup.py`, `docs/product/user-journeys.md`, `README.md`, `docs/development/verification.md`
+
+**Built (2026-12-21):** the app runs its scheduler; the writer's pulls get the fake RevenueCat API as their transport, and a socket guard proves no request leaves. Two fixes the scenario needed: the guide resources admit the setup token (P16.27: the instructions send it to `mia://guide/setup` first, and the guides hold no synced data), and `JobQueue.enqueue_manual` begins `IMMEDIATE` (it reads, then writes, and failed with "database is locked" when the scheduler committed in between; `backend/tests/unit/test_manual_enqueue_write_lock.py`). `HumanBrowser` handles the admin setup page and the reveal page, and `McpAgent.read_resource` reads a resource.
 
 <a id="p1733"></a>
 ## P17.33 — No planned parity row remains.

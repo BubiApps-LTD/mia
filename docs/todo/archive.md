@@ -552,3 +552,528 @@ P9 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live her
 infra/scripts/gate verify:batch
 infra/scripts/gate verify:smoke
 ```
+
+## P0, P10, P16, P17, P18, P19 closed tasks (moved 2026-12-21)
+
+P0 and P10 stay open in `TODO.md` for their manual-gated tasks and P16–P19 for their remaining tasks (released by the owner decisions of 2026-12-21); their closed tasks live here.
+
+### P0
+
+- [x] **P0.01 — blueprint-system setup.** Frozen English blueprint, docs tree, ADRs 0001–0024, TODO/RUNLOG, `infra/scripts/gate` with `docs:check`, `blueprint:check`, `invariants:check` (`lang:check` U-07, `ci:guard`, CI triggers D-16) and their tests.
+- [x] **P0.02 — Backend toolchain.** `backend/` per [stack](../development/stack.md): `uv`, Python 3.13, FastAPI app factory with `/healthz`, ruff, mypy strict, pytest + pytest-asyncio + hypothesis, import-linter; `verify.sh` runs them and they pass on the empty app.
+- [x] **P0.03 — Panel toolchain.** `panel/` with pnpm, React 19 + Vite + TypeScript strict + Tailwind + shadcn/ui + TanStack Router/Query, eslint, prettier, tsc, vitest, Playwright skeleton; `verify.sh` runs lint/typecheck/test and they pass.
+- [x] **P0.04 — SPDX headers and lang:check coverage.** `SPDX-License-Identifier: AGPL-3.0-only` on every source file, `spdx:check` in `invariants:check`; extend `lang:check` to panel UI strings. Prove each fails once on a deliberate violation.
+- [x] **P0.05 — Container skeleton.** Multi-stage Dockerfile and `deploy/compose.yaml` per [deployment](../operations/deployment.md) (127.0.0.1:8790, read-only root, tmpfs /tmp, user 10001, no-new-privileges, `mia_master_key` secret); `image:size` gate (< 400 MB); S-07 settings test.
+- [x] ⛓P0.05 **P0.06 — verify:smoke harness.** `infra/smoke/run.sh`: start the compose stack under a per-worktree project name, wait for health, run checks, always `docker compose down -v`. Grows each phase toward the [§19.1](../development/verification.md) flow.
+- [x] **P0.07 — metrics:guard (U-01).** Scan `warehouse/sql/**` and `warehouse/catalog/**` for forbidden column names and cross-column ratio expressions; `vendor_computed` exception only when flagged in the catalog. Prove FAIL on a planted `roas` column.
+- [x] **P0.08 — writes:guard skeleton (U-02, S-05).** import-linter contract: only `ApprovalService` may import the executor; test that the MCP tool list has no approve/execute tool. Prove both fail once.
+- [x] **P0.09 — Security gate suites.** `sandbox:test`, `secrets:test` (+ gitleaks), `egress:test`, `ssrf:test` as pytest suites wired into `gate` and `verify:batch`, each with a probe showing it runs and fails on a violation. Kritik yol.
+- [x] **P0.10 — Data and write gate suites.** `replacement:test`, `erasure:test`, `writes:recovery`, `mcp:budget`, `isolation:test`, `connector:contract`, `warehouse:rebuild`, `migrations:test` as wired pytest suites with a failing probe each.
+- [x] **P0.11 — Static gates.** `catalog:check`, `instructions:lint`, `deprecations:check` + `docs/deprecations.yaml`, `deps:check` (lock files, DuckDB version from the ADR, AGPL-compatible licenses). Prove each once.
+- [x] **P0.12 — CI workflow.** `.github/workflows/ci.yml`: `workflow_dispatch` + `workflow_call` only, `runs-on: [self-hosted, linux, mia-ci]`, concurrency `ci-${{ github.ref }}`, runs `verify:batch`, skips absent components; `invariants:check` PASS.
+- [x] **P0.14 — Demo identity seed.** Deterministic seed for 3 projects, iOS/Android apps, 4 ad networks, accounts and campaigns, plus the known-truths file format ([testing](../connectors/testing.md)). Input of P1.13.
+- [x] **P0.15 — SP-01 spike: writer, query worker, published generations.** DuckDB 2.0.0 load test (demo ×100): generation publish time and disk cost, READ_ONLY open, locked settings with Parquet reads, ingestion during worker OOM, `max_execution_time`. Result → ADR. Kritik yol.
+- [x] **P0.16 — SP-07 spike: as-of design.** Prototype table macros vs schema redirection vs DuckLake; correct results at < 2× query time. Result → ADR.
+- [x] **P0.17 — SP-08 spike: MCP SDK 2.x.** FastAPI mount, bearer hook, host validation, 2025-11-25 compatibility; connect Claude Code, Codex CLI and Gemini CLI locally (Cursor → MV row). Result → ADR.
+- [x] **P0.18 — Parallel K2 pytest.** `verify:batch` ran the backend suite on one core (~17 min). `pytest-xdist` dev dependency; K2 runs `pytest -n auto --dist loadfile` (`MIA_PYTEST_WORKERS`) without `tests/perf`, then `tests/perf` alone; hypothesis drops its deadline only under xdist. Same tests.
+
+### P10
+
+- [x] **P10.01 — OAuth 2.1 authorization server.** RFC 9728 metadata, 401 + `WWW-Authenticate`, PKCE, RFC 8707, RFC 9207 `iss`, consent = panel login; `oauth:test`. Kritik yol.
+- [x] ⛓P10.01 **P10.02 — Client registration.** CIMD through a restricted fetcher (S-11), pre-registration, optional DCR; `ssrf:test` covers CIMD and download URLs. Kritik yol.
+- [x] ⛓P10.02 **P10.03 — scn_oauth_remote_client.** A read-only token cannot reach write tools; full remote client flow on fixtures. Kritik yol.
+- [x] **P10.04 — Public access paths (S-09).** Compose `public` profile with Caddy, Cloudflare Tunnel and Tailscale Funnel guides; the panel refuses an HTTP public URL.
+- [x] **P10.05 — Backup and restore.** Generation-boundary backup (writer barrier, online `state.sqlite` backup, pinned lake manifest), daily local backups (keep 7), `mia backup` to a remote target, `mia restore` with integrity check and rebuild. Kritik yol.
+- [x] ⛓P10.05 **P10.06 — Upgrade path.** Version check (and the opt-in update check of `updates.check`, P2.09, through an egress allowlist, U-05), automatic pre-backup, migrations, background model rebuild, rollback instructions, `lake_format_version`; `scn_backup_restore_upgrade` (J-10) incl. destroyed volume and crashes between ingestion steps. Kritik yol.
+- [x] **P10.08 — A panel bearer whose secret starts with `at_` is verified as a panel token.** `backend/mia/oauth/server.py:625` sends every `mia_at_…` bearer only to the OAuth store, so about 1 in 262,144 panel tokens gets 401; fall back to the panel verifier on an unknown hash, with a forced `at_` secret regression test. Kritik yol. Source: P10 phase review (late review, P10-RX-5).
+
+### P16
+
+- [x] ⛓P15.05 **P16.04 — An agent can test a connection over MCP (`connection_test`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1604). Kritik yol.
+- [x] ⛓P15.03,P15.07,P16.04 **P16.05 — sync_status says why a connection stopped and when it is tested next.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1605). Kritik yol.
+- [x] **P16.06 — MCP scopes `configure`, `secrets` and `admin`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1606). Kritik yol.
+- [x] ⛓P16.06 **P16.07 — A call without the needed scope gets a step-up answer.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1607). Kritik yol.
+- [x] **P16.08 — Single-use human links live in state.sqlite.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1608). Kritik yol.
+- [x] ⛓P16.08 **P16.09 — Tools can ask the human through URL and form elicitation.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1609). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.09 **P16.11 — A source credential is entered on a single-use MIA page (`connection_credential_link`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1611). Kritik yol.
+- [x] **P16.12 — A secret pasted into a tool argument is refused and kept out of the audit.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1612). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P16.13 — Setup over MCP: `setup_status` and `setup_step`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1613). Kritik yol.
+- [x] ⛓P16.07 **P16.16 — Agent guide resources and setup prompts are generated from code.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1616). Kritik yol.
+- [x] ⛓P16.16,P15.15,P15.16,P15.11,P15.14 **P16.17 — Server instructions are short, generated and point to the guide.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1617). Kritik yol.
+- [x] ⛓P16.16 **P16.18 — The parity table becomes a machine gate (`mcp:parity`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1618). Kritik yol.
+- [x] ⛓P16.18 **P16.19 — Tool schemas in the docs are generated and checked byte for byte.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1619). Kritik yol.
+- [x] ⛓P16.09 **P16.20 — Scenario harness: an MCP agent with a test browser that completes MIA's pages.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1620).
+- [x] ⛓P15.02,P16.04,P16.20 **P16.21 — Scenario: an agent recovers an auth_error connection without the panel.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1621).
+- [x] ⛓P16.08,P16.09 **P16.22 — Irreversible CLI jobs are confirmed on a single-use MIA page (`need_human_confirm`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1622). Kritik yol.
+- [x] ⛓P16.08,P16.22 **P16.23 — `HumanLinkStore.sweep` runs on a schedule.** `backend/mia/state/human_links.py:221` `sweep()` had no caller, so expired links and their sealed vault records (U-08/S-01) piled up; added the in-process job and a test. Kaynak: P16 faz review.
+- [x] ⛓P16.13 **P16.24 — The generated site MCP tool reference lists `setup_status` and `setup_step`.** `backend/mia/sitegen.py:240` `_lists` lacked `setup=`; fixed, and `site:check` now compares with the live tool list. Kaynak: P16 faz review.
+- [x] ⛓P16.24 **P16.25 — `site:check` also catches a live MCP tool left out of the site generator.** `backend/mia/sitegen.py:555` compares `tool_names()` with `TOOLS`, not the running app: a tool from a new service missing in `_lists` and `TOOLS` is served but absent from the reference, and `site:check` passes; compare against the production-built app's tool list, with a test. Kaynak: P16 faz review.
+
+### P17
+
+- [x] ⛓P16.06,P16.09 **P17.01 — `human_step_link` opens the exact panel page for human-only steps.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1701). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.02 — Source catalog over MCP (`sources_catalog`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1702). Kritik yol.
+- [x] ⛓P16.05,P16.06 **P17.03 — Connections over MCP: `connections_list` and `connection_get`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1703). Kritik yol.
+- [x] ⛓P16.11,P16.20,P17.02 **P17.04 — The agent creates a connection; the human enters its key on the MIA page (`connection_create`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1704). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.05 — Connection and stream settings over MCP: `connection_update` and `stream_set`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1705). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.06 — Sync now and retry failed history over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1706). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.07 — Discover and bind connection parts over MCP: `connection_discover` and `bindings_set`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1707). Kritik yol.
+- [x] ⛓P16.11,P16.20 **P17.08 — OAuth sources sign in through the credential link, and the pending sign-in survives a restart.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1708). Kritik yol.
+- [x] ⛓P16.04,P16.09,P17.01 **P17.09 — Disconnect and write-key removal over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1709). Kritik yol.
+- [x] ⛓P16.11 **P17.10 — The write key is entered by the human on the credential page (D-13).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1710). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.11 — Projects over MCP: `project_create`, `project_update` and a fuller `project_overview`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1711). Kritik yol.
+- [x] ⛓P16.09,P17.01,P17.11 **P17.12 — Project deletion over MCP after a human confirm (`project_delete`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1712). Kritik yol.
+- [x] ⛓P17.11 **P17.13 — Apps over MCP: `app_add`, `app_update` and `app_remove`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1713). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.14 — Project repositories over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1714). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.15 — The repo read-deny list over MCP, tighten-only.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1715). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.16 — SKAN conversion value schemas over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1716). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.17 — Unassigned parts over MCP: `unassigned_list` and `unassigned_assign`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1717). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.18 — Settings over MCP: `settings_get` and `settings_set`, safe changes only.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1718). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.12 **P17.19 — Logs and the call audit over MCP: `logs_get` and `mcp_calls_list`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1719). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.20 — Agent token list and revoke, and the bundle, over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1720). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.22 — OAuth clients, grants and DCR over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1722). Kritik yol.
+- [x] ⛓P16.06 **P17.23 — An OAuth grant can be restricted to projects.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1723). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.24 — Guardrails over MCP, tighten-only: `guardrails_get` and `guardrails_set`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1724). Kritik yol.
+- [x] ⛓P16.06 **P17.25 — Proposal review detail, a cancel reason and manual-step dismissal over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1725). Kritik yol.
+- [x] ⛓P17.25 **P17.26 — Undo proposals and manual-step verification over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1726). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.28 — Installation report and backups over MCP: `system_doctor`, `backup_create` and `backups_list`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1728). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.22 **P17.29 — Warehouse rebuild and lake compaction over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1729). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.12,P16.22 **P17.30 — Erasure over MCP after a human confirm on the MIA page (`person_purge`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1730). Kritik yol.
+- [x] **P17.31 — Data screens and MCP give the same answers.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1731).
+- [x] **P17.34 — Known issue: Restore settles owed erasure ids without erasing their rows.** (backend/mia/lake/erasure.py ~700) Source: P17 review r3.
+- [x] **P17.35 — Known issue: A restart can settle an erasure with personal ids still in evidence.** (backend/mia/lake/erasure.py ~570) Source: P17 review r3.
+- [x] **P17.36 — Known issue: A pull can commit an owed id after restart recovery scanned for it.** (backend/mia/lake/erasure.py ~668) Source: P17 review r3.
+- [x] **P17.37 — Known issue: A backup can pair a new suppression list with stale erasure debt.** (backend/mia/backup.py ~318) Source: P17 review r3.
+- [x] **P17.38 — Known issue: Restart recovery can miss an older GA4 pull before the first counted publish.** (backend/mia/warehouse/publisher.py ~539) Source: P17 review r3.
+- [x] **P17.39 — Known issue: An already-suppressed id inside a JSON payload makes every retry of a pull fail.** (backend/mia/lake/writer.py) Source: P17 review r3.
+- [x] **P17.40 — Known issue: The final suppression check can block the service event loop.** (backend/mia/lake/suppression.py) Source: P17 review r3.
+- [x] **P17.41 — Known issue: A K1 lane killed with an empty result file can pass verification.** (infra/scripts/verify.sh) Source: P17 review r3.
+- [x] **P17.42 — Restart recovery scrubs saved evidence for every transitively linked id.** After a restart only ids hashed in pending.json are scanned whole, so a transitively linked alias C (pending holds B) survives in evidence like `https://example.test/users/alias-c/view` (backend/mia/lake/erasure.py ~626). Major. Source: P17 phase review.
+- [x] **P17.43 — A backup takes one consistent snapshot of pending.json and suppression.json even before erasure/ exists.** A backup started before erasure/ exists takes no lock and can copy a newer suppression list without the matching pending debt (backend/mia/lake/suppression.py ~360). Source: P17 phase review.
+
+### P18
+
+- [x] **P18.03 — Memory store: notes, proposals and append-only revisions in state.sqlite.** Spec: [P18](../product/project-memory-tasks.md#p1803). Kritik yol.
+- [x] ⛓P18.03 **P18.04 — Note kinds, slugs, links and templates.** Spec: [P18](../product/project-memory-tasks.md#p1804).
+- [x] ⛓P18.04 **P18.05 — Budgets refused at write time; `memory:budget` gate.** Spec: [P18](../product/project-memory-tasks.md#p1805).
+- [x] ⛓P18.05 **P18.06 — Content screening: secrets, personal data, instruction-like and hidden text.** Spec: [P18](../product/project-memory-tasks.md#p1806). Kritik yol.
+- [x] ⛓P18.05 **P18.08 — Runlog entries and rotation.** Spec: [P18](../product/project-memory-tasks.md#p1808).
+- [x] ⛓P18.05 **P18.09 — Staleness flags and near-duplicate refusal.** Spec: [P18](../product/project-memory-tasks.md#p1809).
+- [x] ⛓P18.08,P18.09 **P18.10 — Generated index and brief.** Spec: [P18](../product/project-memory-tasks.md#p1810).
+- [x] ⛓P18.10 **P18.11 — MCP read tools: memory_index, memory_read, memory_search, memory_history.** Spec: [P18](../product/project-memory-tasks.md#p1811). Kritik yol.
+- [x] ⛓P18.03 **P18.12 — The `memory` scope.** Spec: [P18](../product/project-memory-tasks.md#p1812). Kritik yol.
+- [x] ⛓P18.06,P18.10,P18.11,P18.12 **P18.13 — MCP write tools.** Spec: [P18](../product/project-memory-tasks.md#p1813). Kritik yol.
+- [x] ⛓P18.11 **P18.14 — The brief reaches the agent at conversation start.** Spec: [P18](../product/project-memory-tasks.md#p1814). Kritik yol.
+- [x] ⛓P18.13 **P18.15 — Isolation and project deletion cover memory.** Spec: [P18](../product/project-memory-tasks.md#p1815). Kritik yol.
+- [x] ⛓P18.13 **P18.16 — Panel API: the note operations on the same service.** Spec: [P18](../product/project-memory-tasks.md#p1816).
+
+### P19
+
+- [x] ⛓P18.16 **P19.01 — Memory tab: index and reader.** Spec: [P19](../product/project-memory-tasks.md#p1901).
+- [x] ⛓P19.01 **P19.02 — Note editor with live budget and conflict handling.** Spec: [P19](../product/project-memory-tasks.md#p1902).
+- [x] ⛓P19.01 **P19.03 — History, diff and revert.** Spec: [P19](../product/project-memory-tasks.md#p1903).
+- [x] ⛓P19.01 **P19.05 — Memory settings per project.** Spec: [P19](../product/project-memory-tasks.md#p1905).
+- [x] ⛓P18.16 **P19.06 — Export as an Obsidian vault.** Spec: [P19](../product/project-memory-tasks.md#p1906).
+- [x] ⛓P19.06 **P19.07 — Import Markdown or an Obsidian vault.** Spec: [P19](../product/project-memory-tasks.md#p1907).
+- [x] ⛓P19.07 **P19.09 — A valid topic named `readme` is dropped on re-import.** `importer.py:285`, [scenario](../product/project-memory-tasks.md#p1909-review). Kaynak: P19 faz review.
+- [x] ⛓P19.03 **P19.10 — Repository source links keep the repository and file path.** `memory-history.tsx:71`, [scenario](../product/project-memory-tasks.md#p1910-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.11 — Unreadable ZIP members are refused per file, not by failing the preview.** `importer.py:165`, [scenario](../product/project-memory-tasks.md#p1911-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.12 — An invalid unquoted verification date no longer aborts the import.** `importer.py:248`, [scenario](../product/project-memory-tasks.md#p1912-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](../product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](../product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.15 — Damaged bzip2 or LZMA zip members are refused per file.** `importer.py:175`, [scenario](../product/project-memory-tasks.md#p1915-review). Kaynak: P19 faz review.
+
+## P16, P17, P18, P19, P20 chain tasks closed (moved 2026-12-21)
+
+Closed by the public-readiness chain of 2026-12-21 and moved here for the TODO budget.
+
+### P16 chain
+
+- [x] ⏸M31 **P16.01 — Decision: human approval channel over MCP (U-02).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1601).
+- [x] ⏸M32 **P16.02 — Decision: printed-link fallback for clients without URL elicitation.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1602). [Amended](../product/public-readiness-setup-tasks.md#released-amendments).
+- [x] ⏸M33 **P16.03 — Decision: bootstrap setup token and the single-use admin setup page.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1603). [Amended](../product/public-readiness-setup-tasks.md#released-amendments).
+- [x] ⛓P16.02,P16.09,P20.02 **P16.10 — Clients without URL elicitation get a printed single-use link.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1610). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.03,P16.06,P16.13 **P16.14 — `mia setup-token` issues a short-lived setup token that reaches only the setup tools (never logged).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1614). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.08,P16.09,P16.14,P20.02 **P16.15 — The human sets the admin password, TOTP and key backup on a single-use setup page (`setup_admin_link`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1615). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+
+### P17 chain
+
+- [x] ⛓P16.08,P16.09,P16.14,P20.02 **P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1721). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.01,P16.08,P16.09,P20.02 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1727). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1732). [Amended](../product/public-readiness-setup-tasks.md#released-amendments).
+- [x] ⛓P16.18,P16.19,P17.01,P17.02,P17.03,P17.04,P17.05,P17.06,P17.07,P17.08,P17.09,P17.10,P17.11,P17.12,P17.13,P17.14,P17.15,P17.16,P17.17,P17.18,P17.19,P17.20,P17.21,P17.22,P17.23,P17.24,P17.25,P17.26,P17.27,P17.28,P17.29,P17.30,P17.31,P17.32 **P17.33 — No planned parity row remains.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1733).
+
+### P18 chain
+
+- [x] **P18.01 — Owner decision: how agent memory writes land.** Spec: [P18](../product/project-memory-tasks.md#p1801).
+- [x] **P18.02 — Owner decision: figures in memory (U-01).** Spec: [P18](../product/project-memory-tasks.md#p1802).
+- [x] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](../product/project-memory-tasks.md#p1807).
+- [x] **P18.19 — Markdown list numbering is not a metric value.** A note line `1. Revenue comes from RevenueCat.` is refused with `memory_figure` (backend/mia/memory/figures.py:119), although it holds no value. Source: P18 faz review.
+- [x] **P18.20 — The figure check validates the date and the source reference.** `as of 2026-02-30` and an empty `sql:` pass (backend/mia/memory/figures.py:133); require a real calendar date and a non-empty query id. Source: P18 faz review.
+- [x] **P18.21 — Inline code does not hide figures from the check.** A value written as inline code is removed before detection (backend/mia/memory/figures.py:118) and stored without a date or source. Source: P18 faz review.
+- [x] **P18.22 — Currency amounts outside the hardcoded list are checked.** `Paid 500 AED for the campaign.` passes because AED is not listed (backend/mia/memory/figures.py:126). Source: P18 faz review.
+
+### P19 chain
+
+- [x] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](../product/project-memory-tasks.md#p1904).
+- [x] ⛓P19.04,P18.14,P18.15 **P19.08 — End-to-end: an agent learns in one conversation and knows in the next.** Spec: [P19](../product/project-memory-tasks.md#p1908). Kritik yol.
+
+### P20 chain
+
+- [x] **P20.01 — The capture pipeline uses a fake RevenueCat and makes no real API call.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2001).
+- [x] **P20.02 — Credential and confirm links work on a loopback install.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2002). Kritik yol.
+- [x] ⛓P20.02 **P20.03 — `MIA_LOCAL_URL` and the container name `mia`.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2003). Kritik yol.
+- [x] ⛓P20.01,P20.02 **P20.04 — Token presets; the default preset can set MIA up.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2004). Kritik yol.
+- [x] ⛓P20.01 **P20.05 — The Data page becomes a three-pane explorer (J-19).** Spec: [P20](../product/public-readiness-setup-tasks.md#p2005).
+- [x] ⛓P20.01 **P20.06 — The demo window ends yesterday, `--end` pins it, and the range is shown.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2006). Kritik yol.
+- [x] **P20.07 — `complete_setup` needs an admin password.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2007). Kritik yol.
+
+## P19 phase-review leftovers closed (moved 2026-12-22)
+
+- [x] **P19.16 — Every runlog entry is screened itself, also when it rotates out in the same write (P19-R3-1).** Spec: [P19](../product/project-memory-tasks.md#p1916). Kritik yol.
+- [x] ⛓P19.16 **P19.17 — Approving a held edit keeps its verification date.** `backend/mia/memory/service.py:600`, [scenario](../product/project-memory-tasks.md#p1917-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.16 **P19.18 — An approved held write counts once against the agent's write rate.** `backend/mia/memory/service.py:619`, [scenario](../product/project-memory-tasks.md#p1918-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.16 **P19.19 — Edit and approve keeps `as_of` and `supersedes`.** `panel/src/projects/memory/memory-review.tsx:289`, [scenario](../product/project-memory-tasks.md#p1919-review). Kaynak: P19 faz review.
+- [x] ⛓P19.19 **P19.20 — The approval diff shows a change of `as_of` or `supersedes`.** `backend/mia/panel_api/memory.py:466`, [scenario](../product/project-memory-tasks.md#p1920-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.20 **P19.21 — Still true never verifies a revision the owner has not seen.** `panel/src/projects/memory/memory-review.tsx:528`, [scenario](../product/project-memory-tasks.md#p1921-review). Kaynak: P19 faz review.
+
+## P21 tasks closed before the root-cause task (moved 2026-12-22)
+
+- [x] **P21.01 — The master key lives in a key volume when no secret file is given.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2101). Kritik yol.
+- [x] ⛓P20.03,P21.03 **P21.02 — The first start prints a banner with the client lines and no secret.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2102). Kritik yol.
+- [x] ⛓P16.14 **P21.03 — `agent-header`: the client's helper gets a short-lived token without copying one (J-33).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2103). Kritik yol.
+- [x] ⛓P16.14,P20.06 **P21.04 — The setup principal reads the demo while the install holds only demo data.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2104). Kritik yol.
+- [x] ⛓P21.04 **P21.05 — Server instructions open with the setup paragraph; a `setup` prompt.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2105). Kritik yol.
+- [x] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2107).
+- [x] ⛓P21.03,P16.15,P20.04 **P21.08 — "Allow this agent": the local agent grant on the admin setup page and its revoke.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2108). Kritik yol.
+
+## P20 phase-review follow-ups closed (moved 2026-12-22)
+
+- [x] ⛓P20.05 **P20.10 — The schema tree says "first sync pending" for a connected source with no build yet.** `panel/src/data/data-page.tsx:243`: a connected RevenueCat with no table, no last pull and `in_generation` false shows "No source connected". Kaynak: P20 faz review.
+- [x] ⛓P20.05,P20.06 **P20.11 — The demo date range shows only under the demo project's scope.** `panel/src/data/data-page.tsx:909`: after demo data plus a real project, selecting the real project still shows the demo range in the Data header. Kaynak: P20 faz review.
+- [x] ⛓P20.05 **P20.12 — The preview says when its row limit hides data.** `backend/mia/panel_api/data.py:308`: since P20.08 the SQL limit hides row 51, so a table with 51 or more rows returns `truncated: false` and the panel shows only "50 rows." Kaynak: P20 faz review.
+- [x] ⛓P20.06 **P20.13 — A disconnected demo source keeps the Data header's date range.** `panel/src/data/data-page.tsx:119`: disconnect keeps bindings and rows but the connection summary derives `demo` from active status, so the retained demo rows lose their range. Kaynak: P20 faz review.
+- [x] ⛓P20.09 **P20.14 — The installer reads a quoted MIA_PORT after a space as compose does.** `deploy/install.sh:34`: `MIA_PORT= "8790" # note` makes compose publish 8790 but the installer keeps the quotes and aborts the upgrade. Kaynak: P20 faz review.
+- [x] ⛓P20.09 **P20.15 — The installer keeps an escaped apostrophe inside a multiline quoted .env value.** `deploy/install.sh:32`: `NOTE='it\'s a note` plus a `MIA_PORT=bogus` line is one value for compose but ends the quote for the installer, which aborts. Kaynak: P20 faz review.
+- [x] ⛓P20.09 **P20.16 — The installer tracks multiline values opened with a colon delimiter.** `deploy/install.sh:41`: `NOTE: 'a note` hides a following `MIA_PORT=` line from compose but not from the installer (abort, or a wrong printed port). Kaynak: P20 faz review.
+
+## P17 — MCP tools for every panel screen
+
+- **Durum:** DONE
+- **Bağımlılık:** P16
+- **Amaç:** Every panel route and wizard step has its MCP tool or a documented human-page exception; an agent goes from zero install to the first answer over MCP only ([specs](../product/mcp-panel-parity-tasks.md), [parity table](../mcp/panel-parity.md)).
+
+### Tasks
+- 4 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
+- 39 closed tasks moved to [docs/todo/archive.md](#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
+
+- [x] **P17.44 — The token reveal page shows the requested table access.** A read token limited to one table and an unrestricted read token look identical on the confirmation page (panel/src/reveal/reveal-page.tsx:165), although the response carries the table allowlist and user-level access flag. Source: P17 faz review.
+- [x] **P17.45 — The reveal page hides table access when Read data is unchecked.** With Read data removed and Sync kept, the confirmation still says "Every table" although the sync-only token has no read scope (panel/src/reveal/reveal-page.tsx:171). Kaynak: P17 faz review.
+### Kabul kriterleri
+- `mcp:parity` reports no `planned` row; every new tool is in docs/mcp/tools.md, the generated instructions and guide resources.
+- `scn_mcp_only_setup` passes with fake providers without calling the panel API directly.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
+
+## P18 — Project memory: store, budgets and agent access
+
+- **Durum:** DONE
+- **Bağımlılık:** P14, P16.06, P16.18 (the scopes and the `mcp:parity` gate that memory builds on; the setup tasks released on 2026-12-21 do not hold memory back)
+- **Amaç:** Every project keeps a small, curated, versioned Markdown memory (overview, product, ads, revenue, data notes, decisions, glossary, conventions, topics, runlog) that agents write from conversations and read at the start of the next one; limits are refused at write time ([specs](../product/project-memory-tasks.md), [research](../research/project-memory-2026-12/README.md), ADR-0050…0054). Every operation also exists in the panel (P16 parity).
+
+### Tasks
+- 3 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
+- 13 closed tasks moved to [docs/todo/archive.md](#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
+- 4 closed tasks (P18.19–P18.22) moved to [docs/todo/archive.md](#p18-chain) on 2026-12-22 for the TODO budget.
+- [x] **P18.23 — Bilinen sorun: bare-integer metrics in inline code bypass the figure check.** `Installs yesterday: `1200`` is stored without a date or source because the bare-digit ID substitution leaves no number (backend/mia/memory/figures.py:140; P18.21 refused it). Kaynak: P18 faz review (P18-R1-1).
+- [x] **P18.24 — Currency amounts with a trailing sign are checked.** `Paid 50,000₫ for the test.` passes without a date or source because the tokenizer drops the trailing sign (backend/mia/memory/figures.py:141). Kaynak: P18 faz review (P18-R0-2).
+- [x] **P18.25 — Ordered list numbers inside quoted bullets are not figures.** `- > 1. Revenue comes from RevenueCat.` is refused with `memory_figure` (backend/mia/memory/figures.py:87). Kaynak: P18 faz review (P18-R0-3).
+
+### Owner decisions
+| M40 | Decide how agent memory writes land ([P18.01](../product/project-memory-tasks.md#p1801)). Decided 2026-12-21: the recommended default, direct for new knowledge, review for owner-confirmed text | Write path | P18.01 | DONE (2026-12-21) |
+| M41 | Decide whether figures may be stored in memory ([P18.02](../product/project-memory-tasks.md#p1802)). Decided 2026-12-21: the recommended default, figures only with a date and a source | U-01 | P18.02 | DONE (2026-12-21) |
+
+### Kabul kriterleri
+- Every spec test was red before its code and is green; `memory:budget`, `isolation:test`, `secrets:test`, `mcp:conformance`, `mcp:budget` and `instructions:lint` are green.
+- No write path (MCP, panel API, import, system) can exceed a limit or store a vault value; notes are served escaped with provenance; `oauth:test` covers the `memory` scope.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate memory:budget
+```
+
+## P16–P21 leftover tasks closed (moved 2026-12-22)
+
+- [x] ⛓P16.10 **P16.26 — The printed-link fallback reports a link the client never received.** `backend/mia/mcp/elicit.py:171`: a URL-mode link a closed client never showed makes a later client without URL elicitation get `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
+- [x] ⛓P16.14 **P16.27 — The server directs bootstrap clients to guides they cannot read.** `backend/mia/mcp/instructions.md:5`: a `mia setup-token` caller is told to read `mia://guide/setup` and `mia://guide/tools`, but the scope check rejects bootstrap callers. Kaynak: P16 faz review.
+- [x] ⛓P16.10 **P16.28 — Live elicitation links created before revision 0040 still stall the printed-link fallback.** `backend/migrations/versions/0040_human_link_elicited.py:26`: a live link from revision 0039 gets elicited=0, so a client without URL mode gets `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
+- [x] **P19.22 — Approving an older held runlog entry screens its rotated text (major).** `backend/mia/memory/service.py:691`, [scenario](../product/project-memory-tasks.md#p1922-review). Kaynak: P19 faz review. Kritik yol.
+- [x] **P19.23 — Reopening the review queue keeps the reread requirement for Still true.** `panel/src/projects/memory/memory-review.tsx:537`, [scenario](../product/project-memory-tasks.md#p1923-review). Kaynak: P19 faz review.
+- [x] **P19.24 — The approval diff shows the verification a held update will apply.** `backend/mia/panel_api/memory.py:477`, [scenario](../product/project-memory-tasks.md#p1924-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P20.05 **P20.08 — The Data preview shows the statement it ran.** `panel/src/data/data-page.tsx:416`: the preview shows and opens `LIMIT 50` but the endpoint runs `LIMIT 51` to detect truncation, so J-19(a) fails. Kaynak: P20 faz review.
+- [x] ⛓P20.03 **P20.09 — The installer prints the port it published.** `deploy/install.sh:68`: with `MIA_PORT=8791` the success message and SSH tunnel command still say 8790. Kaynak: P20 faz review.
+- [x] **P21.09 — Compose keeps the file secret; the key volume is the `docker run` path (P21-R0-1, P21-FIX-1, P21-FIX-3).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2109). Kritik yol.
+- [x] ⛓P21.09 **P21.10 — The panel's key backup line works for every install path (P21-R0-6).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2110). Kaynak: P21 faz review.
+- [x] **P21.11 — The setup principal reads `portfolio` when every project is a demo project (P21-R1-1).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2111). Kaynak: P21 faz review. Kritik yol.
+- [x] ⛓P21.03,P21.04,P21.05,P21.08,P17.32,P21.09 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2106). Kritik yol.
+
+## P16 closed review tasks (moved 2026-12-23)
+
+- [x] ⛓P16.10 **P16.29 — A replacement printed link can hide a completed token reveal.** `backend/migrations/versions/0040_human_link_elicited.py:32`: a pending reveal link printed on revision 0039 is replaced after the upgrade, and the poll then reads only the newer unused link, so completing the original link leaves `pending` and a second completion makes a second active token. Kaynak: P16 faz review.
+- [x] ⛓P16.10 **P16.31 — Bilinen sorun: a pending poll can issue a fresh reveal link after the step completes.** `backend/mia/state/human_links.py:217`: two polls select the same unused elicited link, the first replacement is completed (the original expires with `used_at` null), and the second poll's `replace()` checks only `used_at`, so it returns a second live link and completing it issues a second token. Kaynak: P16 faz review.
+- [x] ⛓P16.10 **P16.32 — An older completion can be reported for a fresh link created in the same second.** `backend/mia/mcp/elicit.py:197`: `used_at` equals the fresh link's `created_at` at whole-second precision, so the poll returns done for the older reveal while the new page is pending. Kaynak: P16 faz review.
+
+## P20 — Public-readiness UX blockers
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P15
+- **Amaç:** Remove the blockers between a newcomer and a first answer that need no owner decision: a capture pipeline that calls no real API, credential and confirm links that work on a loopback install, the host port and the container name `mia`, token presets whose default can set MIA up, a Data page that fits two screens, a demo window that ends yesterday and an admin-password precondition on `complete` ([specs](../product/public-readiness-setup-tasks.md), [research](../research/public-readiness-2026-12/README.md), [decisions](../research/public-readiness-2026-12/decisions.md); owner-approved plan of 2026-12-21).
+
+### Tasks
+- 7 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
+- 7 closed tasks (P20.10–P20.16) moved to [docs/todo/archive.md](#p20-phase-review-follow-ups-closed-moved-2026-12-22) for the TODO budget.
+- [x] ⛓P20.09,P21.09 **P20.17 — The installer asks compose for the port and parses no `.env` (root cause of P20.14–P20.17).** Spec: [P20](../product/public-readiness-setup-tasks.md#p2017). Kaynak: P20 faz review.
+- [x] ⛓P20.17 **P20.18 — An empty exported `MIA_PORT` must fall through to the free-port search.** `deploy/install.sh:50`: `MIA_PORT= sh install.sh` with 8790 taken dies with "port 8790 (MIA_PORT) is taken" because the guard `[ -z "${MIA_PORT+x}" ]` treats set-but-empty as given; use `[ -z "${MIA_PORT:-}" ]`. Kaynak: P20 faz review.
+
+### Kabul kriterleri
+- No capture or test sends a request outside the machine; the capture tripwire was red once (RUNLOG) and both capture walks pass.
+- On the default loopback install an agent hands the human MIA's key page and confirm page; no human-page link is built from the public URL alone (static test).
+- A non-default host port appears in every link, client line, hint and setting; `docker exec mia …` works on a compose install.
+- A token made with the form's defaults can create a project and connect a source (scenario); revoking a token asks first.
+- The Data page is at most two screens at 1440×900 on every tab; J-19 (a)–(d) are closed.
+- A demo loaded today returns rows for the last 30 days; the window shows in the panel and in `setup_status`; `--end` pins it.
+- `complete` is refused without an admin password, and the agent keeps its access.
+- UX-audit blockers X-14, X-18, X-25 and majors X-15, X-16, X-26, X-38 are closed; every changed route, wizard step or CLI command has its parity row, tools row and instructions (`mcp:parity`). No business metric (U-01), no outbound call (U-05), no saved credential shown again (U-08).
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+cd panel && pnpm capture
+```
+
+## P21 — Agent-first setup
+
+- **Durum:** DONE
+- **Bağımlılık:** P20, P16
+- **Amaç:** A local install reaches a first demo answer with one `docker run` line, one client line and one sentence: the key in a volume, a first-start banner without a secret, the token-less `agent-header` helper, demo reads for the setup principal, a setup paragraph in the instructions, a measured time to the first answer and true install docs. The owner decisions of 2026-12-21 (M31 option 1, M32 option 1, M33 option 2 with the helper and demo-only reads) release P16.01–P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32 and P17.33, which stay where they are ([specs](../product/public-readiness-setup-tasks.md#p2101), [ADR-0058](../architecture/adr/0058-agent-header-helper-and-demo-reads-for-setup.md)).
+
+### Tasks
+- 7 closed tasks (P21.01–P21.05, P21.07, P21.08) moved to [docs/todo/archive.md](#p21-tasks-closed-before-the-root-cause-task-moved-2026-12-22) for the TODO budget.
+
+- [x] ⛓P21.09 **P21.12 — An apostrophe in the configured key path breaks the printed backup command.** `deploy/install.sh:119`: compose accepts `/home/operator/keys/owner's.key`, the installer puts it in single quotes unescaped, so the pasted command is a shell syntax error and makes no backup. Kaynak: P21 faz review.
+- [x] ⛓P21.09 **P21.13 — An exported CDPATH breaks installation into a relative MIA_DIR.** `deploy/install.sh:73`: from `/srv` with `MIA_DIR=mia` and `CDPATH=/srv`, `cd` prints `/srv/mia` and `pwd` prints it again, so MIA_DIR holds two lines and curl writes the Compose file to a path with a newline. Kaynak: P21 faz review.
+- [x] ⛓P21.13 **P21.14 — The CDPATH test must canonicalize its temp folder.** `infra/scripts/test_install_sh.py:423`: with `TMPDIR` behind a symlink the test expects the alias path while `/bin/sh` prints the physical path, so the exact stdout assertion fails; resolve the fixture path before building the expected value. Kaynak: P21 faz review.
+
+### Kabul kriterleri
+- The one-line `docker run` with two named volumes starts healthy without a hand-made key; the same line after `docker rm -f` reuses the key.
+- The first start prints the banner once with client lines and never a token (M33 option 2).
+- Claude Code and Codex reach MCP through `agent-header` without a copied token; an expired token answers 401 and the next helper run recovers; Codex's value type was verified against the installed CLI (or is reported NOT RUN, never PASS); the real-client check is a K4 row.
+- The setup principal reads the demo only while the install holds only demo data, and is refused once real data could exist (`isolation:test`).
+- The server instructions stay under 4,000 characters, their first 512 characters start setup, and `prompts/list` has `setup`.
+- `scn_time_to_first_answer` passes with 3 human actions on the demo path (stubbed load); the measured seconds of the real load in `verify:smoke` are recorded; the `tools/list` size is generated into the docs. Targets are stated as measured values only.
+- Install docs: pinned tag, hardened compose, throwaway demo, SSH-tunnel remote path and the trust-boundary paragraph.
+- The released tasks P16.01–P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32 and P17.33 are closed by their own specs with the owner's options.
+- No secret passes through the LLM (U-08, S-01), no approve tool in MCP (U-02), no telemetry (U-05), every new CLI command has its parity row (R-MCP).
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+infra/scripts/gate mcp:parity
+infra/scripts/gate secrets:test
+```
+
+## P22 — Demo story
+
+- **Durum:** IN_PROGRESS
+- **Bağımlılık:** P21
+- **Amaç:** The demo holds one planted main story and six secondary stories as seeded parameters with known truths (version 4): coined app names, trials and offerings, store releases and GA4 events, spend model v2 with weekly pulls, a local demo repository the planner skips, demo ad accounts on in-process fake platforms with the approval loop end to end, a memory seed, the story eval and the `mia demo` starter questions. MIA computes none of the story (U-01) ([specs](../product/public-readiness-demo-brand-tasks.md#p2201), [ADR-0059](../architecture/adr/0059-demo-story-rolling-window-local-repo-and-sandbox-platforms.md), [demo story](../research/public-readiness-2026-12/demo-story.md)).
+
+### Tasks
+- [x] **P22.01 — Coined names for the three demo apps.** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2201).
+- [x] ⛓P20.06,P22.01 **P22.02 — The recipe app's trial model, offerings and the refund story; truths version 4.** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2202).
+- [x] ⛓P22.02,P21.04 **P22.03 — Store releases for every demo app and GA4 `events_daily` for the recipe app.** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2203). Kritik yol.
+- [x] ⛓P22.02 **P22.04 — Spend model v2, portfolio calibration and weekly pulls in the last month.** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2204).
+- [x] ⛓P22.01,P22.03 **P22.05 — The demo repository as a local copy that the planner skips.** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2205). Kritik yol.
+- [x] ⛓P22.03 **P22.06 — Demo ad accounts on in-process fake platforms; the approval loop end to end.** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2206). Kritik yol.
+- [x] ⛓P22.02,P22.03,P22.04,P22.05,P22.06 **P22.07 — Memory seed and the story eval (S0 and S1–S6).** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2207).
+- [x] ⛓P20.06,P22.07 **P22.08 — `mia demo` output and the starter questions in `setup_status` and the panel.** Spec: [P22](../product/public-readiness-demo-brand-tasks.md#p2208). Kritik yol.
+
+### Kabul kriterleri
+- Every task's red-first test was red before its code and is green; `metrics:guard`, `warehouse:rebuild`, `replacement:test`, `egress:test` (zero outbound in demo mode), `writes:guard`, `writes:recovery`, `repo:test`, `isolation:test`, `mcp:conformance`, `mcp:parity` and `docs:check` are green.
+- The story eval passes S0 and S1–S6 on `--end 2026-09-30` within 60 s, asserting only on tool outputs against the truths version 4; no MIA code computes a rate, and `hist.app_builds.repo_commit` is NULL in every demo row (U-01, V-07).
+- On a fresh demo with the default window, a "last 30 days" question returns rows, `sync_status` shows no red source and no repository job, and the demo repository answers `repo_log`/`repo_read` without network.
+- The approval loop runs on the demo sandbox: refused while the master switch is off, applied after the human's re-authenticated approval, read back as applied; no real connection can reach a fake platform and no demo connection a real API.
+- The three demo apps carry the cleared coined names, with the search evidence in the research folder; budgets hold (`build_world()` ≤ 5 s, ≤ 450 pulls, ≤ 250,000 raw rows; repository ≤ 1 s and ≤ 300 KB; `mia demo` + `mia rebuild-warehouse` ≤ 60 s) and two runs are byte-identical.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+infra/scripts/gate writes:guard
+infra/scripts/gate writes:recovery
+infra/scripts/gate egress:test
+infra/scripts/gate repo:test
+infra/scripts/gate mcp:parity
+infra/scripts/gate perf:bench
+```
+
+## Closed tasks of P16, P19, P23, P24, P25 (moved 2026-12-23)
+
+- [x] **P19.25 — The Facts to check card shows the text it verifies; Still true confirms exactly the shown revision (root cause of P19.21, P19.23, P19.25, P19.27).** [Design](../product/project-memory-tasks.md#p1925-review). Kaynak: P19 faz review.
+- [x] **P19.26 — Edit and approve shows the dates the owner's own save will set, not the held update's.** `panel/src/projects/memory/memory-review.tsx:247`, [scenario](../product/project-memory-tasks.md#p1926-review). Kaynak: P19 faz review.
+- [x] **P19.28 — A failed refetch disables both review actions and shows the read error.** `panel/src/projects/memory/memory-review.tsx:574`: React Query keeps the loaded revision next to the refetch error, so Still true and Archive stay enabled and the error is hidden. Kaynak: P19 faz review.
+- [x] **P19.29 — Edit and approve shows today's dates on the day the owner saves.** `panel/src/projects/memory/memory-review.tsx:165`: a queue loaded before midnight UTC keeps yesterday's dates in the form, while the save stamps the server clock. Kaynak: P19 faz review.
+- [x] **P19.30 — Still true checks `base_created_at` before it validates the note's links.** `backend/mia/memory/service.py:436`: an obsolete link in a replaced note returns `memory_link` instead of `memory_conflict`. Kaynak: P19 faz review.
+- [x] ⛓P23.02 **P23.01 — Nameplate logo files from the owner's concept (J-01, J-02, J-03, J-38 re-read for the nameplate).** Spec: [P23](../product/public-readiness-demo-brand-tasks.md#p2301).
+- [x] **P23.02 — One token set across panel and site; violet removed.** Spec: [P23](../product/public-readiness-demo-brand-tasks.md#p2302).
+- [x] ⛓P23.02 **P23.03 — Source marks policy, `NOTICE`, trademark footnote and the one-flag fallback (J-10).** Spec: [P23](../product/public-readiness-demo-brand-tasks.md#p2303).
+- [x] ⛓P23.01,P23.03 **P23.04 — Brand guidelines page and the forbidden-name test.** Spec: [P23](../product/public-readiness-demo-brand-tasks.md#p2304).
+- [x] ⛓P23.01,P23.02,P20.01 **P24.01 — Shell: two themes, a freshness pill, the new nav and state headers.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2401). Kritik yol.
+- [x] ⛓P24.01 **P24.03 — Activity page and `activity_list` with export.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2403). Kritik yol.
+- [x] ⛓P24.01,P24.12,P19.04,P17.27,P22.06 **P24.04 — One Approvals inbox: ad proposals and held memory edits, every state, the reject sheet and the trail.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2404). Kritik yol.
+- [x] ⛓P24.01,P21.03,P21.08,P20.04,P17.21 **P24.06 — Agents & access: presets, expiry, last call, revoke with confirmation, hand-over prompt.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2406). Kritik yol.
+- [x] ⛓P24.01 **P24.09 — System & security page and its MCP counterpart.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2409). Kritik yol.
+- [x] **P24.12 — Reject reason codes: backend, migration and the agent's read.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2412). Kritik yol.
+- [x] ⛓P23.02,P23.04,P22.07 **P25.01 — Media manifest, `media:check` gate and recorder upgrades.** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2501).
+- [x] ⛓P25.01,P22.07,P22.08,P22.06,P21.03,P17.21,P20.06 **P25.02 — Recordings REC-0…REC-6 from real MCP sessions on pinned demo data (J-37).** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2502).
+- [x] ⛓P25.01,P25.02,P23.01,P23.03 **P25.03 — Hero: desktop and phone animated SVGs with a complete first frame, static siblings and the mark flag.** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2503).
+- [x] ⛓P25.02,P21.07,P22.07 **P25.05 — Linked pages: quick start, questions, memory, alternatives, security model, FAQ and the use-case page.** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2505).
+
+## Closed tasks of P16, P19, P23, P24, P25 (moved 2026-12-24)
+
+- [x] ⛓P16.10 **P16.33 — A reveal link's expiry check uses the clock read at the start of the call.** `backend/mia/state/human_links.py:224`: a call started at 10:14:59 whose INSERT waits on the SQLite write lock past 10:15:00 still replaces the expired link with a new one. Kaynak: P16 faz review.
+- [x] ⛓P16.10 **P16.34 — The first client sees `expired` for a token step completed on another link.** `backend/mia/mcp/admin_tools.py:1219`: `mcp_token_create` reads only the first client's link row, so after a second client's backup link completed the step and the first link closed, the first client's poll returns `expired` although the token exists. Kaynak: P16 faz review.
+- [x] **P19.31 — A failed midnight refetch leaves Edit and approve showing yesterday's dates with approval enabled.** `panel/src/api/queries.ts:263`: when the post-midnight proposals read and its retry return 503 the cached proposal stays, the read error is hidden and the next periodic read is a night away, so the owner can approve under the 22 December dates while the server stamps 23 December. Kaynak: P19 faz review.
+- [x] **P23.05 — The forbidden-name scan finds a dotted abbreviation before a file extension.** `infra/scripts/forbidden_names.py:47`: the pattern takes the extension's first letter into the match, so `X.Q.Z.md` is dropped by the boundary check and the abbreviation is never tried alone. Kaynak: P23 faz review.
+- [x] **P23.06 — Source marks that fill their box stay under the MIA mark in the panel.** `panel/src/sources/provider-mark.tsx:45`: in logos mode the TikTok Ads image fills the 40 px box (border included) and is larger than the 32 px sidebar MIA mark, against the P23.03 size rule. Kaynak: P23 faz review.
+- [x] **P23.07 — ECB and GitHub cards follow the source-marks flag on the site home page.** `site/src/content/docs/index.mdx:67`: both sources stay plain text under the grid in `logos` mode and are no text cards in `text` mode, and `site:check` builds its expected cards from the same grid, so it misses them. Kaynak: P23 faz review.
+- [x] ⛓P24.01,P24.03,P24.04,P24.09,P24.10,P22.08,P20.06,P24.17 **P24.02 — Home at `/`: needs you, freshness, agent activity, memory changes.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2402). Kritik yol.
+- [x] ⛓P24.01,P24.02,P24.04,P20.05,P24.17 **P24.05 — Project overview, Connections with run history, and Memory.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2405). Kritik yol.
+- [x] ⛓P24.01,P24.04,P16.10,P16.15,P17.27,P24.17 **P24.07 — Human pages work at 390 px with every state.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2407). Kritik yol.
+- [x] ⛓P24.01 **P24.17 — Pages load on demand; the budget measures the first load (KR46, KR47, KR48).** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2417).
+- [x] ⛓P24.01,P16.10,P17.27,P24.17 **P24.10 — Open key and review requests: the panel list and `human_requests_list`.** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2410). Kritik yol.
+- [x] ⛓P24.01,P16.15,P21.08,P24.17 **P24.11 — `/setup` keeps only the human steps (X-31).** Spec: [P24](../product/public-readiness-panel-readme-tasks.md#p2411). Kritik yol.
+- [x] **P24.13 — Bilinen sorun: a single-use review note can carry the panel password.** `backend/mia/actions/approval.py:328`: a valid word-based panel password pasted into the reject note passes the credential check (it is stored only as an Argon2id digest and matches no credential shape), lands in the audit trail, and an authorised read token gets it in clear text from `actions_get`. Kaynak: P24 faz review.
+- [x] **P24.14 — Activity paging repeats an entry after a session cleanup.** `backend/mia/manage/activity.py:603`: a page ending on the newest of two same-second entries, then an older panel session is cleaned up before the next page, shifts the `enumerate` ids down by one and the last entry of page one shows again on page two. Kaynak: P24 faz review.
+- [x] **P24.15 — Activity serves some stored secrets in old reject notes.** `backend/mia/manage/activity.py:737`: the vault scan added for new rejects is not applied to notes stored before it, so a vault refresh token pasted earlier (process redactor has no pattern for it) is returned by `activity_list`. Kaynak: P24 faz review.
+- [x] **P24.16 — `activity_list` JSONL export keeps a first line over the budget.** `backend/mia/mcp/admin_tools.py:617`: `_fit` keeps the first line without checking its size, so a pull event carrying 30 project names of 200 quote characters exceeds the token budget with `limit=1`. Kaynak: P24 faz review.
+- [x] ⛓P24.05 **P24.18 — Rows per run in the Connections run history.** The P24.05 spec lists a Rows column (time, stream, outcome, error kind, rows; mockup `05b`), but `jobs` (`backend/mia/state/schema.py:46-84`) stores no row count and a raw pull (`meta.pulls.row_count`) is not linked to the job that wrote it, so P24.05 shipped the run history without it. Add the source-reported row count of the pull a job wrote (a new `jobs` column in the next free Alembic revision, set by the runner from the pull it recorded; NULL for older jobs and non-pull kinds), return it in `recent_runs` of `connection_get` and `GET /api/connections/{id}`, and show it as Rows ("—" when unknown); a count of what the source returned, no computed value (U-01). Test: a pull job of 3 rows gives `rows: 3`, an old job gives `null`; the panel shows "—". Kaynak: P24.05 review (cut vs 05b). Kritik yol.
+- [x] ⛓P24.05 **P24.19 — The memory history «View diff» link opens the clicked revision.** `panel/src/projects/memory/memory-tab.tsx:413`: the link selects only the note and the history panel, so revision 2 of 3 opens revision 3's diff; pass the revision. Kaynak: KARAR faz review.
+- [x] ⛓P24.10 **P24.20 — A deleted action's review link leaves the open requests.** `backend/mia/manage/human_requests.py:108`: the outer join returns a NULL action status after a project delete and the filter counts the row as open while the Review page returns 404; leave such rows out. Kaynak: KARAR faz review.
+- [x] ⛓P24.02 **P24.21 — Home's Review link reaches a proposal past the first 50.** `panel/src/home/needs-you.ts:130`: with 51 proposals each waiting for approval, «1 more ad change» opens Approvals, whose one 50-proposal query has no next page; add paging or open the proposal. Kaynak: KARAR faz review.
+- [x] **P24.22 — Every time in the panel reads as UTC in one format from one helper, with local time on hover.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2422). Kaynak: panel hakem turu.
+- [x] ⛓P24.22 **P24.23 — Log lines, read-back and audit notes and provenance lines use the same time format.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2423). Kaynak: panel hakem turu.
+- [x] **P24.24 — Approvals: Pending lists only open changes and History only decided ones; counts match the banner; one state word; the off text is true.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2424). Kaynak: panel hakem turu.
+- [x] ⛓P24.24 **P24.25 — Approvals speaks one vocabulary: money with its currency, one set of state words, one name for the agent's text.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2425). Kaynak: panel hakem turu.
+- [x] ⛓P24.25 **P24.26 — Every ad change is named by its synced campaign; the suggestion page title and trail read in words.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2426). Kaynak: panel hakem turu. Kritik yol.
+- [x] ⛓P24.25,P24.26 **P24.27 — The reject sheet and the review outcome pages restate the change they decide on.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2427). Kaynak: panel hakem turu.
+- [x] ⛓P24.24,P24.25 **P24.28 — MIA keeps the value it read back for every field of a sent change; Approvals shows each field's live value and outcome.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2428). Kaynak: panel hakem turu. Kritik yol.
+- [x] ⛓P24.26 **P24.29 — The approval trail names when each table the agent read was last pulled.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2429). Kaynak: panel hakem turu. Kritik yol.
+- [x] **P24.30 — A project-only connection binds the parts its key reaches after a passed test; its page never contradicts itself.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2430). Kaynak: panel hakem turu. Kritik yol.
+- [x] ⛓P24.22,P24.30 **P24.31 — The connection page tells the last successful sync from the last attempt and shows open sync errors first.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2431). Kaynak: panel hakem turu.
+- [x] ⛓P24.31 **P24.32 — Demo connections read "Sample data, never syncs", with sync, history and key controls off.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2432). Kaynak: panel hakem turu.
+- [x] ⛓P24.22 **P24.33 — Home's Freshness card names each source's data-through date and last good sync; the Connections badge counts what its row names.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2433). Kaynak: panel hakem turu.
+- [x] **P24.34 — A summary or empty line appears only after every read it summarises has loaded.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2434). Kaynak: panel hakem turu.
+- [x] ⛓P24.34 **P24.35 — The shell says when the MIA server cannot be reached.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2435). Kaynak: panel hakem turu.
+- [x] **P24.36 — The setup stepper numbers the agent path and the by-hand path separately.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2436). Kaynak: panel hakem turu.
+- [x] **P24.37 — The expired reveal link, the Activity quote author and Home's theme at phone width.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2437). Kaynak: panel hakem turu.
+- [x] **P24.38 — Settings uses one term for two-factor sign-in and one place for sessions; Home gets a System line.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2438). Kaynak: panel hakem turu. Kritik yol.
+- [x] **P24.39 — The Backups page tells the real schedule and the next backup time and has Back up now.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2439). Kaynak: panel hakem turu. Kritik yol.
+- [x] ⛓P24.38 **P24.40 — The installation report carries its check time; the ports row leads with the panel's address.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2440). Kaynak: panel hakem turu. Kritik yol.
+- [x] ⛓P24.40 **P24.41 — System & security shows the outbound hosts per source; `settings_get` returns the same list.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2441). Kaynak: panel hakem turu. Kritik yol.
+- [x] **P24.42 — An access token can be created with an expiry from every create path.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2442). Kaynak: panel hakem turu. Kritik yol.
+- [x] **P24.43 — Guardrails, the source catalog and the demo agree on which ad platforms this version writes to.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2443). Kaynak: panel hakem turu. Kritik yol.
+- [x] ⛓P25.01,P25.02,P24.04,P24.05 **P25.04 — Section visuals from recordings and the scripted panel walk (J-35).** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2504).
+- [x] ⛓P25.02,P25.04 **P25.07 — Video (60–90 s) and a 15 s loop from real recordings and the panel.** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2507).
+- [x] ⛓P25.03,P25.05,P25.07 **P25.08 — Site landing, comparison page, `llms.txt` and the MCP registry file.** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2508).
+- [x] ⛓P25.05 **P25.11 — Quick start gives Cursor, Gemini CLI and VS Code a connection step.** `docs/quickstart.md:78` promises client configuration that `mia setup-token` does not print; add the per-client step or print it. Kaynak: P25 faz review.
+- [x] ⛓P25.03 **P25.12 — The hero shows J-06's `PR #212` finding.** `docs/assets/readme/hero.json:57` says only that trial starts fell; REC-1 has no PR #212, so re-record or add the finding to the recording. Kaynak: P25 faz review.
+- [x] ⛓P25.02 **P25.13 — REC-6's still phone frame shows the whole weekly table.** `infra/scripts/session_recording.py:340`: at 324 px with reduced motion the table is cut before Mossy Riddle's `Left`, Saffron Ladder's amount and the -$543.87 spend. Kaynak: P25 faz review.
+- [x] ⛓P25.02 **P25.14 — Demo check is bound to the container that served the session.** `infra/scripts/record_sessions.py:408`: `image_demo()` finds `mia` by name, so a second recording that replaces it between `run_turns()` and the check passes the old demo's answers; bind to the container id. Kaynak: P25 faz review.
+- [x] ⛓P25.08 **P25.15 — The landing page shows one demo question twice under «The same question».** `site/src/content/docs/index.mdx:79`: the hero record asks which Mossy Riddle campaigns lose installs, the 15 s loop shows why Saffron Ladder earns less; use the same question or reword the caption. Kaynak: KARAR faz review.
+
+## Closed tasks of P16, P19, P23, P24, P25 (moved 2026-12-25)
+
+- [x] ⛓P16.10 **P16.35 — `mcp_token_create` replaces a link that expired while the call waited for the write lock.** `backend/mia/mcp/admin_tools.py:1313`: the call passes `now=at` to `replace`, and `_now(now)` returns the given time unchanged, so a call started at 10:14:59 whose lock frees at 10:15:01 still returns a fresh usable link for the expired one. Kaynak: P16 faz review.
+- [x] **P19.32 — Approve my version stays enabled while the post-midnight queue read retries.** `panel/src/projects/memory/memory-review.tsx:99`: TanStack Query keeps the cached data and a success state during the retry after a 503, so the error stays hidden and the owner can approve under yesterday's dates while the server stamps today's. Kaynak: P19 faz review.
+- [x] **P23.08 — The forbidden-name scan matches a file name's stem, so no extension changes what it finds (root cause of P23.05 and P23.08).** `infra/scripts/forbidden_names.py:49`: the pattern runs over the whole file name, so the letter after the last dot joins the match (`.md` was special-cased in P23.05; `X.Q.Z.c` and `X.Q.Z.h` still pass). Split every path component into stem and extensions first and match dotted abbreviations on the stem and on the full name; test a table of stems against `.md`, `.c`, `.h`, `.tar.gz`, no extension and a dotfile, each red before the change where it passes today. Kaynak: P23 faz review.
+- [x] **P24.44 — A panel password pasted into a reject note is refused for sessions from before the upgrade.** `backend/mia/panel_api/security.py:130`: with no stored password length the check validates only the whole note and single words, so a multi-word password in an old session's reject note is saved and `actions_get` serves it; check every word window. Kaynak: P24 faz review.
+- [x] **P24.46 — The Approvals summary counts manual changes of proposals past the first page.** `panel/src/actions/actions-page.tsx:200`: with 51 open proposals each needing a manual change, the kind counters say `50+` but the top summary shows exactly 50; say `50+` or load the rest. Kaynak: P24 faz review.
+- [x] **P24.47 — Back up now follows the job it started, not the latest backup job.** `panel/src/settings/backups-section.tsx:152`: the panel polls the newest job, so a retry by an MCP client replaces the watched job and the panel's own failure is never shown; match on the job id from the POST answer. Kaynak: P24 faz review.
+- [x] **P24.48 — A read hit by a one-off network abort is retried; every failed read shows one error block with its time, Retry and a logs link.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2448). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.48 **P24.49 — A sent change says per field what is live now; 'Partially applied' only when a field reads back as applied; a guardrail refusal reads as blocked.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2449). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.49 **P24.50 — While ad account changes are off no Approve button is live, and the engine leaves the change waiting instead of failing it.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2450). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.50 **P24.51 — Re-authentication follows one rule and reads one way everywhere; with two-factor on, every confirm asks for the password and the code.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2451). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.49,P24.50,P24.51 **P24.52 — Approvals uses one verb pair (Reject, Approve), one label pair (Before, After) and titles that name the concrete action.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2452). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.52 **P24.53 — The approval trail and the evidence read in words: each table by its catalog title, the evidence as label, query and result.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2453). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.52 **P24.54 — Every proposal, dialog, review page and outcome of a demo ad connection says "Demo sandbox: nothing is sent to <platform>".** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2454). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.54 **P24.55 — Outbound calls, the ECB tile and the demo Meta and TikTok rows show their real state with its reason.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2455). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.48 **P24.56 — A connection with an open sync error says so in its header, and its failed run stays in Recent runs and in `connection_get`.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2456). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.56 **P24.57 — The data feed table never pairs "Not scheduled" with a schedule and states a feed's cap once.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2457). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.56 **P24.58 — A source card that needs sign-in has a Sign in button; that state has one name and one colour in the card, the pill and on Home.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2458). Kaynak: panel hakem turu 2.
+- [x] **P24.59 — Setup step 8 is "Agent access", and the local agent's access is always listed.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2459). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] ⛓P24.59 **P24.60 — New tokens default to 90 days, a never-expiring token says so, and Home's Needs you names unassigned items, failing sources and expiring tokens.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2460). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.59,P24.60 **P24.61 — System & security opens with what needs a check, lists access tokens and says only what MIA knows about backups, the key copy and ports.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2461). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.61,P24.55 **P24.62 — Every wildcard host in Outbound calls carries its reason; `settings_get` returns the same reasons.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2462). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] **P24.63 — Every token, command and config snippet sits in one copy box that wraps without clipping and never breaks inside a word or key.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2463). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.63,P24.59 **P24.64 — On a phone the setup step opens with a one-row step indicator; the focused heading shows no box; link actions are underlined.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2464). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.52 **P24.65 — Every single-use link page opens with one nameplate and "Back to the panel"; the reject sheet fills a phone screen; one Cancel style.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2465). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.65 **P24.66 — Activity shows a repeated quote once, the palette finds project tabs and settings pages, and source cards say "to set up".** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2466). Kaynak: panel hakem turu 2.
+- [x] ⛓P24.52 **P24.67 — Every status chip is a wash with a border, and in the dark theme solid brass fills only the primary action.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2467). Kaynak: panel hakem turu 2.
+- [x] **P24.68 — The Data explorer's table tree reads "All" first, breaks names only at underscores and keeps each sync time on one line.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2468). Kaynak: panel hakem turu 2.
+- [x] **P24.69 — A held memory edit shows a coloured diff and names its source in words; the Memory footer and reader line agree with the list.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2469). Kaynak: panel hakem turu 2. Kritik yol.
+- [x] **P24.70 — A tab clicked with the mouse shows only its underline; the Guardrails ceiling note sits on its own line.** Spec: [polish](../product/public-readiness-panel-polish-tasks.md#p2470). Kaynak: panel hakem turu 2.
+- [x] ⛓P21.06,P22.07,P23.01,P24.01,P24.02,P24.03,P24.04,P24.05,P24.06,P24.07,P24.08,P24.09,P25.02,P25.03,P25.04,P25.05,P20.07,P23.04,P25.07,P25.08 **P25.06 — README swap behind the truth gate (last README change of the round).** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2506).
+- [x] ⛓P25.06,P25.08 **P25.09 — Launch kit: description, topics, directory checklist and fact skeletons (nothing sent).** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2509).
+- [x] ⛓P25.11 **P25.16 — Bilinen sorun: the Connect tab never shows the VS Code `code --add-mcp` line.** `backend/mia/mcp/tokens.py:937`: the API returns `vscode` in `snippets`, but the Agents page Connect tab does not render it and the client picker has no VS Code, so the line the quick start promises cannot be copied after setup (scenario: finish setup in VS Code, setup token expires, create a permanent token on Agents). Kaynak: P25 faz review.
+- [x] ⛓P25.02 **P25.17 — A recording whose answer is a table without data rows still renders its reduced-motion figure.** `infra/scripts/session_recording.py:242`: `_still_table()` passes an empty body to `_grid()` and `max()` raises `ValueError`; fall back to the truncated text frame. Kaynak: P25 faz review.
+- [x] ⛓P25.02 **P25.18 — `record REC-3` works again after `instance`.** `infra/scripts/record_sessions.py:546`: a leftover `REC-3a.jsonl` makes the new container skip turn one, so the note proposal turn two approves does not exist; `instance` must clear or ignore the stale part file. Kaynak: P25 faz review.
+- [x] ⛓P25.03 **P25.19 — The hero and the loop say that Google Play revenue covers only events with an exchange rate.** `docs/assets/readme/hero.json:25`: REC-1's query leaves out events without a rate and the recording says so, but the hero shows only the pull date; add that limit to the hero and the 15 s video caption. Kaynak: P25 faz review.
+
+## Closed tasks of P23, P24, P25 (moved 2026-12-25)
+
+- [x] ⛓P23.08 **P23.09 — A one-letter uppercase extension (.C, .H, .R, .S) no longer hides a dotted forbidden acronym in a file name.** `infra/scripts/forbidden_names.py:172`: `_stems()` keeps a lone uppercase letter after the last dot as part of the name, so `X.Q.Z.C` gives no hit while `X.Q.Z.c` does; decide which uppercase one-letter suffixes count as extensions (or accept the over-match and change the `X.Q.Z.A` test) and add the red-first table rows. Kaynak: P23 faz review.
+- [x] **P24.71 — A panel password pasted into a reject note of a pre-upgrade session is still refused when the note carries a trailing comma.** `backend/mia/panel_api/security.py:158`: with no stored length and a multi-word password ending in `!`, a note like `<password>,` is checked as the comma text or as text without `!` and `,`, never as the password, so the reject is saved and `actions_get` serves it; add the end-trimmed variants that keep the `!`. Kaynak: P24 faz review.
+- [x] **P24.72 — The proposal page and the approve answer say 'Not confirmed' and 'Blocked' like the approval box.** `panel/src/actions/proposal-page.tsx:443`: with `outcome_kind` not_confirmed (budget already at the sent amount) the status chip and answer read the raw status 'Partially applied', and a guardrail block reads 'Apply failed'; use `outcome_kind` there. Kaynak: P24 faz review.
+- [x] **P24.73 — A reject note typed by a person that starts with `guardrail: ` is not classified as a guardrail decision.** `backend/mia/actions/proposals.py:219`: the classifier reads the text prefix without checking the event status or actor, so `actions_get` and `actions_list` return status=rejected with outcome_kind=guardrail for a manual reject the engine never stopped; classify only an engine-written event. Kaynak: P24 faz review.
+- [x] **P24.74 — A live check that read a field and found it unchanged shows 'Not read' for that field.** `panel/src/actions/inbox-detail.tsx:439`: the budget amount is unchanged and the campaign status changed, the server reads both but records only the changed one in the staleness event, so the panel prints 'Not read' for the budget; record the read fields or show unchanged. Kaynak: P24 faz review.
+- [x] **P24.75 — A review link form sent from a second tab after the change was applied in the first does not say 'Nothing was sent'.** `panel/src/review/review-page.tsx:160`: the 404 is read as 'expired' from the clock, although the first tab already sent the change to the ad account; tell a used link from an expired one. Kaynak: P24 faz review.
+- [x] **P24.76 — P24.08 has no panel K1 acceptance receipt.** `RUNLOG.md:32`: the recorded `infra/scripts/gate verify:task panel` passes `panel` as a backend pytest target and ends `file or directory not found: panel`; record a K1 run of the panel checks (lint, typecheck, test, budget) at the phase end. Kaynak: P24 faz review.
+- [x] **P24.77 — Bilinen sorun: the demo generator budget test no longer guards the 5 s completion limit.** `backend/tests/unit/test_demo_generator.py:539`: one run finished in 7.99 s with about 3.5 s of CPU and the test now compares CPU time (about 3.5 s) with the budget, so it passes; the generator is unchanged, so the 5 s wall-clock limit on a developer machine is untested; restore a wall-clock bound or move the limit to CPU time in the spec. Kaynak: P24 faz review.
+- [x] **P24.78 — An unreadable master key stops MIA with one line: file, owner, uid 10001, the chown command; no traceback.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2478). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.79 — Propose refusals name the next human page; human_step_link propose_access opens a token form with Suggest ad changes preselected.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2479). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.80 — Helper tokens are the local agent's sessions: one Agents entry with last call, Activity says Local agent, Home counts once.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2480). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.81 — Ports row ignores Docker's 127.0.0.11 DNS listener and all loopback listeners; still warns on host-reachable ones.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2481). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] **P24.82 — Demo connection page drops Sync/Test/Find/Assign and the 'Save a credential' line; Key reads Demo data; loads fast.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2482). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] **P24.83 — Sessions read headless Chrome as Chrome; Try asking on a demo install shows the demo's starter questions only.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2483). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] **P24.84 — Setup says 'keep a copy of your key file' for a supplied key; guide marks project/app/source steps agent-doable with their tools.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2484). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.85 — Built-in ECB pull waits for the first real source; demo install makes no outbound call and every screen says so.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2485). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.86 — MCP tools refuse unknown arguments by name; a missing or wrong argument names what the tool expects.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2486). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] ⛓P24.86 **P24.87 — actions_propose refuses params outside the action type's schema, naming them; nothing is recorded.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2487). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.88 — Approvals card and actions_get flag an entity MIA changed since the suggestion; Reject stops claiming a stale value.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2488). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] **P24.89 — Apple Ads fake and demo sandbox: a paused campaign reads servingStatus NOT_RUNNING, an enabled one RUNNING.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2489). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P24.85 **P24.90 — Home Freshness demo rows read 'Sample data through <demo window end>' instead of a dash.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2490). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] **P24.91 — catalog_describe and the Data explorer list and count the same caveats as the provenance line.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2491). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] ⛓P25.06 **P25.22 — A token lists only the tools its scopes can call; the docs state what a model is given.** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2522). Kritik yol.
+- [x] ⛓P25.06 **P25.23 — The README, the site and the source docs say which sources can be connected in this version.** Spec: [P25](../product/public-readiness-panel-readme-tasks.md#p2523).
+- [x] ⛓P25.23 **P25.24 — readme:truth holds sentence claims: exact page text plus the source fragment that backs it.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2524). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.24 **P25.25 — Step 1 builds and runs today with no key file or sudo; demo works today; release-only paths sit in one collapsed block.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2525). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] ⛓P25.24,P25.25 **P25.26 — Requirements say tested Linux, untested macOS/WSL2, measured build time; one credentials line; catalog lists all 7 real-account sources.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2526). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.24,P25.25 **P25.27 — Ad promise states its Docker condition; trust boundary names both fixes; engine's password rule; step 3 ad-change flow.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2527). Kaynak: temiz kurulum turu ve README hakemleri. Kritik yol.
+- [x] ⛓P25.24,P25.22 **P25.28 — Client lines say what was run (Claude Code, Codex) vs only generated (Cursor, Gemini, VS Code); growth lead's HTTPS path.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2528). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.24 **P25.29 — Alternatives rows name 2-3 products each with links, plus vendor-MCP and build-it-yourself lines; licence says why CLA.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2529). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.22 **P25.30 — Hero plays once over a complete frame, shows the repository as a lit CODE source, lines and pulses stay out of the nameplate.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2530). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.30 **P25.31 — Hero card adds Saffron's revenue row, 'kept about 60', the Play product-ID reason and REC-1's inferred-link caveat.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2531). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.31,P25.25 **P25.32 — Hero caption links REC-1 short session and REC-2 separately; README and use-case pages state the 2026-09-30 pin and its command.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2532). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] **P25.33 — Recording title bars name client and pinned demo end uncut; REC-4 image says demo sandbox, nothing sent to TikTok Ads.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2533). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.33,P25.32 **P25.34 — README recordings show final stills with a Watch link; phone/dark/reduced variants for hero and recordings; duplicate cards dropped.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2534). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] **P25.35 — Plate minimum 100 px with the mark below; 24 px favicon frame on the pixel grid; avatar on a 40 px grid; brand notes corrected.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2535). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P25.35 **P25.36 — Panel plate at 100 px or more, transparent paper plate on dark grounds, raster favicon and touch icon linked.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2536). Kaynak: temiz kurulum turu ve README hakemleri.
+- [x] ⛓P24.79,P25.27,P25.34 **P25.37 — README names the ad-change permission steps and drops 'three things' and the key backup a compose user never has.** Spec: [launch polish](../product/public-readiness-launch-polish-tasks.md#p2537). Kaynak: temiz kurulum turu ve README hakemleri.

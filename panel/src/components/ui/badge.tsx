@@ -11,14 +11,14 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
         secondary: "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
-        destructive:
-          "bg-destructive-solid text-destructive-solid-foreground [a&]:hover:bg-destructive-solid/90",
+        // P24.67 (ADR-0057): a failure is a wash with a border like every status; the solid red pair is
+        // the destructive button's alone (theme/controls.ts)
+        destructive: "border-destructive/40 bg-destructive-soft text-destructive",
         success: "border-success/40 bg-success-soft text-success",
         warning: "border-warning/40 bg-warning-soft text-warning",
         info: "border-info/40 bg-info-soft text-info",
-        muted: "bg-muted text-muted-foreground",
+        muted: "border-border bg-muted text-muted-foreground",
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
@@ -26,14 +26,14 @@ const badgeVariants = cva(
       },
     },
     defaultVariants: {
-      variant: "default",
+      variant: "muted",
     },
   },
 );
 
 function Badge({
   className,
-  variant = "default",
+  variant = "muted",
   asChild = false,
   ...props
 }: ComponentProps<"span"> & VariantProps<typeof badgeVariants> & { asChild?: boolean }) {

@@ -14,6 +14,7 @@ The full list of invariants and the gate that enforces each one: [docs/architect
 - **Code of Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **Security issues** never go into a public issue or pull request: [SECURITY.md](SECURITY.md).
 - **A larger change** (a new connector, a new MCP tool, a schema change) starts with an issue, so the design is agreed before the code.
+- **Plan and log:** agents and maintainers start with [AGENTS.md](AGENTS.md); the plan and status are in [TODO.md](TODO.md), the work log in [RUNLOG.md](RUNLOG.md), the documentation map in [docs/README.md](docs/README.md). Every gate runs through `infra/scripts/gate <command>` ([commands](docs/development/commands.md)).
 
 ## Development setup
 

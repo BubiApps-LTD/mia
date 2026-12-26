@@ -35,7 +35,7 @@ const client = createApiClient({
 
 describe("panel shell", () => {
   it("renders the home route inside the router and query providers", async () => {
-    const router = createAppRouter({ initialPath: "/" });
+    const router = createAppRouter({ initialPath: "/projects" });
     render(<App router={router} client={client} />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();

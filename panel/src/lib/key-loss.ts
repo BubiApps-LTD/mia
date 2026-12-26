@@ -12,17 +12,28 @@ export const KEY_LOSS_LINE =
 
 /** Where Docker Compose mounts its secrets inside the container (deploy/compose.yaml). */
 const COMPOSE_SECRETS_DIR = "/run/secrets/";
+/** The key volume `mia-keys` inside the container (P21.01); the host has no such path. */
+const KEY_VOLUME_DIR = "/keys/";
 
 /**
- * The Compose project name in deploy/compose.yaml (`name: mia`). The file sets no `container_name`, so
- * the container is `<project>-mia-1` and `docker exec mia` finds nothing; `docker compose -p <project>
- * exec` reaches the `mia` service from any directory (P13 review r1).
+ * The container name on every install path: deploy/compose.yaml fixes `container_name: mia` (P20.03) and
+ * the one-line `docker run` passes `--name mia`, so `docker exec mia` reaches the key on both, where a
+ * `docker compose -p mia exec` finds no service on the one-liner (P21.10). The page tells an owner who
+ * named the container differently to use that name.
  */
-export const COMPOSE_PROJECT = "mia";
+export const CONTAINER_NAME = "mia";
 
-/** True when the key file path is a Docker Compose secret, i.e. a path inside the container (P13.33). */
+/** True when the key file sits on the key volume at /keys inside the container (P21.01). */
+export function isKeyVolumePath(path: string): boolean {
+  return path.startsWith(KEY_VOLUME_DIR);
+}
+
+/**
+ * True when the key file path exists only inside the container: a Docker Compose secret (P13.33) or the
+ * key volume at /keys (P21.01).
+ */
 export function isContainerKeyPath(path: string): boolean {
-  return path.startsWith(COMPOSE_SECRETS_DIR);
+  return path.startsWith(COMPOSE_SECRETS_DIR) || path.startsWith(KEY_VOLUME_DIR);
 }
 
 /**
@@ -30,7 +41,7 @@ export function isContainerKeyPath(path: string): boolean {
  * path with characters a shell would split or expand is single-quoted. A Docker Compose secret path
  * (`/run/secrets/...`) exists only inside the container, while the host file sits next to the compose
  * file (or where `MIA_MASTER_KEY_FILE` points) and belongs to the container user (P13.33), so for it
- * the line reads the file through the Compose service over ssh instead of a `scp` of a path the host
+ * the line reads the file through the container (`docker exec mia cat`, P21.10) over ssh instead of a `scp` of a path the host
  * lacks. The key is written to a fresh temporary file next to the destination and moved over it only after
  * a successful read; a failed read removes only that temporary file and still fails, so an empty file
  * never passes for a backup and an existing (even read-only) backup is never deleted (P13 review r2).
@@ -45,7 +56,7 @@ export function copyKeyCommand(path: string): string {
       .pop() ?? "mia_master_key";
   if (isContainerKeyPath(path)) {
     const local = quote(`./${name}`);
-    const read = `docker compose -p ${COMPOSE_PROJECT} exec -T mia cat ${quote(path)}`;
+    const read = `docker exec ${CONTAINER_NAME} cat ${quote(path)}`;
     const temp = `mktemp ${quote(`./.${name}.XXXXXX`)}`;
     return `mia_tmp=$(${temp}) && ssh you@your-server ${quote(read)} > "$mia_tmp" && mv -f "$mia_tmp" ${local} || { rm -f "$mia_tmp"; false; }`;
   }

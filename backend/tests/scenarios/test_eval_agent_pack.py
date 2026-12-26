@@ -41,7 +41,7 @@ from mia.demo.identity import DemoIdentity, build_identity
 from mia.demo.truths import KnownTruths, loads_known_truths
 from mia.mcp.server import MCP_PATH
 from tests.eval.agent import QUESTIONS, Answer, FixedAgent, dump
-from tests.eval.evaluator import EXPECTED_STATUS, FxTable, evaluate
+from tests.eval.evaluator import FxTable, evaluate, expected_status
 
 TOKEN_HEADER = "token (shown once, only its hash is stored):"  # noqa: S105 - a CLI label
 
@@ -72,7 +72,7 @@ def _cli(*argv: str) -> str:
 def _seeded_fx() -> FxTable:
     """The ECB rates the generator seeded (the evaluator's own copy, not the warehouse's)."""
     rates: dict[tuple[date, str], Decimal] = {}
-    for pull in build_world().pulls:
+    for pull in build_world(end=date(2026, 9, 30)).pulls:
         if pull.meta.source == "ecb_fx":
             for row in pull.rows:
                 rates[(row["source_date"], row["quote"])] = row["rate"]
@@ -93,7 +93,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
     key.parent.mkdir()
     # the owner's path first, then the service over the ready data folder
     _cli("init", "--data-dir", str(folder), "--key-file", str(key))
-    _cli("demo", "--data-dir", str(folder))
+    _cli("demo", "--data-dir", str(folder), "--end", "2026-09-30")
     assert "generation published" in _cli("rebuild-warehouse", "--data-dir", str(folder))
     issued = _cli("mcp-token", "create", "--name", "eval-agent", "--data-dir", str(folder)).splitlines()
     token = issued[issued.index(TOKEN_HEADER) + 1].strip()
@@ -121,10 +121,10 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
 def test_fixed_agent_answers_q01_to_q08_and_the_evaluator_passes(run: Run) -> None:
     failures = evaluate(run.answers, run.truths, run.identity, run.fx)
     assert failures == [], "\n".join(failures) + "\n" + dump(next(iter(run.answers.values())))
-    for per_question in run.answers.values():
+    for project, per_question in run.answers.items():
         assert tuple(per_question) == QUESTIONS
         for q, answer in per_question.items():
-            assert answer.status == EXPECTED_STATUS[q]
+            assert answer.status == expected_status(q, project, run.truths)
             if answer.status != "unsupported":
                 assert answer.numbers
                 assert answer.provenance  # U-03: every supported answer cites what it read
@@ -266,3 +266,16 @@ def test_evaluator_checks_the_q08_attribution_figures(run: Run, name: str, tampe
             n[name] = 0
     failures = evaluate(answers, run.truths, run.identity, run.fx)
     assert any("Q-08" in f and name in f.replace(" ", "_") for f in failures), failures
+
+
+@pytest.mark.parametrize("name", ["ga4_users", "ga4_events", "trial_events"])
+def test_evaluator_checks_the_q06_funnel_counts(run: Run, name: str) -> None:
+    """P22.03: the recipe app's Q-06 is answered from GA4 and RevenueCat; a count off by one turns it red."""
+    from mia.demo.identity import STORY_PROJECT_ID
+
+    answers, answer = _broken(run, STORY_PROJECT_ID, "Q-06")
+    assert answer.status == "answered"
+    first = sorted(answer.numbers[name])[0]
+    answer.numbers[name][first] += 1
+    failures = evaluate(answers, run.truths, run.identity, run.fx)
+    assert any("Q-06" in f and name in f for f in failures), failures

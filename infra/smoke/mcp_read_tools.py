@@ -15,10 +15,11 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES
 from mia.mcp.read_tools import READ_TOOLS
 
 URL = os.environ.get("MIA_SMOKE_MCP_URL", "http://127.0.0.1:8790/mcp")
-PROJECT = "prj-puzzle-pals"
+PROJECT = ADS_PROJECT_ID
 TABLE = "core.ad_perf_campaign_country_daily"
 
 
@@ -39,7 +40,7 @@ async def run(token):
         plan = [
             ("mia_overview", {}),
             ("projects_list", {}),
-            ("project_resolve", {"text": "puzzle pals"}),
+            ("project_resolve", {"text": PROJECT_NAMES[0].lower()}),
             ("project_overview", {"project": PROJECT}),
             ("catalog_list", {}),
             ("catalog_describe", {"table": TABLE, "project": PROJECT}),

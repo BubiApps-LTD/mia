@@ -10,7 +10,11 @@ name: mia
 
 services:
   mia:
-    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:latest}
+    # `docker exec mia …` (mia reset-password, mia rotate-key) needs this fixed name (P20.03).
+    container_name: mia
+    # Pinned to [project].version of backend/pyproject.toml, never latest (P21.07; container:check). Until the
+    # first release `docker compose up -d --build --wait` builds this tag from the checkout.
+    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:0.0.0}
     build:
       context: ..
       dockerfile: Dockerfile
@@ -36,13 +40,19 @@ services:
         max-size: "10m"
         max-file: "5"
     ports:
-      - "127.0.0.1:8790:8790"
+      # MIA_PORT moves the host port; the container always listens on 8790. MIA_LOCAL_URL below follows it,
+      # so links, client lines and hints name the port you open (P20.03).
+      - "127.0.0.1:${MIA_PORT:-8790}:8790"
     environment:
+      MIA_LOCAL_URL: http://127.0.0.1:${MIA_PORT:-8790}
       # Reverse proxy addresses (IPs or CIDRs, comma-separated) whose X-Forwarded-For is honoured, e.g. the
       # Docker gateway in front of the host's proxy. Empty trusts no one (docs/operations/deployment.md).
       MIA_TRUSTED_PROXIES: ${MIA_TRUSTED_PROXIES:-}
     volumes:
       - mia-data:/data
+    # The compose key place is the file secret below (P21.09, ADR-0062); the key volume mia-keys is the
+    # one-line `docker run` path only. Without its key MIA never generates a new one over saved credentials
+    # (docs/security/secrets.md, docs/operations/upgrade-diagnostics.md).
     secrets:
       - mia_master_key
 

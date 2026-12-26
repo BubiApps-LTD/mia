@@ -11,54 +11,62 @@
    Every text pair meets WCAG 2.2 AA 4.5:1 and every control boundary and focus ring 3:1 in both
    themes (theme.test.tsx checks the tokens; e2e/contrast-rendered.spec.ts checks the drawn pixels
    at DPR 1, 1.25 and 2). Control boundaries are 2 px (theme/controls.ts) so they hold 3:1 at
-   fractional scales. src/theme/theme.ts sets <html data-theme> from the owner's choice. */
+   fractional scales. src/theme/theme.ts sets <html data-theme> from the owner's choice.
+   P23.02 (ADR-0057): the brand-bound tokens (ground, text, primary, ring, brand, status colours and their
+   washes, sidebar) are the oklch forms of docs/assets/brand/tokens.json: paper ground and ink primary in
+   light, ink ground and brass primary in dark, brass-text ring and brand in light; violet is retired.
+   infra/scripts/test_brand.py checks each against its token hex (dE76 <= 1). */
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
-  --background: oklch(0.968 0.007 247.9);
-  --foreground: oklch(0.208 0.04 265.8);
+  --background: oklch(0.97 0.007 97.4);
+  --foreground: oklch(0.183 0.031 263.4);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.208 0.04 265.8);
+  --card-foreground: oklch(0.183 0.031 263.4);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.208 0.04 265.8);
-  --primary: oklch(0.494 0.232 277.3);
-  --primary-foreground: oklch(1 0 0);
+  --popover-foreground: oklch(0.183 0.031 263.4);
+  --primary: oklch(0.183 0.031 263.4);
+  --primary-foreground: oklch(0.97 0.007 97.4);
+  /* P24.01 (J-13): the disabled primary button has its own pair, lower in contrast than the enabled
+     ink/brass fill and without hover, so it never reads as clickable in either theme. */
+  --primary-disabled: oklch(0.885 0.014 254);
+  --primary-disabled-foreground: oklch(0.505 0.033 261.4);
   --secondary: oklch(0.947 0.01 252.8);
   --secondary-foreground: oklch(0.208 0.04 265.8);
   --muted: oklch(0.947 0.01 252.8);
-  --muted-foreground: oklch(0.446 0.037 257.3);
+  --muted-foreground: oklch(0.505 0.033 261.4);
   --accent: oklch(0.947 0.01 252.8);
   --accent-foreground: oklch(0.208 0.04 265.8);
   /* The active segment of a segmented control sits one surface step above its muted track and carries
      a 2 px primary underline that holds 3:1 against the track (V-19, WCAG 1.4.11). */
   --segment-active: oklch(1 0 0);
   --border: oklch(0.823 0.021 254.9);
-  --input: oklch(0.554 0.041 257.4);
-  --ring: oklch(0.588 0.226 281.2);
-  --brand: oklch(0.588 0.226 281.2);
-  --destructive: oklch(0.535 0.203 27.6);
+  --input: oklch(0.505 0.033 261.4);
+  --ring: oklch(0.499 0.096 80.6);
+  --brand: oklch(0.499 0.096 80.6);
+  --destructive: oklch(0.473 0.161 24.4);
   --destructive-foreground: oklch(1 0 0);
-  --destructive-soft: oklch(0.956 0.019 21.6);
+  --destructive-soft: oklch(0.923 0.024 30.5);
   /* The filled destructive control (Disconnect, Delete; P13.28 R-17): a deep red with white text in
      both themes. The dark theme's `--destructive` is a light red for text on dark surfaces; as a
      button fill it read washed out, so the fill has its own pair. */
   --destructive-solid: oklch(0.535 0.203 27.6);
   --destructive-solid-foreground: oklch(1 0 0);
-  --success: oklch(0.527 0.137 150.1);
-  --success-soft: oklch(0.974 0.016 156.9);
-  --warning: oklch(0.52 0.13 52.7);
-  --warning-soft: oklch(0.967 0.026 82.4);
-  --info: oklch(0.514 0.187 260.7);
+  --success: oklch(0.475 0.096 149.6);
+  --success-soft: oklch(0.942 0.019 137.8);
+  --warning: oklch(0.52 0.162 38.8);
+  --warning-soft: oklch(0.932 0.027 53.2);
+  --info: oklch(0.395 0.078 260.3);
   --info-soft: oklch(0.953 0.019 260.2);
-  --overlay: oklch(0.208 0.04 265.8 / 50%);
-  --sidebar: oklch(0.208 0.04 265.8);
-  --sidebar-foreground: oklch(0.869 0.02 252.9);
-  --sidebar-primary: oklch(0.78 0.119 288.2);
-  --sidebar-primary-foreground: oklch(0.25 0.102 280.8);
-  --sidebar-accent: oklch(0.309 0.153 277.2);
-  --sidebar-accent-foreground: oklch(0.927 0.038 290.6);
-  --sidebar-border: oklch(0.359 0.046 260.9);
-  --sidebar-ring: oklch(0.78 0.119 288.2);
+  --overlay: oklch(0.183 0.031 263.4 / 50%);
+  --sidebar: oklch(0.183 0.031 263.4);
+  --sidebar-foreground: oklch(0.885 0.014 93);
+  --sidebar-primary: oklch(0.757 0.114 84.2);
+  --sidebar-primary-foreground: oklch(0.183 0.031 263.4);
+  --sidebar-accent: oklch(0.258 0.046 264);
+  --sidebar-accent-foreground: oklch(0.97 0.007 97.4);
+  --sidebar-border: oklch(0.328 0.053 265.9);
+  --sidebar-ring: oklch(0.757 0.114 84.2);
   /* Provider marks (P13.03, ADR-0035; V-27, P13.23): every mark on one theme-neutral white tile in
      both themes; monochrome marks in exactly black (never a tint), multi-colour marks unchanged. */
   --mark-ink: oklch(0 0 0);
@@ -69,44 +77,46 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --background: oklch(0.183 0.031 263.4);
-  --foreground: oklch(0.968 0.007 247.9);
-  --card: oklch(0.246 0.045 264.8);
-  --card-foreground: oklch(0.968 0.007 247.9);
+  --foreground: oklch(0.97 0.007 97.4);
+  --card: oklch(0.258 0.046 264);
+  --card-foreground: oklch(0.97 0.007 97.4);
   --popover: oklch(0.275 0.05 263.9);
-  --popover-foreground: oklch(0.968 0.007 247.9);
-  --primary: oklch(0.78 0.119 288.2);
-  --primary-foreground: oklch(0.25 0.102 280.8);
+  --popover-foreground: oklch(0.97 0.007 97.4);
+  --primary: oklch(0.757 0.114 84.2);
+  --primary-foreground: oklch(0.183 0.031 263.4);
+  --primary-disabled: oklch(0.328 0.053 265.9);
+  --primary-disabled-foreground: oklch(0.709 0.029 260.3);
   --secondary: oklch(0.279 0.037 260);
   --secondary-foreground: oklch(0.968 0.007 247.9);
   --muted: oklch(0.279 0.037 260);
-  --muted-foreground: oklch(0.756 0.034 258.4);
-  --accent: oklch(0.345 0.053 262.3);
+  --muted-foreground: oklch(0.709 0.029 260.3);
+  --accent: oklch(0.328 0.053 265.9);
   --accent-foreground: oklch(0.968 0.007 247.9);
-  --segment-active: oklch(0.345 0.053 262.3);
+  --segment-active: oklch(0.328 0.053 265.9);
   --border: oklch(0.404 0.05 261.9);
-  --input: oklch(0.711 0.035 256.8);
-  --ring: oklch(0.78 0.119 288.2);
-  --brand: oklch(0.588 0.226 281.2);
-  --destructive: oklch(0.756 0.137 20.8);
+  --input: oklch(0.624 0.031 261.4);
+  --ring: oklch(0.757 0.114 84.2);
+  --brand: oklch(0.757 0.114 84.2);
+  --destructive: oklch(0.705 0.162 22.1);
   --destructive-foreground: oklch(0.199 0.055 23.6);
-  --destructive-soft: oklch(0.233 0.041 15.6);
+  --destructive-soft: oklch(0.227 0.039 15.4);
   --destructive-solid: oklch(0.505 0.213 27.5);
   --destructive-solid-foreground: oklch(1 0 0);
-  --success: oklch(0.8 0.182 151.7);
-  --success-soft: oklch(0.259 0.042 160.5);
-  --warning: oklch(0.837 0.164 84.4);
-  --warning-soft: oklch(0.255 0.032 79.8);
-  --info: oklch(0.762 0.124 256);
+  --success: oklch(0.746 0.127 158.8);
+  --success-soft: oklch(0.24 0.033 160.8);
+  --warning: oklch(0.706 0.167 45.6);
+  --warning-soft: oklch(0.225 0.037 46.8);
+  --info: oklch(0.766 0.063 261.4);
   --info-soft: oklch(0.257 0.059 258);
   --overlay: oklch(0.13 0.03 265 / 70%);
-  --sidebar: oklch(0.145 0.021 263.2);
-  --sidebar-foreground: oklch(0.869 0.02 252.9);
-  --sidebar-primary: oklch(0.78 0.119 288.2);
-  --sidebar-primary-foreground: oklch(0.25 0.102 280.8);
-  --sidebar-accent: oklch(0.309 0.153 277.2);
-  --sidebar-accent-foreground: oklch(0.927 0.038 290.6);
-  --sidebar-border: oklch(0.359 0.046 260.9);
-  --sidebar-ring: oklch(0.78 0.119 288.2);
+  --sidebar: oklch(0.154 0.023 262.5);
+  --sidebar-foreground: oklch(0.885 0.014 93);
+  --sidebar-primary: oklch(0.757 0.114 84.2);
+  --sidebar-primary-foreground: oklch(0.183 0.031 263.4);
+  --sidebar-accent: oklch(0.258 0.046 264);
+  --sidebar-accent-foreground: oklch(0.97 0.007 97.4);
+  --sidebar-border: oklch(0.328 0.053 265.9);
+  --sidebar-ring: oklch(0.757 0.114 84.2);
   --mark-ink: oklch(0 0 0);
   --mark-tile: oklch(1 0 0);
 }
@@ -120,6 +130,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-disabled: var(--primary-disabled);
+  --color-primary-disabled-foreground: var(--primary-disabled-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);

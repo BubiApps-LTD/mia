@@ -50,7 +50,8 @@ def test_summary_check_catches_a_checked_task_in_the_leading_open_list():
 
 # Rows with a missing cell stay (append-only) only by name and only while a correction row for them exists
 # P15.28: b517f119 left out the Risk/blocker cell, so the Handoff `P15.29` sits under Risk/blocker
-SHORT_RUNLOG_ROWS = {('P15.28', '2026-12-13T02:16Z')}
+# P19, P16: the phase records 8a4f38f7 (P19) and 142aae4f (P16) of 2026-12-24 left out the Handoff cell
+SHORT_RUNLOG_ROWS = {('P15.28', '2026-12-13T02:16Z'), ('P19', '2026-12-24T06:20Z'), ('P16', '2026-12-24T06:29Z')}
 
 
 def runlog_row_problems(runlog, short=SHORT_RUNLOG_ROWS):
@@ -60,7 +61,7 @@ def runlog_row_problems(runlog, short=SHORT_RUNLOG_ROWS):
     for n, line in enumerate(runlog.splitlines(), 1):
         if not line.startswith('|') or line.startswith('|---'):
             continue
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        cells = [c.strip() for c in re.split(r'(?<!\\)\|', line.strip().strip('|'))]  # `\|` stays in its cell
         if width is None:
             width = len(cells)
             continue
@@ -82,6 +83,14 @@ def test_runlog_row_check_catches_a_truncated_row():
               '| t | P1.01 | K1 PASS | a.py | Next: P1.02 |\n| t | P1.02 | K1 PASS |\n| t | P1.03 | K1 PASS | b.py |  |\n')
     assert runlog_row_problems(runlog) == ['line 4: 3 cells, header has 5', 'line 5: empty Handoff cell'], \
         runlog_row_problems(runlog)
+
+
+def test_runlog_row_check_keeps_an_escaped_pipe_inside_its_cell():
+    # P24.63 regression: the row's summary wrote a literal pipe as `\\|` (a GFM escape, one cell when rendered)
+    # and the check split it into 10 cells
+    runlog = ('| UTC | Task | Summary | Handoff |\n|---|---|---|---|\n'
+              '| t | P1.01 | after / , ; \\| (wbr) | P1.02 |\n| t | P1.02 | a | b | P1.03 |\n')
+    assert runlog_row_problems(runlog) == ['line 4: 5 cells, header has 4'], runlog_row_problems(runlog)
 
 
 def test_runlog_row_check_exempts_only_a_named_short_row():
@@ -271,7 +280,15 @@ CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03
                          ('P14.05', '2026-12-07T19:20Z'), ('P14.06', '2026-12-07T20:10Z'),
                          ('P14.10', '2026-12-07T21:30Z'), ('P16.09', '2026-12-10T08:40Z'),
                          ('P16.16', '2026-12-10T10:05Z'),
-                         ('P17.16', '2026-12-10T21:30Z'), ('P17.19', '2026-12-10T23:59Z')}
+                         ('P17.16', '2026-12-10T21:30Z'), ('P17.19', '2026-12-10T23:59Z'),
+                         ('PLAN', '2026-12-21T12:00Z'),
+                         # P24 review r1: the P24.03 correction row said 01:25Z, its commit 6b5e9600 is 01:16:10Z
+                         ('P24.03', '2026-12-23T01:25Z'),
+                         # P24 review r1 (K2 r0): the P24.29 correction row said 09:00Z, its commit 6fd8faa3 is
+                         # 2026-12-23T21:46:54Z; the P24.41 review row said 01:05Z, its commit 1bfb9074 is 00:51:07Z
+                         ('P24.29', '2026-12-24T09:00Z'), ('P24.41', '2026-12-24T01:05Z'),
+                         # P24 review r1 (K2 r0 rerun): the P24.67 correction row said 17:05Z, its commit is 16:59Z
+                         ('P24.67', '2026-12-24T17:05Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
@@ -431,17 +448,43 @@ def test_every_exempted_runlog_row_has_a_correction_row():
 
 # Commits after 96b40f17 (P18.13, 2026-12-12T00:14:12Z) may only append RUNLOG rows (rotation moves rows verbatim)
 RUNLOG_APPEND_RATCHET = 1797034452
-# Rows rewritten in place stay only by name and only while a correction row for them exists
+# Rows rewritten in place stay only by name, only for the one commit that rewrote them (P16 review r1: a name
+# alone let any later commit rewrite the row again unseen) and only while a correction row for them exists
 # P18.14: b4a099c7 shortened the row f4b0f52a added instead of appending a correction row
 # P19.05: fc6be528 shortened the row c31d2b0e added to the line budget (P19 review r1)
 # P17.41: 68633ba8 reworded the row 2d23d360 added (its `PASS|FAIL` text split it into 10 cells)
-REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'), ('P19.05', '2026-12-12T05:10Z'),
-                         ('P17.41', '2026-12-12T20:45Z')}
+# P16.10: 4158a06f (P16.14) shortened the row 5b41e19f added to the line budget instead of appending
+# P18.19: e4e21532 changed the test count of the row e6e8309d added (39 to 33) instead of appending
+# P21.07: 00cddc92 shortened the row 4d6372e1 added to the line budget instead of appending
+# P22.05: 6ad722a6 (P22.06 review) shortened the row 1d8cc452 added (2,418 bytes) to the line budget
+# P23.03: e7206ac9 (P23.04) shortened the row 15a998bb added (2,486 bytes) to the line budget
+# P24.01: 12607d12 (P24.12 review) shortened the row 873d0197 added (2,091 bytes) to the line budget
+# P24: a39d57ec (P24 phase record) replaced a stray " | " cell break of the PHASE row 6932f56e added with "; "
+# P24.63: 17ee8da4 (P24.64) shortened the row 1bb19f68 added (2,295 bytes) to the line budget instead of appending
+# P24.79: 30a227ab (P24.80) shortened the row c10f9cdc added (2,502 bytes) and 93b8b80b put it back; a tuple
+# names each commit forgiven for one row
+# P24.80: 93b8b80b removed the second copy of the row e886157b added twice
+# P25.25: b4e30ec1 shortened the row 5c2b329a added (over 2,000 bytes) to the line budget instead of appending
+# P24.94: 5f9991a8 shortened the row b2f47277 added to the line budget; 1537c6db archived the full row
+REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
+                         ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f',
+                         ('P18.19', '2026-12-21T21:38Z'): 'e4e21532',
+                         ('P21.07', '2026-12-21T23:42Z'): '00cddc92',
+                         ('P22.05', '2026-12-22T15:47Z'): '6ad722a6',
+                         ('P23.03', '2026-12-22T22:01Z'): 'e7206ac9',
+                         ('P24.01', '2026-12-22T23:56Z'): '12607d12',
+                         ('P24', '2026-12-24T03:44Z'): 'a39d57ec',
+                         ('P24.63', '2026-12-24T13:29Z'): '17ee8da4',
+                         ('P24.79', '2026-12-25T00:11Z'): ('30a227ab', '93b8b80b'),
+                         ('P24.80', '2026-12-25T00:25Z'): '93b8b80b',
+                         ('P25.25', '2026-12-25T07:29Z'): 'b4e30ec1',
+                         ('P24.94', '2026-12-25T17:15Z'): '5f9991a8'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
     """RUNLOG data rows a commit removed or changed (``git log -p -U0`` over RUNLOG.md and docs/run-log/) that
-    the same commit did not add back verbatim (rotation), except the named rewritten rows."""
+    the same commit did not add back verbatim (rotation), except a named rewritten row in the commit named
+    for it."""
     problems, commits, current = [], [], None
     for line in log_patch.splitlines():
         m = re.match(r'^commit ([0-9a-f]{7,40}) (\d+)$', line)
@@ -459,7 +502,8 @@ def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWR
             cells = [x.strip() for x in row.strip().strip('|').split('|')]
             if row in c['added'] or len(cells) < 3 or not re.match(r'\d{4}-\d{2}-\d{2}T', cells[0]):
                 continue
-            if (cells[2], cells[0]) not in rewritten:
+            forgiven = rewritten.get((cells[2], cells[0]))
+            if forgiven is None or not c['sha'].startswith(forgiven):
                 problems.append(f'{c["sha"][:8]} rewrote the {cells[2]} row stamped {cells[0]}')
     return problems
 
@@ -485,10 +529,34 @@ def test_runlog_rewrite_check_catches_an_edited_row_and_skips_rotation():
              'commit bbbbbbb 1797036700\n'
              '-| 2026-12-01T10:00Z | s | P17.01 | DONE | x |\n+| 2026-12-01T10:00Z | s | P17.01 | DONE | x |\n'
              'commit ccccccc 1797036800\n+| 2026-12-12T01:00Z | s | P18.15 | DONE | y |\n')
-    assert runlog_rows_rewritten(patch, rewritten=set()) == ['aaaaaaa rewrote the P18.14 row stamped 2026-12-12T00:49Z'], \
-        runlog_rows_rewritten(patch, rewritten=set())
-    assert runlog_rows_rewritten(patch, rewritten={('P18.14', '2026-12-12T00:49Z')}) == []
-    assert runlog_rows_rewritten(patch, since=1797036604, rewritten=set()) == []
+    assert runlog_rows_rewritten(patch, rewritten={}) == ['aaaaaaa rewrote the P18.14 row stamped 2026-12-12T00:49Z'], \
+        runlog_rows_rewritten(patch, rewritten={})
+    assert runlog_rows_rewritten(patch, rewritten={('P18.14', '2026-12-12T00:49Z'): 'aaaaaaa'}) == []
+    assert runlog_rows_rewritten(patch, since=1797036604, rewritten={}) == []
+
+
+def test_a_rewrite_exemption_covers_only_the_named_commit():
+    # P16 review r1 (P16.14-C1): 4158a06f shortened the P16.10 row and was exempted by the row's name alone, so
+    # any later commit could rewrite that row again unseen; an exemption names the one commit it forgives
+    patch = ('commit 4158a06f6b7728494e08d733359d04914bc0f08d 1797859903\n'
+             '-| 2026-12-21T12:20Z | s | P16.10 | DONE | long |\n+| 2026-12-21T12:20Z | s | P16.10 | DONE | short |\n'
+             'commit dddddddd 1797860000\n'
+             '-| 2026-12-21T12:20Z | s | P16.10 | DONE | short |\n+| 2026-12-21T12:20Z | s | P16.10 | DONE | shorter |\n')
+    assert runlog_rows_rewritten(patch) == ['dddddddd rewrote the P16.10 row stamped 2026-12-21T12:20Z'], \
+        runlog_rows_rewritten(patch)
+
+
+def test_a_rewrite_exemption_may_name_several_commits_and_no_other():
+    # P24.80 review regression: 30a227ab shortened the P24.79 row and 93b8b80b put it back; both are named
+    patch = ('commit 30a227ab 1798158600\n'
+             '-| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n+| 2026-12-25T00:11Z | s | P24.79 | DONE | short |\n'
+             'commit 93b8b80b 1798158700\n'
+             '-| 2026-12-25T00:11Z | s | P24.79 | DONE | short |\n+| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n'
+             'commit eeeeeeee 1798158800\n'
+             '-| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n')
+    rewritten = {('P24.79', '2026-12-25T00:11Z'): ('30a227ab', '93b8b80b')}
+    assert runlog_rows_rewritten(patch, rewritten=rewritten) == [
+        'eeeeeeee rewrote the P24.79 row stamped 2026-12-25T00:11Z'], runlog_rows_rewritten(patch, rewritten=rewritten)
 
 
 def test_exempted_row_check_survives_runlog_rotation():
@@ -521,6 +589,107 @@ def test_recording_runlog_row_is_not_stamped_before_the_session():
     assert stamp, 'no RUNLOG row for P12.13'
     assert stamp[:16] >= session, f'RUNLOG P12.13 row {stamp} is earlier than the recorded session {session}Z'
     json.loads(transcript)
+
+
+def checked_without_smoke_measurement(todo, runlog, spec_texts):
+    """Checked tasks whose spec **Accept:** line asks for measured `verify:smoke` output in RUNLOG, but whose
+    RUNLOG rows have no Verification clause where verify:smoke itself reports PASS (a local run of the same
+    test outside verify:smoke, or verify:smoke NOT RUN, is not that receipt)."""
+    smoke_accept = set()
+    for text in spec_texts:
+        for m in re.finditer(r'<a id="p(\d+)(\d\d)"></a>(.*?)(?=<a id="p\d+"></a>|\Z)', text, re.S):
+            accept = re.search(r'^- \*\*Accept:\*\*(.*)$', m.group(3), re.M)
+            if accept and 'verify:smoke' in accept.group(1) and 'RUNLOG' in accept.group(1):
+                smoke_accept.add(f'P{m.group(1)}.{m.group(2)}')
+    receipted = set()
+    for line in runlog.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) > 5 and cells[2] in smoke_accept:
+            for clause in re.split(r'[;.]\s', cells[5]):
+                if (re.search(r'\bverify:smoke\b.*\bPASS\b', clause) and 'NOT RUN' not in clause
+                        and not re.search(r'\bnot verify:smoke', clause)):
+                    receipted.add(cells[2])
+    checked = set(re.findall(r'^- \[x\][^*]*\*\*(P\d+\.\d+) ', todo, re.M))
+    return sorted(checked & smoke_accept - receipted)
+
+
+def test_a_task_accepted_by_smoke_is_not_checked_without_the_smoke_receipt():
+    # P21.06 review regression: the box was checked with the real demo load timed by a local `-m slow` run and
+    # "the verify:smoke seconds are NOT RUN (K2)", although its Accept line asks for verify:smoke's seconds
+    import glob
+    specs = [open(p, encoding='utf-8').read() for p in glob.glob(os.path.join(ROOT, 'docs', 'product', '*.md'))]
+    problems = checked_without_smoke_measurement(_read('TODO.md'), _runlog_history(ROOT), specs)
+    assert not problems, f'checked without the verify:smoke receipt its Accept line asks for: {problems}'
+
+
+def test_smoke_receipt_check_catches_a_local_run_and_a_not_run():
+    spec = ('<a id="p901"></a>\n## P9.01 — a.\n- **Accept:** `verify:smoke` green and its seconds in RUNLOG.\n'
+            '<a id="p902"></a>\n## P9.02 — b.\n- **Accept:** `verify:task` PASS.\n')
+    head = '| UTC | S | Task | Result | Summary | Verification |\n|---|---|---|---|---|---|\n'
+    todo = '- [x] **P9.01 — a.**\n- [x] **P9.02 — b.**\n'
+    local = head + ('| t1 | s | P9.01 | DONE | x | Real load (`-m slow`, local, not verify:smoke): 79 s PASS; '
+                    'K1 PASS; verify:smoke NOT RUN (K2) |\n| t1 | s | P9.02 | DONE | x | K1 PASS |\n')
+    assert checked_without_smoke_measurement(todo, local, [spec]) == ['P9.01'], \
+        checked_without_smoke_measurement(todo, local, [spec])
+    done = local + '| t2 | s | P9.01 | DONE | x | K2 `gate verify:smoke` PASS: first answer after 81 s |\n'
+    assert checked_without_smoke_measurement(todo, done, [spec]) == []
+    assert checked_without_smoke_measurement(todo.replace('[x] **P9.01', '[ ] **P9.01'), local, [spec]) == []
+
+
+
+def checked_with_judge_not_run(todo, runlog):
+    """Checked tasks whose newest RUNLOG row says G-JUDGE NOT RUN in one clause: G-JUDGE is an acceptance
+    criterion, so a task that names it is checked only with the judges' scores in RUNLOG."""
+    latest = {}
+    for line in runlog.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) > 3 and re.fullmatch(r'P\d+\.\d+', cells[2]):
+            latest[cells[2]] = ' | '.join(cells[3:])
+    checked = set(re.findall(r'^- \[x\][^*]*\*\*(P\d+\.\d+) ', todo, re.M))
+    return sorted(t for t, row in latest.items() if t in checked
+                  and any('G-JUDGE' in c and 'NOT RUN' in c for c in re.split(r';\s*|\s\|\s', row)))
+
+
+def test_a_task_with_judge_not_run_is_not_checked():
+    # P24.08 review regression: the box was checked while its DONE row said "G-JUDGE (panel) NOT RUN"
+    problems = checked_with_judge_not_run(_read('TODO.md'), _runlog_history(ROOT))
+    assert not problems, f'checked although the newest RUNLOG row says G-JUDGE NOT RUN: {problems}'
+
+
+def test_judge_not_run_check_catches_a_checked_box():
+    head = '| UTC | S | Task | Result | Summary | Verification | Risk/blocker |\n|---|---|---|---|---|---|---|\n'
+    runlog = head + ('| t1 | s | P9.01 | DONE | x | K1 PASS | G-JUDGE (panel) NOT RUN: no judges; K2 NOT RUN |\n'
+                     '| t1 | s | P9.02 | DONE | x | G-JUDGE: a mean 8.2, b mean 8.0; K2 NOT RUN (phase end) | - |\n')
+    todo = '- [x] \u26d3P8.01 **P9.01 \u2014 a.**\n- [x] **P9.02 \u2014 b.**\n'
+    assert checked_with_judge_not_run(todo, runlog) == ['P9.01'], checked_with_judge_not_run(todo, runlog)
+    assert checked_with_judge_not_run(todo.replace('[x] \u26d3', '[ ] \u26d3'), runlog) == []
+    scored = runlog + '| t2 | s | P9.01 | DONE | Correction | G-JUDGE: mean 8.4, every dimension 7 or more | - |\n'
+    assert checked_with_judge_not_run(todo, scored) == []
+
+
+def _tests_after_runner(source):
+    """Names of `test_*` functions defined after the `if __name__ == '__main__':` runner block."""
+    m = re.search(r"^if __name__ == ['\"]__main__['\"]:", source, re.M)
+    return [] if m is None else re.findall(r'^def (test_\w+)', source[m.end():], re.M)
+
+
+def test_every_gates_test_is_defined_before_its_runner():
+    """P25.13 review: gates:test runs each infra/scripts/test_*.py as a script, so a test defined after the
+    runner block (which ends in sys.exit) is never run there."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    late = {}
+    for name in sorted(os.listdir(here)):
+        if name.startswith('test_') and name.endswith('.py'):
+            found = _tests_after_runner(open(os.path.join(here, name), encoding='utf-8').read())
+            if found:
+                late[name] = found
+    assert not late, f'tests after the runner block, never run by gates:test: {late}'
+
+
+def test_runner_order_check_catches_a_test_after_the_runner():
+    source = "def test_a():\n    pass\n\n\nif __name__ == '__main__':\n    run()\n\n\ndef test_b():\n    pass\n"
+    assert _tests_after_runner(source) == ['test_b']
+    assert _tests_after_runner("def test_a():\n    pass\n") == []
 
 
 if __name__ == '__main__':

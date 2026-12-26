@@ -61,7 +61,7 @@ import tarfile
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal
 
@@ -87,6 +87,9 @@ BACKUPS_DIR: Final = "backups"
 FORMAT: Final = "mia-backup"
 FORMAT_VERSION: Final = 1
 MANIFEST_NAME: Final = "backup.json"
+DAILY_BACKUP_INTERVAL: Final = timedelta(hours=24)
+"""How old the newest local backup is before ``daily_backup`` takes the next (P10.05); the Settings page's
+``next_after`` adds it to the newest backup's time (P24.39)."""
 NAME_PATTERN: Final = re.compile(r"^mia-backup-\d{8}T\d{6}Z(?:-\d+)?\.tar$")
 _RECORD_DIRS: Final = (MANIFEST_DIR, RETENTION_DIR)
 _STAMP: Final = "%Y%m%dT%H%M%SZ"
@@ -418,7 +421,10 @@ def prune_local(data_dir: Path, keep: int) -> list[Path]:
 
 
 def daily_backup(
-    data_dir: Path, *, clock: Callable[[], datetime] = _now, interval_hours: float = 24.0
+    data_dir: Path,
+    *,
+    clock: Callable[[], datetime] = _now,
+    interval_hours: float = DAILY_BACKUP_INTERVAL.total_seconds() / 3600,
 ) -> BackupResult | None:
     """The daily job: a local backup when the newest is older than a day, then prune to ``backup.keep``."""
     from mia.state import open_state, state_path
@@ -766,6 +772,7 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
 
 __all__ = [
     "BACKUPS_DIR",
+    "DAILY_BACKUP_INTERVAL",
     "MANIFEST_NAME",
     "BackupCheck",
     "BackupError",

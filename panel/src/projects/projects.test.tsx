@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
 import {
@@ -22,6 +22,7 @@ import {
   type ProjectRepoInfo,
   setCsrfToken,
 } from "@/api/client";
+import { assignedParts, partsSummary } from "@/projects/shared";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 import { adsCard, connection as cardConnection, revenueCard } from "@/test/sources";
@@ -65,6 +66,12 @@ class FakeProjects {
   ];
   repos = new Map<string, ProjectRepoInfo[]>();
   schemas = new Map<string, CvSchemaInfo[]>();
+  /** P24.34: GET paths that answer 500, and GET paths that never answer. */
+  broken = new Set<string>();
+  stalled = new Set<string>();
+  /** P24.58: connections whose OAuth sign-in is missing, and the oauth/start bodies received. */
+  signIn = new Set<string>();
+  oauthStarts: { path: string; body: unknown }[] = [];
 
   add(name: string, aliases: string[] = []): ProjectInfo {
     const project: ProjectInfo = {
@@ -110,12 +117,14 @@ class FakeProjects {
       owner_project_id: c.owner,
       status: c.status,
       credential_set: true,
-      needs_sign_in: false,
+      needs_sign_in: this.signIn.has(c.connection_id),
       demo: false,
+      demo_data: false,
       expires_at: null,
       last_sync_at: null,
       writes_available: false,
       writes_enabled: false,
+      available_in_this_version: true,
       streams_on: 1,
       streams_total: 1,
       sync_every: "3h",
@@ -155,6 +164,24 @@ class FakeProjects {
     const text = request.method === "GET" ? "" : await request.text();
     const body: unknown = text === "" ? null : JSON.parse(text);
     this.requests.push(`${request.method} ${url.pathname}`);
+    if (request.method === "GET" && this.broken.has(url.pathname)) {
+      return json({ detail: "the server failed" }, 500);
+    }
+    if (request.method === "GET" && this.stalled.has(url.pathname)) {
+      return new Promise<Response>(() => undefined);
+    }
+    if (url.pathname === "/api/actions") return json({ proposals: [], pending_approval: 0 });
+    if (url.pathname === "/api/unassigned") {
+      return json({
+        generation: null,
+        published_at: null,
+        campaigns: [],
+        store_apps: [],
+        ad_units: [],
+        truncated: false,
+        projects: [],
+      });
+    }
     if (url.pathname === "/api/auth/status") {
       return json({
         setup_required: false,
@@ -165,6 +192,10 @@ class FakeProjects {
     }
     if (url.pathname === "/api/setup") return json({ completed: true });
     if (url.pathname === "/api/connections") return json(this.summaries());
+    if (parts[1] === "connections" && parts[3] === "oauth" && request.method === "POST") {
+      this.oauthStarts.push({ path: url.pathname, body });
+      return json({ authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?state=s" });
+    }
     if (url.pathname === "/api/sources") {
       // the project's catalog (U-09): the shared Meta card and the project's own RevenueCat card
       return json([
@@ -332,8 +363,18 @@ function type(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-/** Open a project tab: each tab is a link with its own URL (P13.04). */
+/** Open a project tab: each tab is a link with its own URL (P13.04); Repositories and SKAN are sections
+ * of Apps & code (P24.05, X-05), each with its own URL too. */
 async function openTab(name: string) {
+  if (name === "Repositories" || name === "SKAN") {
+    await openTab("Apps & code");
+    const sections = await screen.findByRole("navigation", { name: "Apps & code sections" });
+    fireEvent.click(within(sections).getByRole("link", { name }));
+    await waitFor(() => {
+      expect(within(sections).getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+    });
+    return;
+  }
   const tabs = await screen.findByRole("navigation", { name: "Project sections" });
   fireEvent.click(within(tabs).getByRole("link", { name }));
   await waitFor(() => {
@@ -362,7 +403,7 @@ describe("projects", () => {
       apple_adam_id: null,
       connection_id: null,
     });
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
 
     await screen.findByRole("heading", { level: 1, name: "Projects" });
     const cards = await screen.findByRole("list", { name: "Projects" });
@@ -383,12 +424,12 @@ describe("projects", () => {
     const dialog = await screen.findByRole("dialog", { name: "New project" });
     expect(within(dialog).getByRole("form", { name: "New project" })).toBeInTheDocument();
 
-    type("Project name", "Habit Harbor");
+    type("Project name", "Example Habits");
     type("Other project names (optional)", "habits, hh");
     click("Create project");
-    await screen.findByRole("heading", { level: 1, name: "Habit Harbor" });
+    await screen.findByRole("heading", { level: 1, name: "Example Habits" });
     expect(screen.getByText("Also called: habits, hh")).toBeInTheDocument();
-    await openTab("Apps");
+    await openTab("Apps & code");
     // no store account yet: the dialog says what connecting one brings and offers no dropdown (U-20)
     click("Add app");
     expect(await screen.findByText(/Once you connect App Store Connect/)).toBeInTheDocument();
@@ -423,12 +464,12 @@ describe("projects", () => {
       within(tabs)
         .getAllByRole("link")
         .map((t) => t.textContent),
-    ).toEqual(["Overview", "Sources", "Apps", "Repositories", "SKAN", "Memory", "Settings"]);
+    ).toEqual(["Overview", "Memory", "Sources", "Apps & code", "Settings"]); // P24.05 (X-05)
     expect(within(tabs).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    await openTab("Apps");
+    await openTab("Apps & code");
 
     // Apps: the dialog opens empty; an empty key is caught before the request; then an iOS app
     click("Add app");
@@ -456,7 +497,7 @@ describe("projects", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     click("Remove Snap Notes (iOS)");
-    await screen.findByText("No apps yet.");
+    await screen.findByText("No apps yet");
 
     // Sources (P13.20): one row per connected source in plain words, no slug, "Part" or "By you"
     await openTab("Sources");
@@ -580,7 +621,7 @@ describe("projects", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await openTab("SKAN");
-    expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No schemas yet")).toBeInTheDocument();
     click("Save schema");
     expect(await screen.findByRole("alert")).toHaveTextContent("first day");
     type("Start date", "2026-01-01");
@@ -598,7 +639,7 @@ describe("projects", () => {
     expect(within(list).getByText("Window 2 · coarse medium: Second session")).toBeInTheDocument();
     expect(server.requests).toContain("POST /api/projects/p-1/cv-schemas");
     click(/Remove schema for Snap Notes/);
-    expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No schemas yet")).toBeInTheDocument();
   });
 
   it("edits the name and aliases", async () => {
@@ -673,7 +714,7 @@ describe("stable sync health on Projects (P11.54)", () => {
       connection_id: null,
     });
     server.syncChange = { has_data: true, feeds_done: 1, feeds_failed: 1, activity: "running" };
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const cards = await screen.findByRole("list", { name: "Projects" });
     await waitFor(() => {
       expect(cards).toHaveTextContent("RevenueCat: sync failed");
@@ -681,11 +722,57 @@ describe("stable sync health on Projects (P11.54)", () => {
     // the failed feed's own pull runs again: Retrying, still a problem to look at
     cleanup();
     server.syncChange = { ...server.syncChange, feeds_retrying: 1 };
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const again = await screen.findByRole("list", { name: "Projects" });
     await waitFor(() => {
       expect(again).toHaveTextContent("RevenueCat: retrying");
     });
+  });
+});
+
+describe("the calm line waits for every read it sums up (P24.34)", () => {
+  const CALM = "All good: nothing needs your attention.";
+
+  function quiet(): FakeProjects {
+    const server = new FakeProjects();
+    server.connections = [];
+    return server;
+  }
+
+  it("says projects were not checked when /api/projects fails, never All good", async () => {
+    const server = quiet();
+    server.broken.add("/api/projects");
+    renderPanel(server, "/projects");
+    expect(await screen.findByText("Not checked: projects did not load.")).toBeInTheDocument();
+    expect(screen.queryByText(/All good/)).toBeNull();
+    expect(document.querySelector('[data-attention="unknown"]')).not.toBeNull();
+  });
+
+  it("says approvals were not checked when /api/actions fails, never All good", async () => {
+    const server = quiet();
+    server.broken.add("/api/actions");
+    renderPanel(server, "/projects");
+    expect(await screen.findByText("Not checked: approvals did not load.")).toBeInTheDocument();
+    expect(screen.queryByText(/All good/)).toBeNull();
+  });
+
+  it("shows no calm line while approvals are still loading", async () => {
+    const server = quiet();
+    server.stalled.add("/api/actions");
+    renderPanel(server, "/projects");
+    expect(await screen.findByText("Create your first project")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(server.requests).toContain("GET /api/unassigned");
+    });
+    expect(screen.queryByText(/All good/)).toBeNull();
+    expect(screen.queryByText(/Not checked/)).toBeNull();
+    expect(document.querySelector("[data-attention]")).toBeNull();
+  });
+
+  it("still says All good once every read has loaded and nothing needs fixing", async () => {
+    renderPanel(quiet(), "/projects");
+    expect(await screen.findByText(CALM)).toBeInTheDocument();
+    expect(screen.queryByText(/Not checked/)).toBeNull();
   });
 });
 
@@ -713,7 +800,7 @@ describe("projects accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on the list and a project page", async () => {
     const server = new FakeProjects();
     server.add("Snap Notes", ["notes"]);
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     await screen.findByRole("list", { name: "Projects" });
     await expectAccessible();
     cleanup();
@@ -721,7 +808,7 @@ describe("projects accessibility (P2.10)", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await expectAccessible();
-    for (const tab of ["Sources", "Apps", "Repositories", "SKAN", "Settings"]) {
+    for (const tab of ["Sources", "Apps & code", "Settings"]) {
       await openTab(tab);
       await expectAccessible();
     }
@@ -860,5 +947,126 @@ describe("apps dialog (P13.09)", () => {
     });
     expect(server.patches).toEqual([{ name: "Snap Notes" }]);
     expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
+  });
+});
+
+describe("a source that needs sign-in on the Sources tab (P24.58, INDIE-03)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    cleanup();
+  });
+
+  it("shows a primary 'Sign in with Google' button in the Sync now slot and starts the read sign-in", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", []);
+    server.connections.push({
+      connection_id: "conn-gads",
+      source: "google_ads",
+      level: "project",
+      display_name: "Google Ads",
+      status: "untested",
+      owner: "p-1",
+    });
+    server.signIn.add("conn-gads");
+    const assign = vi.fn();
+    vi.stubGlobal("location", { origin: "http://127.0.0.1:8484", assign });
+    renderPanel(server, "/projects/p-1/sources");
+
+    const listed = await screen.findByRole("list", { name: "Connected to this project" });
+    const row = (await within(listed).findByText("Google Ads")).closest("[data-connection]");
+    expect(row).not.toBeNull();
+    const gads = row as HTMLElement;
+    expect(gads.querySelector("[data-health]")).toHaveTextContent("Needs sign-in");
+    const signIn = within(gads).getByRole("button", { name: "Sign in with Google" });
+    expect(signIn).toHaveAttribute("data-variant", "default");
+    // the sign-in takes the slot of Sync now: nothing syncs before it
+    expect(within(gads).queryByRole("button", { name: /Sync now/ })).toBeNull();
+    // a connection that does not need a sign-in has no such button
+    const rc = listed.querySelector('[data-connection="conn-rc"]') as HTMLElement;
+    expect(within(rc).queryByRole("button", { name: /Sign in/ })).toBeNull();
+    await expectAccessible(document.body);
+
+    fireEvent.click(signIn);
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=s");
+    });
+    expect(server.oauthStarts).toEqual([
+      {
+        path: "/api/connections/conn-gads/oauth/start",
+        body: { redirect_uri: "http://127.0.0.1:8484/oauth/callback", purpose: "read" },
+      },
+    ]);
+  });
+});
+
+describe("assigned parts on a source row (P24.05, X-06)", () => {
+  it("collapses more than two parts into a count with the IDs in a disclosure", () => {
+    const campaign = (id: string) => ({ selector_type: "campaign", selector_value: id });
+    expect(partsSummary(assignedParts([campaign("1"), campaign("2"), campaign("3")]))).toBe(
+      "3 campaigns",
+    );
+    expect(
+      partsSummary(
+        assignedParts([
+          campaign("1"),
+          { selector_type: "store_app", selector_value: "a" },
+          campaign("2"),
+        ]),
+      ),
+    ).toBe("3 parts");
+    expect(partsSummary(assignedParts([campaign("1"), campaign("2")]))).toBeNull();
+    expect(partsSummary([])).toBeNull();
+  });
+});
+
+/** Rejects requests to `path` with the browser's network TypeError while `fail(n)` holds; counts them. */
+function abortWhile(server: FakeProjects, path: string, fail: (n: number) => boolean) {
+  const seen = { count: 0 };
+  const inner = server.fetch;
+  server.fetch = async (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    if (request.method === "GET" && new URL(request.url).pathname === path) {
+      seen.count += 1;
+      if (fail(seen.count)) throw new TypeError("Failed to fetch");
+    }
+    return inner(input);
+  };
+  return seen;
+}
+
+describe("a project read hit by a one-off network abort (P24.48)", () => {
+  // OPS-06, XF-04: the project page showed the browser's 'Failed to fetch' after one cancelled request
+  it("retries a network rejection, so the project renders", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", []);
+    const seen = abortWhile(server, "/api/projects/p-1", (n) => n === 1);
+    renderPanel(server, "/projects/p-1");
+    await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
+    expect(seen.count).toBe(2);
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+  });
+
+  it("a read the network rejects every time says the server did not answer, never 'Failed to fetch'", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", []);
+    abortWhile(server, "/api/projects/p-1", () => true);
+    renderPanel(server, "/projects/p-1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load the project");
+    expect(alert).toHaveTextContent("The MIA server did not answer.");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+    expect(alert.querySelector("time")).not.toBeNull();
+    expect(within(alert).getByRole("link", { name: "Server logs (errors)" })).toHaveAttribute(
+      "href",
+      "/settings/logs?level=ERROR",
+    );
+  });
+
+  it("a missing project errors after one request", async () => {
+    const server = new FakeProjects();
+    const seen = abortWhile(server, "/api/projects/p-9", () => false);
+    renderPanel(server, "/projects/p-9");
+    expect(await screen.findByRole("alert")).toHaveTextContent("project p-9 does not exist");
+    expect(seen.count).toBe(1);
   });
 });

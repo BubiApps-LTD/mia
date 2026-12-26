@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.projects
+title: Projects
 description: >-
   The user's projects (products). Copied from the panel's project settings on every warehouse run;
   every project_id in core, hist and link refers to a row here.

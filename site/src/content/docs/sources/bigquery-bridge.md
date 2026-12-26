@@ -9,6 +9,10 @@ sidebar:
 
 **Category:** Analytics · **Connected per:** account · **API version:** `v1` · **Credential type:** `service_account` · **Verified:** docs-verified
 
+:::caution[Not syncing in this version]
+MIA ships this connector, but this version has no scheduled sync for it, so it cannot be connected yet: the panel shows its card as not syncing and refuses to save its key. The fields and steps below are what the card will ask for once it syncs.
+:::
+
 :::note[Docs-verified]
 This connector was verified against the official API documentation, not yet on a real account. If your account answers differently, open a connector report issue with the `mia dev live-check` output and the redacted response shape (never a credential).
 :::
@@ -16,8 +20,6 @@ This connector was verified against the official API documentation, not yet on a
 :::caution
 Deep mode needs the BigQuery export of your Firebase / GA4 property (daily export; streaming export is paid and lacks attribution fields). In the BigQuery sandbox tables are deleted after 60 days, so MIA has to pull every day; a standard property's daily export stops above 1M events a day. A short table expiration in BigQuery (e.g. 7 days) keeps your BigQuery cost near zero once MIA has pulled the days; MIA recommends it but never changes your dataset.
 :::
-
-Connect it on the Firebase raw events (BigQuery) card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
 
 ## Credential fields
 
@@ -34,7 +36,7 @@ Connect it on the Firebase raw events (BigQuery) card of the project's **Sources
 3. Grant it BigQuery Data Viewer on the analytics_&lt;property id&gt; dataset and BigQuery Read Session User on the project; add its e-mail as a Viewer of the GA4 property (for the time zone). ([open](https://console.cloud.google.com/bigquery))
 4. Paste the whole JSON key file here; MIA lists the export datasets it can read.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Analytics Help: BigQuery export](https://support.google.com/analytics/answer/9358801)
 - [Firebase Help: link Firebase to BigQuery](https://support.google.com/firebase/answer/6318765)

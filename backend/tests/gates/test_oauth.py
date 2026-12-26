@@ -64,6 +64,7 @@ from mia.panel_api.security import (
 )
 from mia.state.projects import ProjectStore
 from mia.state.settings import set_oauth_dcr_enabled, set_public_url
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ISSUER = "https://mia.example.test"
@@ -107,7 +108,10 @@ def plain() -> Iterator[TestClient]:
 @pytest.fixture
 def client(plain: TestClient) -> TestClient:
     """The app with the admin password set and the public HTTPS URL configured."""
-    assert plain.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        plain.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(plain)}).status_code
+        == 201
+    )
     plain.cookies.clear()  # consent never relies on a panel session
     _public_url(plain, ISSUER)
     return plain
@@ -483,7 +487,7 @@ def test_a_call_without_its_scope_gets_insufficient_scope(client: TestClient) ->
     assert 'error="insufficient_scope"' in challenge
     assert 'scope="sync"' in challenge
     assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in challenge
-    assert refused.json()["error"] == "insufficient_scope"
+    assert refused.json()["error"]["data"] == {"error": "insufficient_scope", "scope": "sync"}  # P24.96
     assert "sync_request needs sync" in refused.json()["error_description"]
 
     legacy = _tool_call(client, read, "sync_request", headers=False)

@@ -50,6 +50,7 @@ function setupState(over: Partial<SetupState["master_key"]> = {}): SetupState {
     project_id: "p-1",
     completed: true,
     completed_at: "2026-11-01T12:05:00Z",
+    starter_questions: [],
   };
 }
 
@@ -104,8 +105,10 @@ function connection(
     credential_set: true,
     needs_sign_in: false,
     demo: false,
+    demo_data: false,
     writes_available: false,
     writes_enabled: false,
+    available_in_this_version: true,
     projects: [],
     streams_on: 1,
     streams_total: 1,
@@ -136,6 +139,8 @@ function mcp(active: boolean): McpTab {
     endpoint: "http://panel.test/mcp",
     public_url: null,
     projects: [],
+    presets: [],
+    default_preset: "setup",
     tokens: active
       ? [
           {
@@ -148,6 +153,8 @@ function mcp(active: boolean): McpTab {
             created_at: "2026-11-01T12:00:00Z",
             revoked_at: null,
             active: true,
+            kind: "token",
+            expires_at: null,
           },
         ]
       : [],
@@ -159,6 +166,7 @@ function actionsList(pending: Record<string, number>): ActionsList {
     proposal_id: `prop-${String(i)}`,
     project_id: projectId,
     project_name: projectId,
+    proposed_by: "Agent",
     created_at: "2026-11-05T10:00:00Z",
     expires_at: "2026-11-06T10:00:00Z",
     statuses: { pending_approval: count },
@@ -201,6 +209,7 @@ function demoConnection(
   return connection({
     credential_set: false,
     demo: true,
+    demo_data: true,
     sync: {
       ...WITH_DATA,
       has_data: false,
@@ -286,8 +295,11 @@ describe("overview state", () => {
       mcp: mcp(false),
     });
     expect(supplied.find((i) => i.id === "key")?.done).toBe(true);
+    expect(supplied.find((i) => i.id === "key")?.label).toBe(
+      "Keep a copy of your key file (you supplied it)",
+    );
     expect(supplied.find((i) => i.id === "app")?.action.target).toEqual({
-      to: "/",
+      to: "/projects",
       hash: "new-project",
     });
   });
@@ -306,10 +318,17 @@ describe("overview state", () => {
     });
     expect(open[0]).toEqual({
       id: "wizard",
-      label: "Setup wizard: step 7 of 9, GitHub",
+      label: "Setup wizard: set up by hand, 3 of 3, GitHub",
       done: false,
       action: { label: "Continue setup", target: { to: "/setup", step: 7 } },
     });
+    // P24.36: an agent-path step reads its place on the agent path
+    const agent = setupChecklist({
+      ...input,
+      setup: { ...setupState(), completed: false },
+      resume: 8,
+    });
+    expect(agent[0]?.label).toBe("Setup wizard: step 5 of 6, Agent access");
     // a completed setup has no wizard item, whatever the browser remembers
     const done = setupChecklist({ ...input, setup: setupState(), resume: 7 });
     expect(done.map((i) => i.id)).not.toContain("wizard");
@@ -509,7 +528,7 @@ describe("overview state", () => {
   // Regression (P13.27, R-04): the demo's connections have no credential, so every demo project said
   // "No source connected", the checklist asked to connect a source and nothing said what was unassigned.
   it("counts demo connections as connected with a Demo data state", () => {
-    const projects = [project("p-1", "Habit Harbor", [app("a1", "Habit Harbor", "ios")])];
+    const projects = [project("p-1", "Example Habits", [app("a1", "Example Habits", "ios")])];
     const connections = [
       demoConnection({ connection_id: "rc", owner_project_id: "p-1" }),
       demoConnection({
@@ -517,7 +536,7 @@ describe("overview state", () => {
         source: "google_ads",
         display_name: "Google Ads",
         level: "account",
-        projects: [{ project_id: "p-1", name: "Habit Harbor", parts: 2 }],
+        projects: [{ project_id: "p-1", name: "Example Habits", parts: 2 }],
       }),
     ];
     const sources = projectSources("p-1", connections, NOW);
@@ -571,9 +590,9 @@ describe("overview state", () => {
 
   it("hides an alias that only repeats the name (P13.27, R-04)", () => {
     expect(
-      shownAliases("Habit Harbor", ["habit harbor", " HABIT HARBOR ", "hh", "HH", ""]),
+      shownAliases("Example Habits", ["example habits", " EXAMPLE HABITS ", "hh", "HH", ""]),
     ).toEqual(["hh"]);
-    expect(shownAliases("Habit Harbor", [])).toEqual([]);
+    expect(shownAliases("Example Habits", [])).toEqual([]);
   });
 
   it("states the project status in words", () => {
@@ -621,6 +640,9 @@ class FakeHome {
   mcp = mcp(false);
   actions = actionsList({});
   unassigned = NO_UNASSIGNED;
+  /** P24.05: the project's memory and repositories, keyed by project ID (absent: the route 404s). */
+  memory: Record<string, unknown> = {};
+  repos: Record<string, unknown[]> = {};
 
   fetch = (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
@@ -646,6 +668,12 @@ class FakeHome {
       if (p !== undefined) {
         routes[path] = { project: p, bindings: [], connections: [] };
       }
+    }
+    const sub = /^\/api\/projects\/([^/]+)\/(memory|repos)$/.exec(path);
+    if (sub !== null) {
+      const [, id = "", kind] = sub;
+      const found = kind === "memory" ? this.memory[id] : this.repos[id];
+      if (found !== undefined) routes[path] = found;
     }
     const body = routes[path];
     if (body === undefined) return Promise.resolve(json({ detail: `unexpected ${path}` }, 404));
@@ -687,7 +715,7 @@ afterEach(() => {
 describe("Projects page", () => {
   it("shows an empty state and the full checklist on a fresh install", async () => {
     const server = new FakeHome();
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     expect(await screen.findByText("Create your first project")).toBeInTheDocument();
     const checklist = await screen.findByRole("region", { name: "Finish setting up" });
     const steps = within(checklist).getAllByRole("listitem");
@@ -724,7 +752,7 @@ describe("Projects page", () => {
       }),
     ];
     server.actions = actionsList({ "p-1": 2 });
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
 
     const cards = await screen.findByRole("list", { name: "Projects" });
     const kashbok = within(cards).getByRole("link", { name: "Simple Kashbok" }).closest("li");
@@ -787,8 +815,8 @@ describe("Projects page", () => {
     };
     server.projects = [
       {
-        ...project("p-habit", "Habit Harbor", [app("a1", "Habit Harbor", "ios")]),
-        aliases: ["habit harbor", "habits"],
+        ...project("p-habit", "Example Habits", [app("a1", "Example Habits", "ios")]),
+        aliases: ["example habits", "habits"],
       },
     ];
     server.connections = [
@@ -798,16 +826,16 @@ describe("Projects page", () => {
         source: "google_ads",
         display_name: "Google Ads",
         level: "account",
-        projects: [{ project_id: "p-habit", name: "Habit Harbor", parts: 1 }],
+        projects: [{ project_id: "p-habit", name: "Example Habits", parts: 1 }],
       }),
     ];
     server.unassigned = {
       ...NO_UNASSIGNED,
       campaigns: [unassignedItem("campaign", "c1"), unassignedItem("campaign", "c2")],
     };
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const cards = await screen.findByRole("list", { name: "Projects" });
-    const habit = within(cards).getByRole("link", { name: "Habit Harbor" }).closest("li");
+    const habit = within(cards).getByRole("link", { name: "Example Habits" }).closest("li");
     if (habit === null) throw new Error("no card");
     const card = within(habit);
     await waitFor(() => {
@@ -848,7 +876,7 @@ describe("Projects page", () => {
       }),
     ];
     server.mcp = mcp(true);
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const waiting = await screen.findByRole("list", { name: "First syncs" });
     expect(waiting).toHaveTextContent(/^RevenueCat · First sync at .+\(in about 20 min\)Sync now$/);
     expect(within(waiting).getByRole("button", { name: "Sync now: RevenueCat" })).toBeEnabled();
@@ -866,7 +894,7 @@ describe("Projects page", () => {
       connection({ connection_id: "rc", owner_project_id: "p-1", sync: WITH_DATA }),
     ];
     server.mcp = mcp(true);
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     expect(await screen.findByText("1 source connected")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Finish setting up" })).toBeNull();
   });
@@ -958,5 +986,137 @@ describe("project Overview tab", () => {
     );
     expect(screen.getByText("No apps or sources yet")).toBeInTheDocument();
     await expectAccessible();
+  });
+
+  it("leads with operational tiles, the Ready list and copy-only questions, no business number (P24.05, X-04)", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.connections = [
+      connection({ connection_id: "rc", owner_project_id: "p-1", status: "auth_error" }),
+      connection({ connection_id: "rc2", owner_project_id: "p-1", display_name: "RC two" }),
+    ];
+    server.actions = actionsList({ "p-1": 2 });
+    server.memory["p-1"] = {
+      provenance: "MIA memory",
+      project_id: "p-1",
+      brief: "",
+      notes: [],
+      archived: [],
+      usage: {
+        bytes_used: 1200,
+        bytes_limit: 80000,
+        notes: 4,
+        note_limit: 30,
+        pending_review: 1,
+        to_review: 1,
+      },
+    };
+    server.repos["p-1"] = [];
+    renderPanel(server, "/projects/p-1/overview");
+
+    const tiles = await screen.findByRole("list", { name: "Project at a glance" });
+    await waitFor(() => {
+      expect(within(tiles).getByRole("link", { name: /^Memory/ })).toHaveTextContent(
+        "Memory4 notes1 held for you",
+      );
+    });
+    const sources = within(tiles).getByRole("link", { name: /^Sources/ });
+    expect(sources).toHaveTextContent("2 connected");
+    expect(sources).toHaveTextContent("1 failing");
+    expect(sources).toHaveAttribute("href", "/projects/p-1/sources");
+    expect(within(tiles).getByRole("link", { name: /^Approvals/ })).toHaveTextContent(
+      "2 waiting for you",
+    );
+    expect(within(tiles).getByRole("link", { name: /^Code/ })).toHaveTextContent("No repository");
+
+    const ready = screen.getByRole("region", { name: "Ready for your agent" });
+    expect(within(ready).getByText("3 of 4 ready")).toBeInTheDocument();
+    expect(within(ready).getByRole("link", { name: "Add repository" })).toHaveAttribute(
+      "href",
+      "/projects/p-1/repos",
+    );
+
+    const ask = screen.getByRole("region", { name: "Ask your agent" });
+    expect(ask).toHaveTextContent("Copy only: MIA does not answer.");
+    const copies = within(ask).getAllByRole("button");
+    expect(copies.length).toBeGreaterThan(0);
+    expect(copies.every((b) => b.textContent === "Copy")).toBe(true);
+    expect(ask).toHaveTextContent("Use MIA.");
+    expectNoBusinessNumbers();
+    await expectAccessible();
+  });
+
+  // P24.64 (XF-16): a link action reads as a link, underlined before any hover
+  it("underlines Add repository, Open memory and Manage apps", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.memory["p-1"] = {
+      provenance: "MIA memory",
+      project_id: "p-1",
+      brief: "",
+      notes: [],
+      archived: [],
+      usage: {
+        bytes_used: 0,
+        bytes_limit: 80000,
+        notes: 0,
+        note_limit: 30,
+        pending_review: 0,
+        to_review: 0,
+      },
+    };
+    server.repos["p-1"] = [];
+    renderPanel(server, "/projects/p-1/overview");
+    const ready = await screen.findByRole("region", { name: "Ready for your agent" });
+    for (const name of ["Add repository", "Open memory"]) {
+      const link = await within(ready).findByRole("link", { name });
+      expect(link).toHaveClass("underline");
+      expect(link.className).not.toContain("hover:underline");
+    }
+    expect(screen.getByRole("link", { name: "Manage apps" })).toHaveClass("underline");
+  });
+
+  it("says every part is ready once apps, sources, code and memory are there", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.connections = [connection({ connection_id: "rc", owner_project_id: "p-1" })];
+    server.memory["p-1"] = {
+      provenance: "MIA memory",
+      project_id: "p-1",
+      brief: "",
+      notes: [],
+      archived: [],
+      usage: {
+        bytes_used: 10,
+        bytes_limit: 80000,
+        notes: 1,
+        note_limit: 30,
+        pending_review: 0,
+        to_review: 0,
+      },
+    };
+    server.repos["p-1"] = [
+      {
+        connection_id: "gh",
+        connection_name: "GitHub",
+        created_at: "2026-11-01T12:00:00Z",
+        default_branch: "main",
+        paths: [],
+        repo: "\u4e1c\u4eac/app",
+        role: "app",
+      },
+    ];
+    renderPanel(server, "/projects/p-1/overview");
+    const ready = await screen.findByRole("region", { name: "Ready for your agent" });
+    await waitFor(() => {
+      expect(within(ready).getByText("4 of 4 ready")).toBeInTheDocument();
+    });
+    expect(within(ready).queryAllByRole("link")).toHaveLength(0);
+    const tiles = screen.getByRole("list", { name: "Project at a glance" });
+    expect(within(tiles).getByRole("link", { name: /^Code/ })).toHaveTextContent("1 repository");
+    expect(within(tiles).getByRole("link", { name: /^Approvals/ })).toHaveTextContent(
+      "None waiting",
+    );
+    expect(within(tiles).getByRole("link", { name: /^Memory/ })).toHaveTextContent("Nothing held");
   });
 });

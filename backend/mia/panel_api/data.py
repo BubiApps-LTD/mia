@@ -23,7 +23,7 @@ import math
 import re
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -101,6 +101,13 @@ class ColumnInfo(_Body):
     example: str | None
 
 
+class CaveatInfo(_Body):
+    text: str
+    origin: Literal["catalog", "source", "generated"]
+    """``catalog``: MIA's note; ``source``: the source's declared caveat, untrusted text (S-08);
+    ``generated``: MIA's scan-coverage line."""
+
+
 class TableDetail(_Body):
     provenance: str
     table: str
@@ -110,6 +117,8 @@ class TableDetail(_Body):
     sources: list[str]
     join_recipes: list[str]
     pitfalls: list[str]
+    caveats: list[CaveatInfo]
+    """Every caveat the provenance line counts, in its order (P24.91); the table card counts this list."""
     restatement_window: str | None
     last_pull: str | None
     columns: list[ColumnInfo]
@@ -297,17 +306,24 @@ def table_preview(
     limit: Annotated[int, Query(ge=1, le=MAX_ROWS)] = PREVIEW_ROWS,
 ) -> QueryRows:
     """The first rows of a table in a project (or the portfolio), through the sandbox."""
+    # Exactly the statement the panel shows and "Open in SQL" opens (J-19 a, P20.08), run the way the
+    # console runs it: the same rows, never a hidden ``LIMIT limit + 1``. Its ``LIMIT`` hides row
+    # ``limit + 1``, so a full page asks the sandbox, in the same scope, whether that row exists (P20.12).
     name = _check_table(table)
     reader = _reader(request)
     meta = reader.generation_meta()
     if meta is None or name not in meta.columns:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "the table is not built in this generation")
     try:
-        sql = f"SELECT * FROM {name} LIMIT {limit + 1}"  # noqa: S608 - a checked catalog name
+        sql = f"SELECT * FROM {name} LIMIT {limit}"  # noqa: S608 - a checked catalog name
         result = reader.query(PANEL_CALLER, project, sql, max_rows=limit + 1)
+        rows = _rows(project, result, limit)
+        if not rows.truncated and rows.row_count == limit:
+            probe = f"SELECT 1 FROM {name} LIMIT 1 OFFSET {limit}"  # noqa: S608 - a checked catalog name
+            rows.truncated = bool(reader.query(PANEL_CALLER, project, probe, max_rows=1).rows)
     except ReadError as exc:
         raise _refused(exc) from None
-    return _rows(project, result, limit)
+    return rows
 
 
 @router.get("/freshness", operation_id="getDataFreshness")

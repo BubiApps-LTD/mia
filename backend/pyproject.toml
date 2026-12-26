@@ -75,7 +75,9 @@ files = ["mia", "spikes", "tests"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-ra --strict-markers --strict-config"
+# `slow` tests run only in verify:smoke (`-m slow`, a later -m wins): K1 and K2 deselect them (P21.06)
+addopts = "-ra --strict-markers --strict-config -m 'not slow'"
+markers = ["slow: real-size runs for verify:smoke only (P21.06: the real demo load of scn_time_to_first_answer)"]
 xfail_strict = true
 
 [tool.importlinter]
@@ -128,6 +130,16 @@ type = "forbidden"
 source_modules = ["mia.memory"]
 forbidden_modules = ["mia.actions", "mia.connectors.*.writes"]
 allow_indirect_imports = true
+
+# U-02/S-05 (P22.06): the demo sandbox (fake ad platforms) is wired in mia.app only; the action engine never
+# knows whether a platform is a fake, not even indirectly.
+[[tool.importlinter.contracts]]
+id = "writes-actions-no-demo"
+name = "U-02 the action engine never imports the demo (its sandbox platforms are wired in mia.app)"
+type = "forbidden"
+source_modules = ["mia.actions"]
+forbidden_modules = ["mia.demo"]
+allow_indirect_imports = false
 
 # R-MCP (P16.04, ADR-0046): panel and MCP share logic through mia.manage; MCP never reaches the panel API.
 [[tool.importlinter.contracts]]

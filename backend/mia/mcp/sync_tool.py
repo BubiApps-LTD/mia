@@ -7,7 +7,9 @@ project it may use (never ``portfolio``, U-09). Takes exactly one target:
 
 - **Repository (P8.02):** ``repo`` names a repository bound to the project; MIA fetches it from GitHub now
   (``mia.repos.RepoSync.request``) as a manual-priority job and returns the clone's state. ``log_depth``
-  changes how many commits the clone keeps for ``repo_log`` (default 500).
+  changes how many commits the clone keeps for ``repo_log`` (default 500). The demo repository (P22.05) is a
+  local copy ``mia demo`` wrote: the answer is its record with ``sync: demo (local, no sync)`` and the
+  ``DEMO_NOTE``, and no job is queued.
 - **Data source (P11.46):** ``source`` is a ``connection_id`` or a connector ID resolving to the project's
   single connection of that source, plus optional ``streams`` (default: every enabled stream). Only
   connections bound to or owned by the selected project are allowed (U-09). Enqueue-only through P11.44's
@@ -53,6 +55,7 @@ from mia.mcp.read_tools import Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, READ_SCOPE, Caller, ReadError
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.repos import RepoSync, RepoSyncError
+from mia.repos.sync import DEMO_SYNC, GITHUB_SYNC, DemoRepositoryError
 from mia.scheduler.manual import SyncRefused, prepare_connection, request_pulls
 from mia.scheduler.model import RATE_LIMITED, JobKind, JobStatus, Priority
 from mia.scheduler.queue import dedupe_key
@@ -66,7 +69,7 @@ from mia.state.projects import (
     ProjectSnapshot,
     ProjectStore,
 )
-from mia.state.repos import MAX_LOG_DEPTH, RepoSyncRecord
+from mia.state.repos import MAX_LOG_DEPTH, RepoSyncRecord, RepoSyncStore
 from mia.state.schema import jobs
 from mia.vault import Vault
 
@@ -102,6 +105,14 @@ class RepoSyncInfo(BaseModel):
     synced_at: str | None = Field(description="Last successful sync, UTC.")
     attempted_at: str | None
     error: str | None = Field(description="The last failure, from git (untrusted); null after a success.")
+    sync: str = Field(
+        default=GITHUB_SYNC,
+        description="How MIA keeps this repository: 'hourly fetch from github.com', or "
+        "'demo (local, no sync)' for the demo's own local copy (written by mia demo, never fetched).",
+    )
+    note: str | None = Field(
+        default=None, description="Why nothing was fetched (the demo repository); else null."
+    )
 
 
 class SourceSyncItem(BaseModel):
@@ -371,6 +382,11 @@ class SyncRequestService:
             record = self._repos.request(
                 project_id, repo, log_depth=log_depth, requested_by=_requester(caller)
             )
+        except DemoRepositoryError as exc:  # P22.05: the demo's local copy; nothing queued
+            found = RepoSyncStore(self._repos.engine()).get(self._repos.target_name(repo, project_id))
+            if found is None:
+                raise ReadError(escape(str(exc))) from exc
+            return result(found, demo_note=str(exc))
         except RepoSyncError as exc:
             raise ReadError(escape(str(exc))) from exc
         return result(record)
@@ -627,13 +643,19 @@ class SyncRequestService:
         }
 
 
-def result(record: RepoSyncRecord) -> dict[str, Any]:
+def result(record: RepoSyncRecord, *, demo_note: str | None = None) -> dict[str, Any]:
     head = record.head_commit[:12] if record.head_commit else "none"
+    provenance = (
+        f"provenance: MIA's local clone of {record.repo} (git fetch from github.com), synced "
+        f"{record.synced_at or 'never'}, commit {head}"
+    )
+    if demo_note is not None:
+        provenance = (
+            f"provenance: the demo's local copy of {record.repo}, written by mia demo {record.synced_at}, "
+            f"commit {head}; no remote, never fetched"
+        )
     return {
-        "provenance": (
-            f"provenance: MIA's local clone of {record.repo} (git fetch from github.com), synced "
-            f"{record.synced_at or 'never'}, commit {head}"
-        ),
+        "provenance": provenance,
         "untrusted": field_mark(["repo.error"]),
         "repo": {
             "repo": record.repo,
@@ -645,6 +667,8 @@ def result(record: RepoSyncRecord) -> dict[str, Any]:
             "synced_at": record.synced_at,
             "attempted_at": record.attempted_at,
             "error": None if record.error is None else escape(record.error),
+            "sync": GITHUB_SYNC if demo_note is None else DEMO_SYNC,
+            "note": demo_note,
         },
         "requests": None,
         "published_at": None,

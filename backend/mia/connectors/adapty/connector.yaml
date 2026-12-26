@@ -91,6 +91,8 @@ egress_domains:
   # the user's own export bucket (read only): S3, GCS (S3-compatible XML API)
   - "*.amazonaws.com"
   - storage.googleapis.com
+egress_reasons:
+  "*.amazonaws.com": your own S3 export bucket, read only
 rate_limit:
   # Analytics Export: 2 requests a second per app, shared by every key of the app; a 429 has no Retry-After.
   requests_per_second: 1.8

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.customer_attributes
+title: RevenueCat customer attributes
 description: >-
   RevenueCat subscriber attributes per customer and key as of the customer's newest complete read: reserved
   attributes ($mediaSource, $campaign, $appleAds*, ...) and the app's custom attributes. Contact details

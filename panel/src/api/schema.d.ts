@@ -305,6 +305,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Activity
+         * @description One page of who did what and when, newest first.
+         */
+        get: operations["listActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/activity/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Activity
+         * @description Every event that matches the filters as CSV or JSON lines, newest first.
+         */
+        get: operations["exportActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin-setup/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Setup Form
+         * @description Whether the link still opens the page, or the signed-in session keeps it (P24.95); never used up.
+         */
+        get: operations["getAdminSetupForm"];
+        put?: never;
+        /**
+         * Admin Setup Password
+         * @description Set the admin password once and sign the browser in; the link is used up.
+         */
+        post: operations["submitAdminSetupPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -417,6 +481,9 @@ export interface paths {
         /**
          * Setup
          * @description First launch: set the admin password and log in. Refused (409) once a password exists.
+         *
+         *     Needs the one-time ``code`` (P16.15): the token ``mia setup-token`` printed, or a live admin setup link's
+         *     ID; a missing or wrong code is a 403 (rate-limited like a login).
          */
         post: operations["setupAdmin"];
         delete?: never;
@@ -1008,6 +1075,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/human-links/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Open Human Requests
+         * @description The open key, sign-in and review pages, soonest to expire first; never a link secret.
+         */
+        get: operations["listOpenHumanRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp": {
         parameters: {
             query?: never;
@@ -1021,6 +1108,26 @@ export interface paths {
          */
         get: operations["getMcpTab"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/agent-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Agent Grant
+         * @description Allow the local helper agent (or change what it may do): never wider than the ``setup`` preset.
+         */
+        put: operations["setAgentGrant"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1525,6 +1632,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/memory/notes/{slug}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Memory Note
+         * @description Confirm the note's current revision: an agent's later change to it waits for your review.
+         */
+        post: operations["confirmMemoryNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/memory/notes/{slug}/edit": {
         parameters: {
             query?: never;
@@ -1599,6 +1726,66 @@ export interface paths {
         get: operations["listMemoryRevisions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Proposals
+         * @description The agent writes held for your review, oldest first, each with its diff against the note now.
+         */
+        get: operations["listMemoryProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Memory Proposal
+         * @description Apply the held write as a revision through the same checks, or your edited text (Edit and approve).
+         */
+        post: operations["approveMemoryProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Memory Proposal
+         * @description Reject the held write with a reason; the note does not change.
+         */
+        post: operations["rejectMemoryProposal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1737,6 +1924,55 @@ export interface paths {
         patch: operations["updateProjectRepo"];
         trace?: never;
     };
+    "/api/reveal/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reveal Form
+         * @description What the agent asked for; the link is checked, not used up.
+         */
+        get: operations["getRevealForm"];
+        put?: never;
+        /**
+         * Reveal Submit
+         * @description Create the token with the human's choice and show it once; the agent learns only ``done``.
+         */
+        post: operations["submitRevealForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Form
+         * @description The one action the agent asks about; the link is checked, not used up.
+         */
+        get: operations["getReviewForm"];
+        put?: never;
+        /**
+         * Review Submit
+         * @description Approve (after re-authentication, then execute) or reject the one action; the agent learns only the
+         *     outcome.
+         */
+        post: operations["submitReviewDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -1764,13 +2000,41 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Backups
+         * @description The local backups, the current generation and the newest backup job (``backups_list``'s read): the
+         *     page reads it until a Back up now job is done or failed. ``job`` (P24.47) reads the job with that ID,
+         *     the one the page's Back up now answered, so another caller's newer job does not replace it; null when
+         *     this service does not know the ID.
+         */
+        get: operations["getBackups"];
         /**
          * Put Backups
          * @description How many daily local backups ``<data dir>/backups`` keeps.
          */
         put: operations["setBackupSettings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/backups/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Backup
+         * @description Back up now: queue a local backup of the current generation in this process, unless one is queued,
+         *     running or already holds it (the job of ``backup_create``).
+         */
+        post: operations["runBackup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2061,6 +2325,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get System Doctor
+         * @description The installation report of ``mia doctor --json``, secrets redacted (the MCP tool ``system_doctor``).
+         */
+        get: operations["getSystemDoctor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/unassigned": {
         parameters: {
             query?: never;
@@ -2162,8 +2446,25 @@ export interface components {
             action_id: string;
             /** Action Type */
             action_type: string;
+            /** Campaign Id */
+            campaign_id: string;
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Demo Sandbox
+             * @default false
+             */
+            demo_sandbox: boolean;
             /** Entity */
             entity: string;
+            entity_changed_since?: components["schemas"]["EntityChangedSince"] | null;
+            /**
+             * Entity May Have Changed
+             * @default false
+             */
+            entity_may_have_changed: boolean;
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Source */
             source: string;
             /** Status */
@@ -2181,6 +2482,9 @@ export interface components {
             detail: string | null;
             /** From Status */
             from_status: string | null;
+            read_back?: components["schemas"]["ReadBack"] | null;
+            /** Reason Code */
+            reason_code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
             /** To Status */
             to_status: string;
         };
@@ -2190,6 +2494,8 @@ export interface components {
             action_id: string;
             /** Detail */
             detail: string | null;
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Status */
             status: string;
         };
@@ -2211,12 +2517,23 @@ export interface components {
             connection_id: string;
             /** Connection Name */
             connection_name: string | null;
+            /**
+             * Demo Sandbox
+             * @default false
+             */
+            demo_sandbox: boolean;
             /** Diff */
             diff: components["schemas"]["DiffRow"][];
             /** Entity */
             entity: string;
+            entity_changed_since?: components["schemas"]["EntityChangedSince"] | null;
             /** Entity Kind */
             entity_kind: string;
+            /**
+             * Entity May Have Changed
+             * @default false
+             */
+            entity_may_have_changed: boolean;
             /** Guardrails */
             guardrails: components["schemas"]["GuardrailCheck"][];
             /** Inverse */
@@ -2227,6 +2544,8 @@ export interface components {
             live_read_at: string;
             /** Manual Link */
             manual_link?: string | null;
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -2235,6 +2554,10 @@ export interface components {
             platform_notes: string[];
             /** Reauthentication Required */
             reauthentication_required: boolean;
+            /** Reject Reason */
+            reject_reason?: string | null;
+            /** Reject Reason Code */
+            reject_reason_code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
             /** Seq */
             seq: number;
             /** Source */
@@ -2263,10 +2586,166 @@ export interface components {
         };
         /** ActionsList */
         ActionsList: {
+            /** Next Before */
+            next_before?: string | null;
             /** Pending Approval */
             pending_approval: number;
             /** Proposals */
             proposals: components["schemas"]["ProposalListItem"][];
+        };
+        /** ActivityCall */
+        ActivityCall: {
+            /**
+             * Arguments
+             * @description The redacted argument summary; null when the caller may not see it.
+             */
+            arguments?: string | null;
+            /** At */
+            at: string;
+            /**
+             * Duration Ms
+             * @description How long the call took; null when the caller may not see it.
+             */
+            duration_ms?: number | null;
+            /**
+             * Error
+             * @description The error the agent saw; null on success or hidden.
+             */
+            error?: string | null;
+            /**
+             * Row Count
+             * @description Rows the call returned on a result page; null for other results or hidden.
+             */
+            row_count?: number | null;
+            /**
+             * Summary
+             * @description The tool name and validated identifiers only.
+             */
+            summary: string;
+            /**
+             * Tool
+             * @description The tool name the agent called; untrusted (S-08).
+             */
+            tool: string;
+        };
+        /** ActivityEvent */
+        ActivityEvent: {
+            /**
+             * Actor
+             * @description 'Admin', 'MIA' or the agent token's name (untrusted, S-08).
+             */
+            actor: string;
+            /**
+             * Actor Kind
+             * @enum {string}
+             */
+            actor_kind: "admin" | "agent" | "mia";
+            /**
+             * At
+             * @description ISO 8601 UTC; a session's last call.
+             */
+            at: string;
+            /**
+             * Call Count
+             * @description A session's number of calls.
+             */
+            call_count?: number | null;
+            /**
+             * Calls
+             * @description A session's newest calls first.
+             */
+            calls?: components["schemas"]["ActivityCall"][];
+            /**
+             * Detail
+             * @description Agent, human or source text: untrusted (S-08).
+             */
+            detail?: string | null;
+            /**
+             * Error
+             * @description True for a failed pull, call or step.
+             * @default false
+             */
+            error: boolean;
+            /**
+             * Error Count
+             * @description A session's calls that ended in an error.
+             */
+            error_count?: number | null;
+            /**
+             * Event Id
+             * @description Stable within its kind; never a token, session or link ID.
+             */
+            event_id: string;
+            /**
+             * First At
+             * @description A session's first call.
+             */
+            first_at?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "agent" | "action" | "memory" | "pull" | "publish" | "write_setting" | "token" | "sign_in" | "human_link";
+            /**
+             * Projects
+             * @description The projects the event belongs to; empty = installation-wide or project unknown.
+             */
+            projects: components["schemas"]["ActivityProject"][];
+            /**
+             * Summary
+             * @description Built from kinds, statuses and validated identifiers only.
+             */
+            summary: string;
+            /**
+             * Token Id
+             * @description The agent token; null when not the caller's to see.
+             */
+            token_id?: string | null;
+        };
+        /** ActivityPage */
+        ActivityPage: {
+            /** Events */
+            events: components["schemas"]["ActivityEvent"][];
+            /**
+             * Next Cursor
+             * @description Pass it as cursor for the next, older page; null at the end.
+             */
+            next_cursor: string | null;
+        };
+        /** ActivityProject */
+        ActivityProject: {
+            /**
+             * Name
+             * @description Typed by a person: untrusted (S-08).
+             */
+            name: string;
+            /** Project Id */
+            project_id: string;
+        };
+        /** AdminPassword */
+        AdminPassword: {
+            /** Password */
+            password: string;
+        };
+        /**
+         * AdminSetupForm
+         * @description What the page needs before the password exists: nothing of the link, nothing secret.
+         */
+        AdminSetupForm: {
+            /** Expires At */
+            expires_at: string;
+            /** Password Set */
+            password_set: boolean;
+        };
+        /**
+         * AgentGrantRequest
+         * @description The "Allow this agent" form: scopes from the ``setup`` preset only, all or some projects.
+         */
+        AgentGrantRequest: {
+            /** Projects */
+            projects?: string[] | null;
+            /** Scopes */
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
         };
         /** AppCreate */
         AppCreate: {
@@ -2388,6 +2867,47 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** BackupJob */
+        BackupJob: {
+            /** Error */
+            error?: string | null;
+            /** File */
+            file?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Generation */
+            generation: number | null;
+            /** Id */
+            id?: string | null;
+            /**
+             * Pruned
+             * @default 0
+             */
+            pruned: number;
+            /** Queued At */
+            queued_at: string | null;
+            /** Requested By */
+            requested_by: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed";
+        };
+        /** BackupRequest */
+        BackupRequest: {
+            /** Generation */
+            generation: number | null;
+            job: components["schemas"]["BackupJob"];
+            /** Note */
+            note: string;
+            /** Queued */
+            queued: boolean;
+        };
         /** BackupSettings */
         BackupSettings: {
             /** Directory */
@@ -2398,11 +2918,25 @@ export interface components {
             keep: number;
             /** Max Keep */
             max_keep: number;
+            /** Next After */
+            next_after: string | null;
+            /**
+             * Schedule
+             * @enum {string}
+             */
+            schedule: "daily" | "off";
         };
         /** BackupUpdate */
         BackupUpdate: {
             /** Keep */
             keep: number;
+        };
+        /** BackupsState */
+        BackupsState: {
+            backups: components["schemas"]["BackupSettings"];
+            /** Generation */
+            generation: number | null;
+            job: components["schemas"]["BackupJob"] | null;
         };
         /** BindingCreate */
         BindingCreate: {
@@ -2501,6 +3035,16 @@ export interface components {
             /** Table */
             table: string;
         };
+        /** CaveatInfo */
+        CaveatInfo: {
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "catalog" | "source" | "generated";
+            /** Text */
+            text: string;
+        };
         /** CeilingInfo */
         CeilingInfo: {
             /** Amount */
@@ -2561,6 +3105,8 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+            /** Requester */
+            requester: string;
             /** Summary */
             summary: string;
             /** Title */
@@ -2603,6 +3149,8 @@ export interface components {
             project_id: string;
             /** Project Name */
             project_name: string;
+            /** Requester */
+            requester: string;
             /**
              * Sign In
              * @default false
@@ -2684,6 +3232,8 @@ export interface components {
             credential_fields: components["schemas"]["CredentialField"][];
             /** Errors */
             errors: components["schemas"]["ErrorInfo"][];
+            /** Recent Runs */
+            recent_runs?: components["schemas"]["RunInfo"][];
             /** Streams */
             streams: components["schemas"]["StreamInfo"][];
             /** User Oauth */
@@ -2725,12 +3275,19 @@ export interface components {
          * @description A connection without any credential (U-08): only whether one is saved.
          */
         ConnectionSummary: {
+            /** Available In This Version */
+            available_in_this_version: boolean;
             /** Connection Id */
             connection_id: string;
             /** Credential Set */
             credential_set: boolean;
             /** Demo */
             demo: boolean;
+            /**
+             * Demo Data
+             * @default false
+             */
+            demo_data: boolean;
             /** Display Name */
             display_name: string;
             /** Expires At */
@@ -2908,6 +3465,10 @@ export interface components {
              * @enum {string}
              */
             status: "idle" | "running" | "done" | "failed";
+            /** Window End */
+            window_end?: string | null;
+            /** Window Start */
+            window_start?: string | null;
         };
         /** DiffRow */
         DiffRow: {
@@ -2943,6 +3504,42 @@ export interface components {
             /** Parts */
             parts: components["schemas"]["DiscoveredPartInfo"][];
         };
+        /** DismissRequest */
+        DismissRequest: {
+            /** Reason */
+            reason?: string | null;
+        };
+        /** DoctorCheck */
+        DoctorCheck: {
+            /** Detail */
+            detail: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "info" | "warn" | "fail";
+        };
+        /**
+         * DoctorReport
+         * @description The JSON of ``mia doctor --json``.
+         */
+        DoctorReport: {
+            /** Build */
+            build: string;
+            /** Checked At */
+            checked_at: string;
+            /** Checks */
+            checks: components["schemas"]["DoctorCheck"][];
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "ok" | "fail";
+            /** Version */
+            version: string;
+        };
         /**
          * DuplicateConnection
          * @description The 409 of "Test and save" (P11.49): the key belongs to a connection that already exists.
@@ -2967,6 +3564,19 @@ export interface components {
             enabled: boolean;
             /** Platform */
             platform: string;
+        };
+        /**
+         * EntityChangedSince
+         * @description A later MIA action applied on the same connection and entity after this action's live read (P24.88).
+         *     Read from MIA's own records only: a change made outside MIA is not detected.
+         */
+        EntityChangedSince: {
+            /** Action Id */
+            action_id: string;
+            /** Action Type */
+            action_type: string;
+            /** Applied At */
+            applied_at: string;
         };
         /** ErrorInfo */
         ErrorInfo: {
@@ -3304,6 +3914,18 @@ export interface components {
             /** Token */
             token: string;
         };
+        /**
+         * McpPreset
+         * @description A token preset the create form offers (P20.04): a name and its scopes in canonical order.
+         */
+        McpPreset: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Scopes */
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
+        };
         /** McpProjectChoice */
         McpProjectChoice: {
             /** Name */
@@ -3313,8 +3935,12 @@ export interface components {
         };
         /** McpTab */
         McpTab: {
+            /** Default Preset */
+            default_preset: string;
             /** Endpoint */
             endpoint: string;
+            /** Presets */
+            presets: components["schemas"]["McpPreset"][];
             /** Projects */
             projects: components["schemas"]["McpProjectChoice"][];
             /** Public Url */
@@ -3331,6 +3957,16 @@ export interface components {
             active: boolean;
             /** Created At */
             created_at: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Kind
+             * @default token
+             * @enum {string}
+             */
+            kind: "token" | "helper" | "grant";
+            /** Last Call At */
+            last_call_at?: string | null;
             /** Name */
             name: string;
             /** Projects */
@@ -3348,6 +3984,8 @@ export interface components {
         };
         /** McpTokenRequest */
         McpTokenRequest: {
+            /** Expires In Days */
+            expires_in_days?: (7 | 30 | 90 | 365) | null;
             /** Name */
             name: string;
             /** Projects */
@@ -3361,6 +3999,37 @@ export interface components {
              * @default true
              */
             user_level_tables: boolean;
+        };
+        /** MemoryApproval */
+        MemoryApproval: {
+            note?: components["schemas"]["MemoryApprovalEdit"] | null;
+        };
+        /** MemoryApprovalEdit */
+        MemoryApprovalEdit: {
+            /** As Of */
+            as_of?: string | null;
+            /** Body */
+            body: string;
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** MemoryConfirm */
+        MemoryConfirm: {
+            /** Base Revision */
+            base_revision: number;
+        };
+        /** MemoryDecision */
+        MemoryDecision: {
+            note: components["schemas"]["MemoryNoteView"] | null;
+            /** Project Id */
+            project_id: string;
+            proposal: components["schemas"]["MemoryProposalView"];
+            /** Provenance */
+            provenance: string;
         };
         /** MemoryHistory */
         MemoryHistory: {
@@ -3424,10 +4093,14 @@ export interface components {
             body_bytes: number;
             /** Client Name */
             client_name: string | null;
+            /** Confirmed Revision */
+            confirmed_revision: number | null;
             /** Flags */
             flags: string[];
             /** Kind */
             kind: string;
+            /** Revision */
+            revision: number;
             /** Slug */
             slug: string;
             /**
@@ -3481,6 +4154,8 @@ export interface components {
             confirmed: boolean;
             /** Confirmed Revision */
             confirmed_revision: number | null;
+            /** Created At */
+            created_at: string;
             /** Flags */
             flags: string[];
             /** Kind */
@@ -3517,6 +4192,8 @@ export interface components {
         MemoryNoteWrite: {
             /** As Of */
             as_of?: string | null;
+            /** Base Created At */
+            base_created_at?: string | null;
             /** Base Revision */
             base_revision?: number | null;
             /** Body */
@@ -3561,6 +4238,100 @@ export interface components {
             /** Provenance */
             provenance: string;
             usage: components["schemas"]["MemoryUsage"];
+        };
+        /** MemoryProposalView */
+        MemoryProposalView: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "archive" | "restore" | "revert" | "delete";
+            /** Actor */
+            actor: string | null;
+            /** As Of */
+            as_of: string | null;
+            /** Author Kind */
+            author_kind: string;
+            /** Base Revision */
+            base_revision: number | null;
+            /** Body */
+            body: string;
+            /** Client Name */
+            client_name: string | null;
+            /** Conflict */
+            conflict: boolean;
+            /** Created At */
+            created_at: string;
+            /** Current As Of */
+            current_as_of: string | null;
+            /** Current Review By */
+            current_review_by: string | null;
+            /** Current Revision */
+            current_revision: number | null;
+            /** Current Supersedes */
+            current_supersedes: string | null;
+            /** Current Verified At */
+            current_verified_at: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decision Code */
+            decision_code?: string | null;
+            /** Decision Note */
+            decision_note: string | null;
+            /** Diff */
+            diff: string;
+            /** Kind */
+            kind: string;
+            /** Owner Review By */
+            owner_review_by: string | null;
+            /** Owner Verified At */
+            owner_verified_at: string | null;
+            /** Proposal Id */
+            proposal_id: string;
+            /**
+             * Proposal Status
+             * @enum {string}
+             */
+            proposal_status: "pending" | "approved" | "rejected";
+            /** Reason */
+            reason: string | null;
+            /** Reverted From */
+            reverted_from: number | null;
+            /** Review By */
+            review_by: string | null;
+            /** Slug */
+            slug: string;
+            /** Sources */
+            sources: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes: string | null;
+            /** Title */
+            title: string;
+            /** Verified At */
+            verified_at: string | null;
+        };
+        /** MemoryProposals */
+        MemoryProposals: {
+            /** Project Id */
+            project_id: string;
+            /** Proposals */
+            proposals: components["schemas"]["MemoryProposalView"][];
+            /** Provenance */
+            provenance: string;
+        };
+        /** MemoryRejection */
+        MemoryRejection: {
+            /** Code */
+            code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
+            /** Reason */
+            reason?: string | null;
         };
         /** MemoryRevert */
         MemoryRevert: {
@@ -3673,6 +4444,8 @@ export interface components {
         };
         /** MemoryStatusChange */
         MemoryStatusChange: {
+            /** Base Created At */
+            base_created_at?: string | null;
             /** Base Revision */
             base_revision: number;
             /** Reason */
@@ -3690,6 +4463,8 @@ export interface components {
             notes: number;
             /** Pending Review */
             pending_review: number;
+            /** To Review */
+            to_review: number;
         };
         /** MemoryWritten */
         MemoryWritten: {
@@ -3697,7 +4472,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "create" | "update" | "archive" | "restore" | "revert";
+            action: "create" | "update" | "archive" | "restore" | "revert" | "confirm";
             note: components["schemas"]["MemoryNoteView"];
             /** Project Id */
             project_id: string;
@@ -3818,6 +4593,104 @@ export interface components {
             /** Authorization Url */
             authorization_url: string;
         };
+        /**
+         * OpenRequest
+         * @description One single-use human page that is still open; never its link.
+         */
+        OpenRequest: {
+            /**
+             * Action Id
+             * @description review: the action waiting for the human's decision.
+             */
+            action_id: string | null;
+            /**
+             * Connection Id
+             * @description credential and oauth: the connection the key is for.
+             */
+            connection_id: string | null;
+            /**
+             * Connection Name
+             * @description That connection's display name (untrusted).
+             */
+            connection_name: string | null;
+            /**
+             * Created At
+             * @description When the agent asked, ISO 8601 UTC.
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * @description When the page stops opening, ISO 8601 UTC.
+             */
+            expires_at: string;
+            /**
+             * Project Id
+             * @description The project the page is bound to; null for installation-wide.
+             */
+            project_id: string | null;
+            /**
+             * Project Name
+             * @description That project's name (untrusted).
+             */
+            project_name: string | null;
+            /**
+             * Purpose
+             * @description credential: a key entry page; oauth: a source sign-in page; review: one action's review.
+             * @enum {string}
+             */
+            purpose: "credential" | "oauth" | "review";
+            /**
+             * Requester
+             * @description Who asked: the token's or OAuth client's name, or Setup (untrusted).
+             */
+            requester: string;
+            /**
+             * Write Key
+             * @description A credential page for a connection's separate write key (D-13).
+             */
+            write_key: boolean;
+        };
+        /**
+         * OpenRequests
+         * @description Every open request the caller may see, soonest to expire first.
+         */
+        OpenRequests: {
+            /** Requests */
+            requests: components["schemas"]["OpenRequest"][];
+        };
+        /** OutboundRefusal */
+        OutboundRefusal: {
+            /** At */
+            at: string;
+            /** Connection Id */
+            connection_id: string;
+        };
+        /** OutboundSource */
+        OutboundSource: {
+            /** Connections */
+            connections: number;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Host Reasons
+             * @default {}
+             */
+            host_reasons: {
+                [key: string]: string;
+            };
+            /** Hosts */
+            hosts: string[];
+            /** Last Pull Finished At */
+            last_pull_finished_at: string | null;
+            /** Off Reason */
+            off_reason?: ("demo" | "not_added" | "no_active_connection" | "no_source_yet" | "switched_off") | null;
+            /** On */
+            on: boolean;
+            /** Refused */
+            refused: components["schemas"]["OutboundRefusal"][];
+            /** Source */
+            source: string;
+        };
         /** PasswordChange */
         PasswordChange: {
             /** Current Password */
@@ -3832,6 +4705,8 @@ export interface components {
         };
         /** PasswordSetup */
         PasswordSetup: {
+            /** Code */
+            code?: string | null;
             /** Password */
             password: string;
         };
@@ -3841,8 +4716,12 @@ export interface components {
             accounts: components["schemas"]["AccountInfo"][];
             /** Actions */
             actions: components["schemas"]["ActionToggle"][];
+            /** Connectable */
+            connectable: boolean;
             /** Constraints */
             constraints: string[];
+            /** Demo */
+            demo: boolean;
             /** Platform */
             platform: string;
         };
@@ -3968,6 +4847,8 @@ export interface components {
             project_name: string;
             /** Proposal Id */
             proposal_id: string;
+            /** Proposed By */
+            proposed_by: string;
             /** Statuses */
             statuses: {
                 [key: string]: number;
@@ -3997,8 +4878,14 @@ export interface components {
             project_name: string;
             /** Proposal Id */
             proposal_id: string;
+            /** Proposed By */
+            proposed_by: string;
             /** Rationale */
             rationale: string;
+            /** Read Table Pulls */
+            read_table_pulls: components["schemas"]["TablePull"][];
+            /** Read Tables */
+            read_tables: string[];
             /** Statuses */
             statuses: {
                 [key: string]: number;
@@ -4006,6 +4893,8 @@ export interface components {
         };
         /** PublicUrlSettings */
         PublicUrlSettings: {
+            /** Local Url */
+            local_url: string;
             /** Mcp Endpoint */
             mcp_endpoint: string;
             /** Public Url */
@@ -4031,6 +4920,32 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** ReadBack */
+        ReadBack: {
+            /**
+             * Check
+             * @default read_back
+             * @enum {string}
+             */
+            check: "read_back" | "staleness";
+            /** Fields */
+            fields: components["schemas"]["ReadBackField"][];
+            /** Read At */
+            read_at: string;
+        };
+        /** ReadBackField */
+        ReadBackField: {
+            /** Expected */
+            expected: unknown;
+            /** Field */
+            field: string;
+            /** Held */
+            held: boolean;
+            /** Live */
+            live: unknown;
+            /** Outcome */
+            outcome?: ("applied" | "not_applied" | "not_confirmed" | "unchanged") | null;
+        };
         /** ReadDenyInfo */
         ReadDenyInfo: {
             /**
@@ -4049,10 +4964,18 @@ export interface components {
             /** Extra */
             extra: string[];
         };
-        /** RejectRequest */
+        /**
+         * RejectRequest
+         * @description P24.12: one of five codes plus optional text (``other`` needs text); the agent reads both.
+         */
         RejectRequest: {
             /** Reason */
             reason?: string | null;
+            /**
+             * Reason Code
+             * @enum {string}
+             */
+            reason_code: "too_large" | "wrong_target" | "stale_data" | "not_now" | "other";
         };
         /** RetentionSettings */
         RetentionSettings: {
@@ -4069,6 +4992,144 @@ export interface components {
             compaction: boolean;
             /** Deep Mode Months */
             deep_mode_months: number;
+        };
+        /** RevealChoice */
+        RevealChoice: {
+            /** Expires In Days */
+            expires_in_days?: (7 | 30 | 90 | 365) | null;
+            /** Projects */
+            projects?: string[] | null;
+            /** Scopes */
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
+        };
+        /**
+         * RevealForm
+         * @description What the agent asked for; ``name`` is written by the agent (S-08).
+         */
+        RevealForm: {
+            /** Expires At */
+            expires_at: string;
+            /** Expires In Days */
+            expires_in_days?: (7 | 30 | 90 | 365) | null;
+            /** Name */
+            name: string;
+            /** Project Choices */
+            project_choices: components["schemas"]["McpProjectChoice"][];
+            /** Projects */
+            projects: string[] | null;
+            /** Scopes */
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
+            /** Setup Token */
+            setup_token: boolean;
+            /** Tables */
+            tables: string[] | null;
+            /** Untrusted */
+            untrusted: string[];
+            /** User Level Tables */
+            user_level_tables: boolean;
+        };
+        /** ReviewDecision */
+        ReviewDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /** Password */
+            password?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Reason Code */
+            reason_code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
+            /** Totp Code */
+            totp_code?: string | null;
+        };
+        /**
+         * ReviewForm
+         * @description The one action the agent asks the human to decide on, as the panel's review shows it.
+         */
+        ReviewForm: {
+            action: components["schemas"]["ActionReview"];
+            /** Created At */
+            created_at: string;
+            /** Events */
+            events: components["schemas"]["ActionEvent"][];
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            }[];
+            /** Expires At */
+            expires_at: string;
+            /** Notice */
+            notice: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /** Proposed By */
+            proposed_by: string;
+            /** Rationale */
+            rationale: string;
+            /** Read Table Pulls */
+            read_table_pulls: components["schemas"]["TablePull"][];
+            /** Read Tables */
+            read_tables: string[];
+            /** Reauthentication Required */
+            reauthentication_required: boolean;
+            /** Requester */
+            requester: string;
+            /** Untrusted */
+            untrusted: string[];
+        };
+        /** ReviewOutcome */
+        ReviewOutcome: {
+            /** Action Id */
+            action_id: string;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "approved_and_applied" | "rejected" | "failed";
+            /** Outcome Kind */
+            outcome_kind?: ("not_confirmed" | "guardrail") | null;
+            read_back?: components["schemas"]["ReadBack"] | null;
+            /** Status */
+            status: string;
+        };
+        /**
+         * RunInfo
+         * @description One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s
+         *     ``recent_runs``. Queue state plus the source-reported rows of the pulls a run recorded (P24.18; U-01:
+         *     nothing computed).
+         */
+        RunInfo: {
+            /** Error */
+            error: string | null;
+            /** Error Kind */
+            error_kind: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Kind */
+            kind: string;
+            /** Rows */
+            rows: number | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "failed" | "queued";
+            /** Stream */
+            stream: string;
+            /** Window End */
+            window_end: string | null;
+            /** Window Start */
+            window_start: string | null;
         };
         /** SecuritySettings */
         SecuritySettings: {
@@ -4106,6 +5167,8 @@ export interface components {
         SettingsState: {
             about: components["schemas"]["AboutInfo"];
             backups: components["schemas"]["BackupSettings"];
+            /** Outbound */
+            outbound: components["schemas"]["OutboundSource"][];
             public_url: components["schemas"]["PublicUrlSettings"];
             retention: components["schemas"]["RetentionSettings"];
             security: components["schemas"]["SecuritySettings"];
@@ -4123,6 +5186,11 @@ export interface components {
             mode: ("demo" | "connect") | null;
             /** Project Id */
             project_id: string | null;
+            /**
+             * Starter Questions
+             * @description What to ask the agent about the demo window, the list `mia demo` prints (P22.08); empty until the demo load is done and always empty on the connect path.
+             */
+            starter_questions: components["schemas"]["StarterQuestion"][];
         };
         /** SourceCard */
         SourceCard: {
@@ -4207,6 +5275,23 @@ export interface components {
             sql: string;
             /** Timeout */
             timeout?: number | null;
+        };
+        /**
+         * StarterQuestion
+         * @description One question the human can paste into their agent after the demo load.
+         */
+        StarterQuestion: {
+            /**
+             * Needs
+             * @description The token it needs: all_projects (it compares the demo apps) or project (one app).
+             * @enum {string}
+             */
+            needs: "all_projects" | "project";
+            /**
+             * Text
+             * @description The question, as the human asks it; it holds no figure.
+             */
+            text: string;
         };
         /** StreamFreshness */
         StreamFreshness: {
@@ -4308,6 +5393,20 @@ export interface components {
             every?: string | null;
         };
         /**
+         * SwitchChange
+         * @description One change of the write master switch (P24.09): when, from which state to which, and who.
+         */
+        SwitchChange: {
+            /** Actor */
+            actor: string;
+            /** At */
+            at: string;
+            /** From On */
+            from_on: boolean;
+            /** To On */
+            to_on: boolean;
+        };
+        /**
          * SyncInfo
          * @description The connection's data state (P13.18): separate from the credential state, never a metric (U-01).
          */
@@ -4372,6 +5471,8 @@ export interface components {
         };
         /** TableDetail */
         TableDetail: {
+            /** Caveats */
+            caveats: components["schemas"]["CaveatInfo"][];
             /** Columns */
             columns: components["schemas"]["ColumnInfo"][];
             /** Description */
@@ -4394,6 +5495,20 @@ export interface components {
             sources: string[];
             /** Table */
             table: string;
+        };
+        /**
+         * TablePull
+         * @description One table the evidence read: its newest pull when the evidence ran (P24.29). A source time only.
+         */
+        TablePull: {
+            /** Last Pull */
+            last_pull: string | null;
+            /** State */
+            state: ("pulled" | "never_pulled" | "not_bound") | null;
+            /** Table */
+            table: string;
+            /** Title */
+            title: string | null;
         };
         /** TestAndSaveResult */
         TestAndSaveResult: {
@@ -4555,6 +5670,8 @@ export interface components {
             platforms: components["schemas"]["PlatformSettings"][];
             /** Reauthentication */
             reauthentication: string;
+            /** Switch History */
+            switch_history: components["schemas"]["SwitchChange"][];
         };
         /** WritesEnable */
         WritesEnable: {
@@ -4578,6 +5695,7 @@ export interface operations {
                 view?: "open" | "history";
                 project?: string | null;
                 limit?: number;
+                before?: string | null;
             };
             header?: never;
             path?: never;
@@ -4902,7 +6020,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RejectRequest"];
+                "application/json": components["schemas"]["DismissRequest"];
             };
         };
         responses: {
@@ -5041,6 +6159,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listActivity: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+                project?: string | null;
+                kind?: ("agent" | "action" | "memory" | "pull" | "publish" | "write_setting" | "token" | "sign_in" | "human_link") | null;
+                actor?: ("admin" | "agent" | "mia") | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportActivity: {
+        parameters: {
+            query: {
+                format: "csv" | "jsonl";
+                project?: string | null;
+                kind?: ("agent" | "action" | "memory" | "pull" | "publish" | "write_setting" | "token" | "sign_in" | "human_link") | null;
+                actor?: ("admin" | "agent" | "mia") | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAdminSetupForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSetupForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitAdminSetupPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthStatus"];
                 };
             };
             /** @description Validation Error */
@@ -6239,6 +7497,37 @@ export interface operations {
             };
         };
     };
+    listOpenHumanRequests: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenRequests"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getMcpTab: {
         parameters: {
             query?: never;
@@ -6255,6 +7544,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpTab"];
+                };
+            };
+        };
+    };
+    setAgentGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTab"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7257,6 +8579,42 @@ export interface operations {
             };
         };
     };
+    confirmMemoryNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     editMemoryNote: {
         parameters: {
             query?: never;
@@ -7384,6 +8742,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listMemoryProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposals"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approveMemoryProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryApproval"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDecision"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rejectMemoryProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryRejection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDecision"];
                 };
             };
             /** @description Validation Error */
@@ -7704,6 +9165,138 @@ export interface operations {
             };
         };
     };
+    getRevealForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevealForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitRevealForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevealChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpIssuedToken"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getReviewForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitReviewDecision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getSettings: {
         parameters: {
             query?: never;
@@ -7720,6 +9313,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsState"];
+                };
+            };
+        };
+    };
+    getBackups: {
+        parameters: {
+            query?: {
+                job?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7753,6 +9377,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRequest"];
                 };
             };
         };
@@ -8194,6 +9838,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemInfo"];
+                };
+            };
+        };
+    };
+    getSystemDoctor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoctorReport"];
                 };
             };
         };

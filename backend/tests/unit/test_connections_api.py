@@ -36,6 +36,7 @@ from mia.state.connections import (
 from mia.state.projects import ProjectStore
 from mia.vault import REDACTOR, Secret, Vault
 from mia.warehouse.publish_state import record_attempt, record_failure, record_success
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -78,7 +79,9 @@ def client(spec: ConnectorSpec) -> Iterator[TestClient]:
     app = create_app()
     app.state.connector_specs = {spec.id: spec}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         engine = c.app.state.state_engine  # type: ignore[attr-defined]
         store = ProjectStore(engine)
         store.create_project("Snap Notes", project_id="p-snap")
@@ -114,7 +117,9 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 401
         assert c.patch("/api/connections/conn-ex/streams/s", json={}).status_code == 401
         assert c.patch("/api/connections/conn-ex", json={}).status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.get("/api/connections").json() == []
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 403
         assert c.patch("/api/connections/conn-ex/streams/s", json={}).status_code == 403
@@ -681,7 +686,9 @@ def test_sync_now_refuses_an_expired_credential(client: TestClient) -> None:
 def test_sync_now_needs_a_session_and_csrf(data_dir: Path) -> None:
     with TestClient(create_app()) as c:
         assert c.post("/api/connections/conn-ex/sync").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.post("/api/connections/conn-ex/sync").status_code == 403
 
 
@@ -781,7 +788,9 @@ def test_a_saved_oauth_client_without_its_sign_in_needs_sign_in(data_dir: Path) 
     app = create_app()
     app.state.connector_specs = {spec.id: spec}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         engine = c.app.state.state_engine  # type: ignore[attr-defined]
         ProjectStore(engine).add_connection(
             "conn-gads", source="google_ads", level="account", display_name="Google Ads"
@@ -828,7 +837,9 @@ def test_an_api_key_source_never_needs_sign_in(client: TestClient) -> None:
 def test_demo_connections_are_marked_and_a_saved_credential_ends_the_mark(data_dir: Path) -> None:
     """P13.27 (R-04): the demo data set's connections (no credential, never synced) say ``demo``."""
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
         register_projects(store, build_world())
         listed = c.get("/api/connections").json()
@@ -849,6 +860,60 @@ def test_demo_connections_are_marked_and_a_saved_credential_ends_the_mark(data_d
             False,
             False,
         )
+
+
+# Regression (P20.13): Disconnect keeps a demo connection's bindings and rows, but ``demo`` follows the
+# active status, so the Data header lost the demo's dates for the rows it still shows. ``demo_data`` says
+# the demo data set registered the connection, whatever its status; an owner's connection never says it.
+def test_a_disconnected_demo_connection_still_says_it_holds_demo_data(data_dir: Path) -> None:
+    with TestClient(create_app()) as c:
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
+        register_projects(store, build_world())
+        listed = c.get("/api/connections").json()
+        assert listed
+        assert all(x["demo_data"] is True for x in listed)
+        first = listed[0]["connection_id"]
+        assert c.delete(f"/api/connections/{first}", headers=_headers(c)).status_code == 200
+        store.add_connection(
+            "conn-gone", source="revenuecat", level="account", display_name="Gone", status="disconnected"
+        )
+        store.add_connection(
+            "conn-own", source="revenuecat", level="account", display_name="Own", status="untested"
+        )
+        by_id = {x["connection_id"]: x for x in c.get("/api/connections").json()}
+        gone = by_id[first]
+        assert (gone["status"], gone["demo"], gone["demo_data"]) == ("disconnected", False, True)
+        assert by_id[first]["projects"] == listed[0]["projects"]
+        assert (by_id["conn-gone"]["demo_data"], by_id["conn-own"]["demo_data"]) == (False, False)
+        detail = c.get(f"/api/connections/{first}").json()["connection"]
+        assert (detail["demo"], detail["demo_data"]) == (False, True)
+
+
+def test_the_builtin_ecb_connection_is_never_demo_data(data_dir: Path) -> None:
+    """P24.85: the built-in ECB connection is active without a credential like a demo connection, but it is
+    public reference data: ``demo`` and ``demo_data`` are False on a demo install and on a real one."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    with TestClient(create_app()) as c:
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        engine = c.app.state.state_engine  # type: ignore[attr-defined]
+        assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == [BUILTIN_ECB_FX]
+        set_setting(engine, MODE_KEY, "demo")
+        register_projects(ProjectStore(engine), build_world())
+        by_id = {x["connection_id"]: x for x in c.get("/api/connections").json()}
+        assert (by_id[BUILTIN_ECB_FX]["demo"], by_id[BUILTIN_ECB_FX]["demo_data"]) == (False, False)
+        assert all(x["demo"] for cid, x in by_id.items() if cid != BUILTIN_ECB_FX)
+        set_setting(engine, MODE_KEY, "connect")
+        detail = c.get(f"/api/connections/{BUILTIN_ECB_FX}").json()["connection"]
+        assert (detail["demo"], detail["demo_data"]) == (False, False)
 
 
 # --- P11.50: the warehouse publish state and "Synced, not yet published" ------------------------------------
@@ -1249,3 +1314,61 @@ def test_a_credential_error_stays_open_while_the_connection_is_on_auth_error(cli
         (A, "2026-10-31T16:00:00Z"),
         (B, "2026-10-31T14:00:00Z"),
     ]
+
+
+class _CountingConnector(_PassingConnector):
+    """The passing example connector that counts the calls it would send to the provider."""
+
+    def __init__(self, spec: ConnectorSpec) -> None:
+        super().__init__(spec)
+        self.calls = 0
+
+    async def test_connection(self, credential: dict[str, str]) -> _Check:
+        self.calls += 1
+        return await super().test_connection(credential)
+
+
+def test_a_key_saved_before_the_demo_marker_is_never_tested_against_the_provider(client: TestClient) -> None:
+    """P22 review r1 (P22-R0-3): a read key saved on a demo connection by an earlier version stays in the
+    vault, but the panel's Test and discovery refuse it like a new key, so no call reaches the provider."""
+    from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, mark_demo_connections
+
+    app_state = client.app.state  # type: ignore[attr-defined]
+    counting = _CountingConnector(app_state.connector_specs["example_ads"])
+    app_state.source_connectors = {"example_ads": counting}
+    saved = _put(client, "/api/connections/conn-ex/credential", {"values": {"token": "tok"}})
+    assert saved.status_code == 200  # the earlier version: no demo marker yet
+    mark_demo_connections(app_state.state_engine, ["conn-ex"])  # the upgrade keeps the marker and the key
+
+    for path in ("/api/connections/conn-ex/test", "/api/connections/conn-ex/discover"):
+        answer = client.post(path, headers=_headers(client))
+        assert answer.status_code == 409, (path, answer.text)
+        assert DEMO_CREDENTIAL_REFUSAL in answer.text
+    assert counting.calls == 0
+
+
+# --- P24.55: a demo source MIA cannot connect for real in this version says so --------------------------
+
+
+def test_each_connection_says_whether_its_source_is_available_in_this_version(data_dir: Path) -> None:
+    """Meta Ads and TikTok Ads ship as demo data only (``schedulable = False``): their connections say
+    ``available_in_this_version`` false; Google Ads, RevenueCat, the built-in ECB rates and GitHub true."""
+    with TestClient(create_app()) as c:
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
+        register_projects(store, build_world())
+        store.add_connection("rc-own", source="revenuecat", level="account", display_name="RC")
+        store.add_connection("builtin-ecb-fx", source="ecb_fx", level="account", display_name="ECB")
+        store.add_connection("gh-own", source="github", level="account", display_name="GitHub")
+        by_source = {x["source"]: x["available_in_this_version"] for x in c.get("/api/connections").json()}
+        assert {s: by_source[s] for s in ("meta_ads", "tiktok_ads", "google_ads", "revenuecat")} == {
+            "meta_ads": False,
+            "tiktok_ads": False,
+            "google_ads": True,
+            "revenuecat": True,
+        }
+        assert (by_source["ecb_fx"], by_source["github"]) == (True, True)
+        detail = c.get("/api/connections/conn-meta_ads").json()["connection"]
+        assert detail["available_in_this_version"] is False

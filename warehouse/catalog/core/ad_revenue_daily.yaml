@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ad_revenue_daily
+title: Ad revenue by app, ad unit and day
 description: >-
   Ad revenue (estimated earnings), impressions, clicks and requests as the ad revenue sources report them,
   per account day, app, ad unit, ad source, country, format and platform. AdMob (C-12) since P5.04: the

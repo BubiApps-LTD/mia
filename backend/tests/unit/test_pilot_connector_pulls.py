@@ -20,6 +20,7 @@ from sqlalchemy import Engine
 
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.app_store_connect import fake as asc_fake
+from mia.connectors.base.plannable import ConnectionFacts
 from mia.connectors.base.scope import NothingBound, PullScope
 from mia.connectors.base.spec import Cursor
 from mia.connectors.ga4 import Ga4Connector
@@ -154,6 +155,10 @@ async def test_revenuecat_pulls_its_bound_project(
         "subscription_transactions", "customer_events",
     })  # fmt: skip
     unplanned = scan_written | {"webhook_events", "transactions"}
+    # P24.57 (INDIE-15): the panel shows the reason after "Not scheduled: ", with no schedule beside it
+    facts = ConnectionFacts("conn-rc", credential_fields=frozenset({"secret_key"}))
+    for stream in scan_written:
+        assert shipped.plannable(stream, facts) == "comes with the nightly customers scan"
     await _pull_every_stream(pulls, shipped, "conn-rc", unplanned=unplanned)
     pulled = _pulled(lake, "revenuecat")
     # the customers scan wrote all seven scan streams once; charts and offerings read the bound project

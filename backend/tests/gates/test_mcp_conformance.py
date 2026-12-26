@@ -6,7 +6,8 @@ Against the real MCP server over a real socket (demo data set built into a publi
 the query worker, panel-issued bearer tokens):
 
 - **Deterministic lists:** ``tools/list``, ``prompts/list``, ``resources/list`` and the resource templates
-  are name-ordered and identical across sessions and tokens.
+  are name-ordered and identical across sessions; ``tools/list`` holds the tools the token's scopes can call
+  (P25.22, ADR-0065), the same for tokens of the same scopes whatever their projects.
 - **Valid schemas:** every ``inputSchema`` and ``outputSchema`` is a valid JSON Schema (draft 2020-12) of an
   object; provenance is the first required output field; every data tool except ``catalog_*`` requires
   ``project``; every tool's ``structuredContent`` validates against its ``outputSchema``.
@@ -48,7 +49,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import anyio
@@ -65,11 +66,13 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, TextResourceContents, ToolAnnotations
 from sqlalchemy import insert
 
 from mia.app import create_app
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.action_tools import READ_TOOLS as ACTION_READ_TOOLS
 from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, TOOLS_GUIDE_URI
@@ -83,13 +86,14 @@ from mia.mcp.untrusted import NOTICE, escape
 from mia.memory.store import MemoryStore, NoteContent, WriteMeta
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
+from mia.state.human_links import HumanLinkStore
 from mia.state.projects import ProjectStore
-from mia.state.schema import jobs
+from mia.state.schema import action_proposals, jobs, proposal_actions
 from mia.state.settings import set_public_url
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = ADS_PROJECT_ID
 CAMPAIGNS = "core.ad_campaigns"
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 CATALOG_TOOLS = ("catalog_list", "catalog_describe")
@@ -116,10 +120,12 @@ LINK_HINTS = {
     "openWorldHint": False,
 }
 # P16.13: installation-wide setup tools (no project: an all-projects token, U-09); setup_step changes MIA's
-# own setup state, idempotently, and reaches no source
-SETUP_TOOLS = ("setup_status", "setup_step")
+# own setup state, idempotently, and reaches no source; setup_admin_link (P16.15) makes a new single-use link
+# per first call (LINK_HINTS)
+SETUP_TOOLS = ("setup_status", "setup_step", "setup_admin_link")
 SETUP_HINTS = {
     "setup_status": READ_HINTS,
+    "setup_admin_link": LINK_HINTS,
     "setup_step": {
         "readOnlyHint": False,
         "destructiveHint": False,
@@ -127,8 +133,9 @@ SETUP_HINTS = {
         "openWorldHint": False,
     },
 }
-# P17.01: the panel page of a human-only step; read-only, project optional (installation pages need none)
-HUMAN_TOOLS = ("human_step_link",)
+# P17.01: the panel page of a human-only step; read-only, project optional (installation pages need none);
+# P24.10: the open human requests, read-only, project an optional filter (a restricted token sees its own)
+HUMAN_TOOLS = ("human_step_link", "human_requests_list")
 # P17.02: the source catalog; read-only, project optional (the catalog is per installation)
 SOURCE_CARD_TOOLS = ("sources_catalog",)
 # P17.03: the panel's Connections page; read-only, project required (portfolio for all-projects tokens)
@@ -205,10 +212,15 @@ ADMIN_SET_TOOLS = ("settings_set",)
 # P17.19: the process log (an all-projects token) and the call audit (a restricted token sees its own calls);
 # both read-only (READ_HINTS) and installation-wide, so neither takes project
 AUDIT_TOOLS = ("logs_get", "mcp_calls_list")
+# P24.03: the Activity stream, read-only (READ_HINTS) with scope read; project is an optional filter, the
+# stream already keeps a restricted token inside its projects (U-09)
+ACTIVITY_TOOLS = ("activity_list",)
 # P17.20: the Agents page, installation-wide (no project): tokens_list and mcp_bundle_get are read-only
 # (READ_HINTS), token_revoke only reduces access, irreversibly and idempotently (REDUCE_HINTS)
 TOKEN_READ_TOOLS = ("tokens_list", "mcp_bundle_get")
 TOKEN_REVOKE_TOOLS = ("token_revoke",)
+# P17.21: a reveal link per first call (not idempotent, like a credential link); installation-wide
+TOKEN_CREATE_TOOLS = ("mcp_token_create",)
 # P17.22: the Agents > OAuth section, installation-wide (no project): oauth_clients_list is read-only
 # (READ_HINTS), oauth_client_create adds a public client each call (LINK_HINTS), the revokes only reduce
 # access, irreversibly and idempotently (REDUCE_HINTS), oauth_dcr_set only turns DCR off (SETTINGS_HINTS)
@@ -290,6 +302,14 @@ ACTION_HINTS = {
     },
     # P9.18: reads the ad platform (open world), changes nothing there, each read is kept
     "live_entity_get": SOURCE_HINTS,
+    # P17.27: a review link per first call (not idempotent, like a credential link); it approves and sends
+    # nothing itself (not destructive, no platform call)
+    "actions_review_link": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
 }
 
 INJECTIONS = (
@@ -336,6 +356,36 @@ def _plant(warehouse: str) -> str:
         con.close()
 
 
+PLANTED_PROPOSAL = "prop_planted"
+
+
+def _plant_action(engine: Any, token_id: str, source: str, connection_id: str) -> None:
+    """One pending PUZZLE action, ``act_planted``, written straight to the state tables (its review link)."""
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with engine.begin() as conn:
+        conn.execute(
+            insert(action_proposals).values(
+                proposal_id=PLANTED_PROPOSAL, project_id=PUZZLE, token_id=token_id, rationale="",
+                evidence="[]", created_at=at, expires_at=later,
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(proposal_actions).values(
+                action_id="act_planted", proposal_id=PLANTED_PROPOSAL, seq=1, project_id=PUZZLE,
+                connection_id=connection_id, source=source, entity="campaign/1", entity_kind="campaign",
+                campaign_id="1", action_type="set_status", params="{}", before_state="{}", after_state="{}",
+                inverse="{}", warnings="[]", live_read_at=at, payload_digest="d" * 64,
+                status="pending_approval", updated_at=at,
+            )
+        )  # fmt: skip
+
+
+def _unplanted(proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The proposals other than the one the fixture plants for its review link."""
+    return [p for p in proposals if p["proposal_id"] != PLANTED_PROPOSAL]
+
+
 @pytest.fixture(scope="module")
 def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     folder = tmp_path_factory.mktemp("conformance")
@@ -345,7 +395,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     engine = open_state(state_path(folder))
     try:
         store = ProjectStore(engine)
-        write_demo(folder, store, start=date(2025, 10, 1), months=1)
+        write_demo(folder, store, end=date(2025, 10, 31), months=1)
         MemoryStore(engine).create(  # hostile note text, planted past MemoryService's screening (P18.11)
             PUZZLE,
             "planted",
@@ -363,8 +413,8 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         shutil.copyfile(target, published)
         GenerationStore(engine).record_and_switch(1, published.stat().st_size)
         snapshot = store.snapshot()
-        source = next(
-            c.source
+        source, source_connection = next(
+            (c.source, c.connection_id)
             for b in snapshot.bindings
             if b.project_id == PUZZLE
             for c in snapshot.connections
@@ -382,13 +432,25 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         tokens = TokenStore(engine)
         revoked = tokens.create("revoked")
         tokens.revoke(revoked.info.token_id)
+        puzzle = tokens.create("puzzle", projects=[PUZZLE])
+        # P24.10: one open review page the puzzle token asked for; it outlives this module's run. Its action
+        # exists and waits: a review link whose action is gone is no open request (P24.20)
+        _plant_action(engine, puzzle.info.token_id, source, source_connection)
+        review = HumanLinkStore(engine).create(
+            "review", principal=puzzle.info.token_id, subject="act_planted", payload_digest="d" * 64,
+            project_id=PUZZLE, now=datetime.now(UTC) + timedelta(hours=2),
+        )  # fmt: skip
         issued = {
             "all": tokens.create("all").token,
-            "puzzle": tokens.create("puzzle", projects=[PUZZLE]).token,
+            # P25.22: tools/list follows the token's scopes; this token lists the whole registry
+            "every": tokens.create("every", scopes=list(SCOPES)).token,
+            "puzzle": puzzle.token,
             "proposer": tokens.create("proposer", scopes=["read", "propose"], projects=[PUZZLE]).token,
             "syncer": tokens.create("syncer", scopes=["sync"], projects=[PUZZLE]).token,
             "revoked": revoked.token,
             "planted_job": str(planted_job[0]),
+            "review_link": review.link_id,
+            "review_hash": review.link_hash,
         }
     finally:
         engine.dispose()
@@ -456,6 +518,7 @@ def _assert_step_up(response: httpx.Response, scope: str) -> None:
     assert 'error="insufficient_scope"' in challenge, challenge
     assert f'scope="{scope}"' in challenge, challenge
     assert f"no {scope} scope" in response.json()["error_description"]
+    assert response.json()["error"]["data"]["error"] == "insufficient_scope"  # P24.96: a JSON-RPC error
 
 
 def _text(result: CallToolResult) -> str:
@@ -506,9 +569,16 @@ async def _lists(site: dict[str, str], who: str) -> dict[str, Any]:
 
 
 async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) -> None:
-    first = await _lists(site, "all")
-    assert first == await _lists(site, "all")
-    assert first == await _lists(site, "puzzle")
+    first = await _lists(site, "every")
+    assert first == await _lists(site, "every")
+    # P25.22 (ADR-0065): a read token lists only the read tools, the same with or without a project
+    # restriction (U-09 is checked at call time); prompts and resources are the same for every token
+    read = await _lists(site, "all")
+    assert read == await _lists(site, "puzzle")
+    assert [t["name"] for t in read["tools"]] == [
+        t["name"] for t in first["tools"] if TOOL_SCOPES[t["name"]] == "read"
+    ]
+    assert {k: v for k, v in read.items() if k != "tools"} == {k: v for k, v in first.items() if k != "tools"}
     keys = (("tools", "name"), ("prompts", "name"), ("resources", "uri"), ("templates", "uriTemplate"))
     for kind, key in keys:
         names = [item[key] for item in first[kind]]
@@ -552,8 +622,10 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *ADMIN_GET_TOOLS,
             *ADMIN_SET_TOOLS,
             *AUDIT_TOOLS,
+            *ACTIVITY_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
+            *TOKEN_CREATE_TOOLS,
             *OAUTH_TOOLS,
             *OPS_READ_TOOLS,
             *OPS_BACKUP_TOOLS,
@@ -577,7 +649,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
 
 
 async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -> None:
-    tools = (await _lists(site, "all"))["tools"]
+    tools = (await _lists(site, "every"))["tools"]
     assert forbidden_tool_names([t["name"] for t in tools]) == []  # U-02
     for t in tools:
         name = t["name"]
@@ -602,8 +674,10 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             *ADMIN_GET_TOOLS,
             *ADMIN_SET_TOOLS,
             *AUDIT_TOOLS,
+            *ACTIVITY_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
+            *TOKEN_CREATE_TOOLS,
             *OAUTH_TOOLS,
             *OPS_READ_TOOLS,
             *OPS_BACKUP_TOOLS,
@@ -626,6 +700,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             if name in REPO_ADD_TOOLS
             else LINK_HINTS
             if name in LINK_TOOLS
+            or name in TOKEN_CREATE_TOOLS
             or name in CREATE_TOOLS
             or name in PROJECT_CREATE_TOOLS
             or name in APP_ADD_TOOLS
@@ -698,7 +773,7 @@ def secret_fields(schema: Any, path: str = "") -> list[str]:
 
 async def test_no_input_schema_has_a_secret_field(site: dict[str, str]) -> None:
     """Secrets never pass through the LLM (P16.12, U-08/S-01): no tool asks for one in its arguments."""
-    tools = (await _lists(site, "all"))["tools"]
+    tools = (await _lists(site, "every"))["tools"]
     assert {
         t["name"]: secret_fields(t["inputSchema"]) for t in tools if secret_fields(t["inputSchema"])
     } == {}
@@ -748,7 +823,7 @@ async def _every_tool(site: dict[str, str]) -> dict[str, CallToolResult]:
     calls: list[tuple[str, dict[str, Any]]] = [
         ("mia_overview", {}),
         ("projects_list", {}),
-        ("project_resolve", {"text": "puzzle pals"}),
+        ("project_resolve", {"text": PROJECT_NAMES[0].lower()}),
         ("project_overview", {"project": PUZZLE}),
         ("catalog_list", {}),
         ("catalog_describe", {"table": CAMPAIGNS, "project": PUZZLE}),
@@ -761,7 +836,7 @@ async def _every_tool(site: dict[str, str]) -> dict[str, CallToolResult]:
 
 
 async def test_every_result_starts_with_provenance_and_matches_its_schema(site: dict[str, str]) -> None:
-    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "every"))["tools"]}
     results = await _every_tool(site)
     assert set(results) == set(READ_TOOLS)
     for name, result in results.items():
@@ -810,10 +885,67 @@ async def test_a_source_tool_without_a_bound_source_refuses_with_a_tool_error(si
     assert "one project" in _text(results[1])
 
 
+# --- arguments (P24.86) ------------------------------------------------------------------------------------
+
+
+def _minimal(schema: dict[str, Any]) -> dict[str, Any]:
+    """A value of the declared type for each required argument (the refusal comes before any is used)."""
+    samples = {"string": "x", "integer": 1, "number": 1, "boolean": False, "array": [], "object": {}}
+    out: dict[str, Any] = {}
+    for name in schema.get("required", []):
+        prop = schema.get("properties", {}).get(name, {})
+        if "enum" in prop:
+            out[name] = prop["enum"][0]
+            continue
+        kinds = [prop.get("type")] + [p.get("type") for p in prop.get("anyOf", []) if isinstance(p, dict)]
+        kind = next((k for k in kinds if k in samples), "string")
+        out[name] = samples[kind]
+    return out
+
+
+async def test_every_tool_refuses_an_unknown_argument_by_name(site: dict[str, str]) -> None:
+    tools = (await _lists(site, "every"))["tools"]
+    assert len(tools) > 50
+    calls = [(t["name"], {**_minimal(t["inputSchema"]), "zz_not_an_argument": 1}) for t in tools]
+    # every scope, so each call reaches the argument check (P25.22: an unlisted tool is refused by scope)
+    results = await _calls(site, "every", calls, mode="legacy")
+    for (name, _), result in zip(calls, results, strict=True):
+        text = _text(result)
+        assert result.is_error, (name, text[:200])
+        assert text.startswith(f"{name}: unknown argument `zz_not_an_argument`"), (name, text[:200])
+        assert "; this tool takes:" in text, (name, text)
+
+
+async def test_a_missing_argument_names_what_is_expected(site: dict[str, str]) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = [
+        ("repo_search", {"project": PUZZLE, "repo": "app", "query": "paywall"}),
+        ("memory_read", {"project": PUZZLE, "slug": "planted"}),
+        ("sql_page", {"project": PUZZLE, "query_id": "q-1", "budget": "lots"}),
+    ]
+    search, memory, page = await _calls(site, "all", calls, mode="legacy")
+    for result in (search, memory, page):
+        assert result.is_error
+        assert "pydantic" not in _text(result)
+        assert "validation error for" not in _text(result)
+    assert "`pattern` is missing" in _text(search), _text(search)
+    assert "`query`" in _text(search), _text(search)
+    assert "`slugs`" in _text(memory), _text(memory)
+    assert '`budget` must be an integer (you sent "lots")' in _text(page), _text(page)
+
+
+async def test_repo_log_refuses_since_by_name(site: dict[str, str]) -> None:
+    (result,) = await _calls(
+        site, "all", [("repo_log", {"project": PUZZLE, "repo": "app", "since": "2025-04-01"})]
+    )
+    assert result.is_error
+    assert "unknown argument `since`" in _text(result), _text(result)
+    assert "this tool takes: " in _text(result)
+
+
 async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot_plan(
     site: dict[str, str],
 ) -> None:
-    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "every"))["tools"]}
     action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
     propose = {"project": PUZZLE, "actions": [action], "rationale": "test"}
     results = await _calls(
@@ -845,7 +977,7 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     caps = _ok(results[0])
     assert caps["master_switch"] == "off"
     assert all(not a["enabled"] for p in caps["platforms"] for a in p["actions"])
-    assert _ok(results[1])["proposals"] == []
+    assert _unplanted(_ok(results[1])["proposals"]) == []
     assert "one project" in _text(results[3])
     assert "unknown proposal" in _text(results[4])
     assert "no propose scope" in _text(results[5])  # a read token cannot propose
@@ -856,7 +988,8 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     assert "nothing recorded" in _text(proposer[0])
     # every catalog platform has write specs since P9.09: a fresh installation refuses on the master switch
     assert "master switch is off" in _text(proposer[0])
-    assert _ok((await _calls(site, "all", [("actions_list", {"project": PUZZLE})]))[0])["proposals"] == []
+    listed = _ok((await _calls(site, "all", [("actions_list", {"project": PUZZLE})]))[0])["proposals"]
+    assert _unplanted(listed) == []  # the refused proposal recorded nothing
 
 
 async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> None:
@@ -883,6 +1016,28 @@ async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> 
     _assert_step_up(_step_up(site, "all", *sync), "sync")
     proposer = await _calls(site, "proposer", [sync])
     assert "scope" not in _text(proposer[0])  # propose implies sync
+
+
+async def test_a_step_up_refusal_reaches_an_sdk_client_as_its_text(site: dict[str, str]) -> None:
+    """P24.96: the step-up 403 carries a JSON-RPC error body, so a 2026-07-28 client on the MCP Python SDK
+    shows the refusal's text (the ``propose_access`` page) instead of "Server returned an error response"."""
+    action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
+    http, client = _client(site, "syncer")
+    async with http, client:
+        with pytest.raises(MCPError) as refused:
+            await client.call_tool(
+                "actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "t"}
+            )
+    message = refused.value.error.message
+    assert "Server returned an error response" not in message
+    assert "this token has no propose scope; actions_propose needs propose" in message
+    assert "human_step_link step=propose_access" in message
+    assert "/agents?section=connect&permissions=propose" in message
+    raw = _step_up(site, "syncer", "actions_propose", {"project": PUZZLE})
+    body = raw.json()
+    assert body["jsonrpc"] == "2.0"
+    assert body["error"]["message"] == message
+    assert body["error"]["data"] == {"error": "insufficient_scope", "scope": "propose"}
 
 
 # --- injection set (S-08) ----------------------------------------------------------------------------------
@@ -959,6 +1114,7 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         "jobs[].error",
         "jobs[].waiting_for",
         "connections[].last_test_result",  # P16.05: a connection test's redacted error
+        "repositories[].error",  # P22.05: a bound repository's last git error
     ]
     planted = next(s for s in sync["streams"] if s["stream"] == "planted")
     assert planted["last_error"] == escape(JOB_ERROR)
@@ -997,9 +1153,57 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         assert _ok(result)["untrusted"]["fields"] == expected
 
 
+async def test_activity_list_answers_with_provenance_and_marks_its_text(site: dict[str, str]) -> None:
+    """P24.03: ``activity_list`` is read-only with scope ``read``, starts with provenance, matches its schema,
+    and a pull's hostile error comes back escaped and marked (S-08); its CSV export is marked too."""
+    schemas = {t["name"]: t for t in (await _lists(site, "every"))["tools"]}
+    tool = schemas["activity_list"]
+    assert tool["annotations"]["readOnlyHint"] is True
+    assert TOOL_SCOPES["activity_list"] == "read"
+    page, export = await _calls(
+        site,
+        "all",
+        [("activity_list", {"kind": "pull", "limit": 100}), ("activity_list", {"export_format": "csv"})],
+    )
+    data = _ok(page)
+    Draft202012Validator(tool["outputSchema"]).validate(data)
+    assert list(data)[:2] == ["provenance", "untrusted"]
+    assert "events[].detail" in data["untrusted"]["fields"]
+    planted = [e for e in data["events"] if e["summary"].startswith("Sync of planted")]
+    assert [e["detail"] for e in planted] == [escape(JOB_ERROR)]
+    _assert_not_forged(_text(page))
+    exported = _ok(export)
+    assert exported["export"].startswith("at,kind,")
+    assert "export" in exported["untrusted"]["fields"]
+    _assert_not_forged(_text(export))
+
+
+async def test_human_requests_list_answers_with_provenance_and_holds_no_link(site: dict[str, str]) -> None:
+    """P24.10: ``human_requests_list`` is read-only with scope ``read``, starts with provenance, matches its
+    schema, marks the names people typed (S-08) and lists the open review page without its ID or hash."""
+    schemas = {t["name"]: t for t in (await _lists(site, "every"))["tools"]}
+    tool = schemas["human_requests_list"]
+    assert tool["annotations"]["readOnlyHint"] is True
+    assert TOOL_SCOPES["human_requests_list"] == "read"
+    for who in ("all", "puzzle"):
+        [result] = await _calls(site, who, [("human_requests_list", {})])
+        data = _ok(result)
+        Draft202012Validator(tool["outputSchema"]).validate(data)
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        assert _text(result).lstrip("{\n ").startswith('"provenance": ')  # JSON text, provenance first
+        assert "requests[].requester" in data["untrusted"]["fields"]
+        planted = [r for r in data["requests"] if r["action_id"] == "act_planted"]
+        assert [(r["purpose"], r["requester"], r["project_id"]) for r in planted] == [
+            ("review", "puzzle", PUZZLE)
+        ]
+        assert site["review_link"] not in _text(result)
+        assert site["review_hash"] not in _text(result)
+        assert "d" * 64 not in _text(result)
+
+
 async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, str]) -> None:
     """P18.11 (S-08, U-03): note text written by people and agents is untrusted like source text."""
-    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "every"))["tools"]}
     calls: list[tuple[str, dict[str, Any]]] = [
         ("memory_index", {"project": PUZZLE}),
         ("memory_read", {"project": PUZZLE, "slugs": ["planted", "ads"], "follow_links": 1}),
@@ -1099,7 +1303,7 @@ def test_scope_matrix_with_a_stub_memory_write_tool(monkeypatch: pytest.MonkeyPa
         app: Any = client.app
         set_public_url(app.state.state_engine, MATRIX_ISSUER)
         apply_public_url(app.state.mcp_server, MATRIX_ISSUER)
-        ProjectStore(app.state.state_engine).create_project("Puzzle Pals", project_id=PUZZLE)
+        ProjectStore(app.state.state_engine).create_project(PROJECT_NAMES[0], project_id=PUZZLE)
         server: MCPServer = app.state.mcp_server
 
         @server.tool(

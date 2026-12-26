@@ -26,7 +26,8 @@
   Its changed-file names are read NUL-framed (``-z``), never C-quoted, before the scope and deny checks.
 
 All repo text (file contents, file names, commit subjects, author names) is untrusted data (S-08); the MCP
-layer marks it. MIA never writes to a repository.
+layer marks it. MIA never writes to a repository it syncs; the demo writes its own local copy
+(``mia.demo.repo``), which these reads treat like any clone.
 """
 
 import fnmatch

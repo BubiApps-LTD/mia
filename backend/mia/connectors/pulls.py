@@ -127,6 +127,7 @@ from mia.scheduler.model import (
 )
 from mia.scheduler.queue import JobQueue, day_range
 from mia.scheduler.runner import DropJob, Handler, StopJob
+from mia.state.builtin import builtin_pulls_on
 from mia.state.connections import (
     ConnectionStreamStore,
     credential_record_id,
@@ -134,12 +135,12 @@ from mia.state.connections import (
     record_lake_account,
     saved_credential_fields,
 )
+from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, demo_connections
 from mia.state.ga4 import SavedReportStore
 from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
-from mia.state.setup import MODE_KEY
 from mia.warehouse.publisher import mark_dirty, mark_job_published_now
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
@@ -251,6 +252,7 @@ class _RecordingWriter(LakeWriter):
         self._now = clock
         self._pulled_at = clock()
         self.written = 0  # lake records this job committed (P11.62)
+        self.rows = 0  # the rows those records hold, as the source returned them (P24.18)
 
     def _stamp(self) -> datetime:
         return self._pulled_at
@@ -276,6 +278,7 @@ class _RecordingWriter(LakeWriter):
         record = super().write_pull(meta, schema, batches, pulled_at=self._pulled_at, stored=stored)
         mark_dirty(self._engine, self._marked(), record.pulled_at)
         self.written += 1
+        self.rows += record.rows
         return record
 
 
@@ -335,14 +338,20 @@ class ConnectionPulls:
         snapshot = self._projects.snapshot()
         bound = {(b.connection_id, b.selector_type) for b in snapshot.bindings}
         held = self._current_holds()
-        demo = get_setting(self._engine, MODE_KEY) == "demo"
+        real_source = builtin_pulls_on(self._engine)
+        made_by_demo = demo_connections(self._engine)
         out: list[StreamPlan] = []
         for c in snapshot.connections:
             connector = shipped.get(c.source)
             if connector is None or c.status != PLANNED_STATUS:
                 continue
-            if demo and _no_credential(connector):
-                continue  # P14.06: a real ECB backfill would replace the demo's synthetic rates
+            if c.connection_id in made_by_demo:
+                continue  # P22 review r1: its data is in the lake; an older saved key stays unused
+            if _no_credential(connector) and not real_source:
+                # P24.85: a built-in source (ECB) waits for the first real source; an empty or demo-only
+                # install calls no host, and the demo's seeded rates serve demo answers
+                self._wait_for_real_source(c.connection_id)
+                continue
             if not _no_credential(connector) and records.load(credential_record_id(c.connection_id)) is None:
                 continue  # the demo's connections: their data is in the lake, nothing to pull
             selector = getattr(connector, "bound_selector", None)
@@ -459,6 +468,14 @@ class ConnectionPulls:
         if get_setting(self._engine, key):
             set_setting(self._engine, key, {})
         self._waiting.add(connection_id)
+
+    def _wait_for_real_source(self, connection_id: str) -> None:
+        """Drop the queued jobs and schedule of a built-in connection while the install holds no real source
+        (P24.85), once per run; its history is queued again when the first real source arrives."""
+        if connection_id in self._waiting:
+            return
+        self._wait_for_binding(connection_id)
+        self._backfilled = {key for key in self._backfilled if key[0] != connection_id}
 
     def _queue_backfill(self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan]) -> None:
         """Queue the history backfill of each planned ``date_window`` stream once (newest chunk first)."""
@@ -748,7 +765,19 @@ class ConnectionPulls:
                 kind=UNKNOWN_STREAM,
             )
         values: Mapping[str, str] = {}
+        if _no_credential(shipped) and not await anyio.to_thread.run_sync(builtin_pulls_on, self._engine):
+            # P24.85: a chunk queued before the demo was chosen (or by an older version) is dropped with the
+            # rest of the built-in's queue; no client is built, so no call leaves the install
+            await anyio.to_thread.run_sync(self._wait_for_real_source, job.source_id)
+            raise DropJob(
+                "not scheduled: this install holds no real source yet, "
+                "so the built-in ECB rates are not pulled"
+            )
         if not _no_credential(shipped):  # P14.06: a built-in source (ECB) needs no credential
+            if job.source_id in await anyio.to_thread.run_sync(demo_connections, self._engine):
+                # P22 review r1: a demo connection runs on the sandbox; a key an earlier version saved for it
+                # is never decrypted, so no pull of it reaches the provider
+                raise StopJob(DEMO_CREDENTIAL_REFUSAL)
             try:
                 values = await anyio.to_thread.run_sync(self._credential, job.source_id)
             except LookupError:
@@ -807,6 +836,8 @@ class ConnectionPulls:
         if restating:
             await anyio.to_thread.run_sync(self._restated, job.source_id, job.stream, start, end)
         await self._plan_requested(connector, job, spec)
+        if writer.written > 0:  # P24.18: the run history's Rows; a pull that recorded nothing keeps NULL
+            await anyio.to_thread.run_sync(JobQueue(self._engine).record_rows, job.job_id, writer.rows)
         # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
         return writer.written > 0
 

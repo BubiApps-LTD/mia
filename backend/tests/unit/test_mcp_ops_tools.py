@@ -12,6 +12,7 @@ runs only from MIA's confirm page (P17.29, U-04). All need the admin scope and a
 import base64
 import functools
 import json
+import re
 import shutil
 import threading
 import time
@@ -44,6 +45,7 @@ from mia.state import open_state, state_path
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectStore
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
@@ -58,7 +60,12 @@ listening ports (any process, or a test on another worker, opens and closes port
 @pytest.fixture
 def site(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         yield client
 
 
@@ -112,6 +119,9 @@ async def test_doctor_and_backup_over_mcp_match_the_cli(
     _, out = _cli_json(capsys, ["doctor", "--json"])
     cli = json.loads(out)
     assert (got["version"], got["build"]) == (cli["version"], cli["build"])
+    # P24.40: structuredContent carries the check time, like the CLI's JSON
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", got["checked_at"])
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", cli["checked_at"])
     assert [(c["name"], c["status"]) for c in got["checks"]] == [
         (c["name"], c["status"]) for c in cli["checks"]
     ]
@@ -265,7 +275,7 @@ async def test_rebuild_and_compact_over_mcp_run_as_writer_jobs(
     lake = data_dir / "lake"
     state = open_state(state_path(data_dir))
     try:
-        write_demo(data_dir, ProjectStore(state), start=date(2025, 10, 1), months=4)
+        write_demo(data_dir, ProjectStore(state), end=date(2026, 1, 31), months=4)
     finally:
         state.dispose()
     stale = _stale_pull(lake)
@@ -275,7 +285,10 @@ async def test_rebuild_and_compact_over_mcp_run_as_writer_jobs(
     app = create_app()
     with TestClient(app, base_url=ORIGIN) as site:
         engine = app.state.state_engine
-        assert site.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            site.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(site)}).status_code
+            == 201
+        )
         server = app.state.mcp_server
         listed = {t.name: t for t in await server.list_tools()}
         for tool in MAINTENANCE:

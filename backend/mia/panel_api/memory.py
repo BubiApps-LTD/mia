@@ -24,30 +24,38 @@ state-changing ones (``require_session``).
   ``application/zip``, at most 2 MB and 200 files) through ``mia.memory.importer`` (the same import as
   ``memory_import``); the report lists accepted, refused (rule and line), skipped and renamed files. The
   owner's import writes unconfirmed ``import`` revisions and is never held.
+- ``POST /api/projects/{id}/memory/notes/{slug}/confirm`` (P19.04): the owner confirms the current revision
+  (``base_revision``); no revision is written.
+- ``GET /api/projects/{id}/memory/proposals``: the pending held writes, each with its diff against the note as
+  it is now and ``conflict`` when the note moved since; ``POST .../proposals/{proposal_id}/approve`` (optional
+  ``note``: "Edit and approve" a held create or update) and ``.../reject`` (a reason). Confirm, the queue and
+  the decisions are panel-only (``approval``, ADR-0052): agents never read a pending proposal.
 
 A write is authored ``owner`` with the panel session ID as actor and is born confirmed (the store sets
 ``confirmed_revision``); it is never held for review. A refusal answers ``{"detail": {"code", "message"}}``
 with the pipeline's code (``memory_budget``, ``memory_screen``, ``memory_conflict``, ``memory_duplicate``,
 ...): 404 for ``memory_not_found``, 409 for a conflict, an existing slug or a wrong state, else 422. The
 panel gets the raw Markdown (its renderer sanitizes it); agents get it escaped from the memory tools. An
-unknown project is 404 (U-09). Confirm and review routes come with P19.
+unknown project is 404 (U-09).
 """
 
+import difflib
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Engine
 
+from mia.actions.catalog import REJECT_CODE_OTHER, RejectCode
 from mia.mcp.memory_tools import RULES_URI, Kind, matching_line, revision_diff
 from mia.mcp.resources import load_memory_rules
 from mia.memory import settings as memory_settings
 from mia.memory.budget import MAX_ACTIVE_BODY_BYTES, MAX_ACTIVE_NOTES, plain_limit_rows, size
 from mia.memory.export import vault, vault_file_name, vault_zip
-from mia.memory.freshness import is_stale, superseded_by
+from mia.memory.freshness import is_stale, review_by, superseded_by
 from mia.memory.importer import MAX_ZIP_BYTES, MemoryImportError, files_from_zip, import_files
 from mia.memory.index import entries, note_flags, render_brief
 from mia.memory.kinds import GENERATED_PAGES, backlinks
@@ -61,6 +69,7 @@ from mia.memory.store import (
     MemoryStoreError,
     Note,
     NoteContent,
+    Proposal,
     WriteMeta,
 )
 from mia.panel_api.auth import require_session
@@ -86,6 +95,9 @@ class MemoryUsage(_Body):
     bytes_limit: int
     pending_review: int
     """Notes with an agent write waiting for the owner."""
+    to_review: int
+    """The review queue (P19.04): held writes, plus active notes unconfirmed, changed since confirmed or
+    stale."""
 
 
 class MemoryIndexNote(_Body):
@@ -103,6 +115,10 @@ class MemoryIndexNote(_Body):
     """agent, owner, import or system: who wrote the current revision (the Memory tab's author mark)."""
     client_name: str | None
     """The agent's self-reported client name, escaped by the panel; null for a person."""
+    revision: int
+    """The note's current revision (the base of a confirm, P19.04)."""
+    confirmed_revision: int | None
+    """The revision a person confirmed, or null."""
 
 
 class MemoryOverview(_Body):
@@ -137,6 +153,9 @@ class MemoryNoteView(_Body):
     confirmed: bool
     """A person confirmed the current revision."""
     updated_at: str
+    created_at: str
+    """When the note was created; a note deleted and created again under the slug has another one, so a
+    write names it as ``base_created_at`` to write on the very note it read."""
     author_kind: str
     """agent, owner, import or system: who wrote the current revision."""
     client_name: str | None
@@ -202,7 +221,7 @@ class MemoryHistory(_Body):
 class MemoryWritten(_Body):
     provenance: str
     project_id: str
-    action: Literal["create", "update", "archive", "restore", "revert"]
+    action: Literal["create", "update", "archive", "restore", "revert", "confirm"]
     note: MemoryNoteView
 
 
@@ -213,6 +232,9 @@ class MemoryNoteWrite(_Body):
     body: str = Field(max_length=20_000)
     base_revision: int | None = Field(default=None, ge=1)
     """Absent to create; the current revision to replace the note whole."""
+    base_created_at: str | None = Field(default=None, max_length=64)
+    """The ``created_at`` of the note read; another note under the slug (deleted and created again) is
+    ``memory_conflict`` even at the same revision."""
     reason: str | None = Field(default=None, max_length=500)
     sources: list[str] = Field(default_factory=list, max_length=20)
     as_of: str | None = Field(default=None, max_length=10)
@@ -236,6 +258,8 @@ class MemoryRunlogEntry(_Body):
 
 class MemoryStatusChange(_Body):
     base_revision: int = Field(ge=1)
+    base_created_at: str | None = Field(default=None, max_length=64)
+    """As on ``MemoryNoteWrite``: the ``created_at`` of the note read."""
     reason: str | None = Field(default=None, max_length=500)
 
 
@@ -276,6 +300,112 @@ class MemorySettingsPatch(_Body):
 
 class MemoryReviewSetting(_Body):
     review_every_write: bool
+
+
+class MemoryConfirm(_Body):
+    base_revision: int = Field(ge=1)
+    """The revision the owner read and confirms."""
+
+
+class MemoryProposalView(_Body):
+    proposal_id: str
+    slug: str
+    action: Literal["create", "update", "archive", "restore", "revert", "delete"]
+    kind: str
+    title: str
+    summary: str
+    body: str
+    """The note as the held write would leave it (raw Markdown; the panel's renderer sanitizes it)."""
+    status: Literal["active", "archived"]
+    base_revision: int | None
+    """The revision the agent wrote against; null for a held create."""
+    reverted_from: int | None
+    current_revision: int | None
+    """The note's revision now; null when the note does not exist (yet, or any more)."""
+    conflict: bool
+    """The note moved since the write was held: approving it is refused as ``memory_conflict``."""
+    as_of: str | None
+    """The fact date the held write would leave on the note."""
+    supersedes: str | None
+    """The note the held write would mark as superseded."""
+    current_as_of: str | None
+    """The note's fact date now; null when it has none or the note does not exist."""
+    current_supersedes: str | None
+    """The note the note supersedes now; null when none or the note does not exist."""
+    verified_at: str | None
+    """The verification date approving the held write leaves on the note (P19.24); null for a held create
+    (its approval verifies the note on the day it is approved) and a held delete."""
+    review_by: str | None
+    """The review deadline approving the held write leaves on the note; null as ``verified_at``."""
+    current_verified_at: str | None
+    """The note's verification date now; null when it has none or the note does not exist."""
+    current_review_by: str | None
+    """The note's review deadline now; null when it has none or the note does not exist."""
+    owner_verified_at: str | None
+    """The verification date "Edit and approve" leaves on the note (P19.26): the owner's own revision is
+    verified on the day it is saved, today on the panel's clock; null for a held create (it has no note
+    yet), delete, archive, restore or revert."""
+    owner_review_by: str | None
+    """The review deadline "Edit and approve" leaves on the note, calculated from ``owner_verified_at``;
+    null as ``owner_verified_at``."""
+    diff: str
+    """Unified diff from the note as it is now to the held write (title, summary, status, as_of,
+    supersedes, and for an existing note verified_at and review_by, body); empty when the held write changes
+    none of them."""
+    author_kind: str
+    actor: str | None
+    client_name: str | None
+    reason: str | None
+    sources: list[str]
+    created_at: str
+    proposal_status: Literal["pending", "approved", "rejected"]
+    decided_at: str | None
+    decision_note: str | None
+    decision_code: str | None = None
+    """A rejection's code (P24 review r1); null for an approval or a rejection without one."""
+
+
+class MemoryProposals(_Body):
+    provenance: str
+    project_id: str
+    proposals: list[MemoryProposalView]
+    """Oldest first."""
+
+
+class MemoryApprovalEdit(_Body):
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(min_length=1, max_length=300)
+    body: str = Field(max_length=20_000)
+    as_of: str | None = Field(default=None, max_length=10)
+    supersedes: str | None = Field(default=None, max_length=64)
+    """``as_of`` and ``supersedes`` left out keep the held write's values; set (null included), they replace
+    them (P19.19)."""
+
+
+class MemoryApproval(_Body):
+    note: MemoryApprovalEdit | None = None
+    """Absent: approve the held write as it is; set: "Edit and approve" (a held create or update only)."""
+
+
+class MemoryRejection(_Body):
+    code: RejectCode | None = None
+    """Why, as one of the reject codes the Approvals inbox offers (P24 review r1), apart from the note."""
+    reason: str | None = Field(default=None, max_length=500)
+    """The owner's note; needed without a code and with ``other``. Screened for secrets before it is kept."""
+
+    @model_validator(mode="after")
+    def _other_needs_text(self) -> "MemoryRejection":
+        if self.code == REJECT_CODE_OTHER and not (self.reason or "").strip():
+            raise ValueError("a rejection with the code other needs a text")
+        return self
+
+
+class MemoryDecision(_Body):
+    provenance: str
+    project_id: str
+    proposal: MemoryProposalView
+    note: MemoryNoteView | None
+    """The note after the decision; null when an approved delete removed it or a rejected create never was."""
 
 
 # --- helpers ---------------------------------------------------------------------------------------------
@@ -352,6 +482,7 @@ def _view(
         confirmed_revision=note.confirmed_revision,
         confirmed=note.confirmed_revision is not None and note.confirmed_revision == note.current_revision,
         updated_at=note.updated_at,
+        created_at=note.created_at,
         author_kind=author_kind,
         client_name=client_name,
         stale=is_stale(note, today=today),
@@ -381,6 +512,98 @@ def _written(request: Request, engine: Engine, project_id: str, action: str, not
     )
 
 
+def _lines(item: Note | Proposal, dates: tuple[str | None, str | None] | None = None) -> list[str]:
+    # as_of and supersedes are part of the diff, so a change of only one of them is shown (P19.20); so are
+    # the verification date and review deadline an approval leaves on an existing note (P19.24)
+    verified = (
+        [] if dates is None else [f"verified_at: {dates[0] or 'none'}", f"review_by: {dates[1] or 'none'}"]
+    )
+    return [
+        f"title: {item.title}",
+        f"summary: {item.summary}",
+        f"status: {item.status}",
+        f"as_of: {item.as_of or 'none'}",
+        f"supersedes: {item.supersedes or 'none'}",
+        *verified,
+        "",
+        *item.body.split("\n"),
+    ]
+
+
+def _applied_dates(proposal: Proposal, note: Note | None) -> tuple[str | None, str | None]:
+    """The verification date and review deadline approving ``proposal`` leaves on the existing ``note``: a
+    held write stores the note as it would leave it, dates included (P19.17); a proposal stored without
+    them keeps the note's own, as its approval does."""
+    if note is None or proposal.action in ("create", "delete"):
+        return None, None
+    if proposal.verified_at is None:
+        return note.verified_at, note.review_by
+    return proposal.verified_at, proposal.review_by
+
+
+def _owner_dates(proposal: Proposal, note: Note | None, today: date) -> tuple[str | None, str | None]:
+    """The verification date and review deadline "Edit and approve" leaves on the existing ``note``: the
+    owner's revision is verified on the day it is saved (``MemoryService`` dates a person's write today)."""
+    if note is None or proposal.action != "update":
+        return None, None
+    return today.isoformat(), review_by(proposal.kind, today).isoformat()
+
+
+def _proposal_view(proposal: Proposal, note: Note | None, now: datetime) -> MemoryProposalView:
+    applied_verified_at, applied_review_by = _applied_dates(proposal, note)
+    owner_verified_at, owner_review_by = _owner_dates(proposal, note, now.date())
+    before = [] if note is None else _lines(note, (note.verified_at, note.review_by))
+    after = (
+        []
+        if proposal.action == "delete"
+        else _lines(proposal, None if note is None else (applied_verified_at, applied_review_by))
+    )
+    current = None if note is None else note.current_revision
+    return MemoryProposalView(
+        proposal_id=proposal.proposal_id,
+        slug=proposal.slug,
+        action=proposal.action,  # type: ignore[arg-type]
+        kind=proposal.kind,
+        title=proposal.title,
+        summary=proposal.summary,
+        body=proposal.body,
+        status="archived" if proposal.status == "archived" else "active",
+        base_revision=proposal.base_revision,
+        reverted_from=proposal.reverted_from,
+        current_revision=current,
+        conflict=current != proposal.base_revision,
+        as_of=proposal.as_of,
+        supersedes=proposal.supersedes,
+        current_as_of=None if note is None else note.as_of,
+        current_supersedes=None if note is None else note.supersedes,
+        verified_at=applied_verified_at,
+        review_by=applied_review_by,
+        current_verified_at=None if note is None else note.verified_at,
+        current_review_by=None if note is None else note.review_by,
+        owner_verified_at=owner_verified_at,
+        owner_review_by=owner_review_by,
+        diff="\n".join(
+            difflib.unified_diff(
+                before,
+                after,
+                fromfile="empty" if current is None else f"r{current}",
+                tofile="held write",
+                lineterm="",
+            )
+        ),
+        author_kind=proposal.author_kind,
+        actor=proposal.actor,
+        client_name=proposal.client_name,
+        reason=proposal.reason,
+        sources=list(proposal.sources),
+        created_at=proposal.created_at,
+        proposal_status=proposal.proposal_status,  # type: ignore[arg-type]
+        decided_at=proposal.decided_at,
+        decision_note=proposal.decision_note,
+        decision_code=proposal.decision_code,
+    )
+
+
 # --- routes ----------------------------------------------------------------------------------------------
 
 router = APIRouter(tags=["memory"], dependencies=[Depends(require_session)])
@@ -399,9 +622,11 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
     store = MemoryStore(engine)
     every = store.list(project_id, include_archived=True)
     active = [n for n in every if n.status == "active"]
-    pending = {p.slug for p in store.pending_proposals(project_id)}
+    held = store.pending_proposals(project_id)
+    pending = {p.slug for p in held}
     marks = superseded_by(every)
     authors = {n.slug: _author(store, project_id, n.slug) for n in every}
+    by_slug = {n.slug: n for n in every}
     listed = [
         MemoryIndexNote(
             slug=e.slug,
@@ -414,6 +639,8 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             body_bytes=e.body_bytes,
             author_kind=authors[e.slug][0],
             client_name=authors[e.slug][1],
+            revision=by_slug[e.slug].current_revision,
+            confirmed_revision=by_slug[e.slug].confirmed_revision,
         )
         for e in entries(active, pending=pending, today=now.date())
     ]
@@ -429,10 +656,13 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             body_bytes=size(n.body),
             author_kind=authors[n.slug][0],
             client_name=authors[n.slug][1],
+            revision=n.current_revision,
+            confirmed_revision=n.confirmed_revision,
         )
         for n in every
         if n.status == "archived"
     ]
+    attention = {"unconfirmed", "changed since confirmed", "stale"}
     used = sum(size(n.body) for n in active)
     return MemoryOverview(
         provenance=(
@@ -449,6 +679,7 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             bytes_used=used,
             bytes_limit=MAX_ACTIVE_BODY_BYTES,
             pending_review=len(pending),
+            to_review=len(held) + sum(1 for n in listed if attention.intersection(n.flags)),
         ),
     )
 
@@ -583,8 +814,12 @@ async def put_memory_note(
             lambda: service.create(project_id, slug, content, meta, now=now, distinct_from=body.distinct_from)
         )
         return _written(request, engine, project_id, "create", note)
-    base = body.base_revision
-    note = _run(lambda: service.update(project_id, slug, content, base_revision=base, meta=meta, now=now))
+    base, created = body.base_revision, body.base_created_at
+    note = _run(
+        lambda: service.update(
+            project_id, slug, content, base_revision=base, meta=meta, now=now, base_created_at=created
+        )
+    )
     return _written(request, engine, project_id, "update", note)
 
 
@@ -643,7 +878,16 @@ def _set_status(
     meta = _owner(session, body.reason)
     _at_text, now = _at(request)
     write = service.archive if action == "archive" else service.restore
-    note = _run(lambda: write(project_id, slug, base_revision=body.base_revision, meta=meta, now=now))
+    note = _run(
+        lambda: write(
+            project_id,
+            slug,
+            base_revision=body.base_revision,
+            meta=meta,
+            now=now,
+            base_created_at=body.base_created_at,
+        )
+    )
     return _written(request, engine, project_id, action, note)
 
 
@@ -698,6 +942,130 @@ async def delete_memory_note(
     _at_text, now = _at(request)
     _run(lambda: service.delete(project_id, slug, base_revision=base_revision, meta=meta, now=now))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- review queue (P19.04): panel-only, approval (ADR-0052) ----------------------------------------------
+
+
+@router.post(f"{_PREFIX}/notes/{{slug}}/confirm", operation_id="confirmMemoryNote")
+async def confirm_memory_note(
+    project_id: ProjectId, slug: Slug, body: MemoryConfirm, request: Request, session: Session
+) -> MemoryWritten:
+    """Confirm the note's current revision: an agent's later change to it waits for your review."""
+    engine, _name = _project(request, project_id)
+    service = _service(request, engine)
+    meta = _owner(session, None)
+    at, now = _at(request)
+    note = _run(lambda: service.confirm(project_id, slug, base_revision=body.base_revision, meta=meta))
+    store = MemoryStore(engine)
+    return MemoryWritten(
+        provenance=(
+            f"provenance: project memory of {project_id}, revision r{note.current_revision} of note {slug}"
+            f" confirmed by the owner in the panel at {at}; no revision written"
+        ),
+        project_id=project_id,
+        action="confirm",
+        note=_view(store, store.list(project_id, include_archived=True), note, now),
+    )
+
+
+@router.get(f"{_PREFIX}/proposals", operation_id="listMemoryProposals")
+async def list_memory_proposals(project_id: ProjectId, request: Request) -> MemoryProposals:
+    """The agent writes held for your review, oldest first, each with its diff against the note now."""
+    engine, _name = _project(request, project_id)
+    at, now = _at(request)
+    store = MemoryStore(engine)
+    notes = {n.slug: n for n in store.list(project_id, include_archived=True)}
+    pending = store.pending_proposals(project_id)
+    return MemoryProposals(
+        provenance=(
+            f"provenance: project memory of {project_id}, {len(pending)} agent writes held for the owner's"
+            f" review, read by MIA at {at}"
+        ),
+        project_id=project_id,
+        proposals=[_proposal_view(p, notes.get(p.slug), now) for p in pending],
+    )
+
+
+def _decided(
+    request: Request, engine: Engine, project_id: str, proposal: Proposal, note: Note | None
+) -> MemoryDecision:
+    at, now = _at(request)
+    store = MemoryStore(engine)
+    notes = store.list(project_id, include_archived=True)
+    current = note if note is not None else next((n for n in notes if n.slug == proposal.slug), None)
+    what = "approved" if proposal.proposal_status == "approved" else "rejected"
+    return MemoryDecision(
+        provenance=(
+            f"provenance: project memory of {project_id}, held {proposal.action} of note {proposal.slug}"
+            f" {what} by the owner in the panel at {at}"
+        ),
+        project_id=project_id,
+        proposal=_proposal_view(proposal, current, now),
+        note=None if current is None else _view(store, notes, current, now),
+    )
+
+
+ProposalId = Annotated[str, Path(min_length=1, max_length=64)]
+
+
+def _held(engine: Engine, project_id: str, proposal_id: str) -> Proposal:
+    store = MemoryStore(engine)
+    with engine.connect() as conn:
+        return store.proposal_in(conn, project_id, proposal_id)
+
+
+@router.post(f"{_PREFIX}/proposals/{{proposal_id}}/approve", operation_id="approveMemoryProposal")
+async def approve_memory_proposal(
+    project_id: ProjectId, proposal_id: ProposalId, body: MemoryApproval, request: Request, session: Session
+) -> MemoryDecision:
+    """Apply the held write as a revision through the same checks, or your edited text (Edit and approve)."""
+    engine, _name = _project(request, project_id)
+    service = _service(request, engine)
+    meta = _owner(session, "approved a held agent write", ["panel"])
+    _at_text, now = _at(request)
+    edit = body.note
+    content: NoteContent | None = None
+    if edit is not None:
+        # a fact field the request leaves out keeps the held write's value; one it sets (null included)
+        # replaces it (P19.19)
+        kept = edit.model_fields_set
+        if "as_of" in kept and "supersedes" in kept:
+            as_of, supersedes = edit.as_of, edit.supersedes
+        else:
+            held = _run(lambda: _held(engine, project_id, proposal_id))
+            as_of = edit.as_of if "as_of" in kept else held.as_of
+            supersedes = edit.supersedes if "supersedes" in kept else held.supersedes
+        content = NoteContent(
+            kind="topic",  # the held write's kind is kept
+            title=edit.title,
+            summary=edit.summary,
+            body=edit.body,
+            as_of=as_of,
+            supersedes=supersedes,
+        )
+    proposal, note = _run(lambda: service.approve(project_id, proposal_id, meta, now=now, content=content))
+    return _decided(request, engine, project_id, proposal, note)
+
+
+@router.post(f"{_PREFIX}/proposals/{{proposal_id}}/reject", operation_id="rejectMemoryProposal")
+async def reject_memory_proposal(
+    project_id: ProjectId, proposal_id: ProposalId, body: MemoryRejection, request: Request, session: Session
+) -> MemoryDecision:
+    """Reject the held write with a reason; the note does not change."""
+    engine, _name = _project(request, project_id)
+    if body.code is None and not (body.reason or "").strip():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            {"code": "memory_reason", "message": "memory_reason: a rejection needs a reason"},
+        )
+    service = _service(request, engine)
+    meta = _owner(session, None)
+    _at_text, now = _at(request)
+    proposal = _run(
+        lambda: service.reject(project_id, proposal_id, meta, now=now, reason=body.reason, code=body.code)
+    )
+    return _decided(request, engine, project_id, proposal, None)
 
 
 # --- settings (P19.05) -------------------------------------------------------------------------------------

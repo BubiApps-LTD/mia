@@ -5,76 +5,45 @@ import { CircleCheck, Download, Hourglass, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import type { McpIssuedToken, McpTab } from "@/api/client";
-import { useMcpCalls } from "@/api/queries";
+import { useMcpCalls, useSetupState } from "@/api/queries";
+import { CopySnippet } from "@/components/copy-snippet";
 import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { formatUtc } from "@/connections/shared";
+import { ageTitle } from "@/lib/time";
 import {
   type AgentPlace,
+  askedScopes,
   CLIENTS,
+  PLACES,
   type ClientId,
-  clientsFor,
   clientSteps,
   defaultTokenName,
-  hasPlaceholder,
+  handOverPrompt,
   lastCallText,
-  PLACES,
+  placeFor,
+  placesFor,
   type StepCode,
   TRY_ASKING,
   usesToken,
 } from "@/mcp/clients";
+import type { Permission } from "@/mcp/requested";
 import { TokenCreateForm } from "@/mcp/token-flow";
+
+/** P24.79: shown above the token form when the agent's link asked for Suggest ad changes. */
+export const PROPOSE_ASKED_NOTE =
+  "Your agent asked to suggest ad changes. Each change still waits for your approval; agent-header never gets this permission.";
 
 const CALLS_POLL_MS = 5_000;
 const CLOCK_MS = 30_000;
 
 /** Classes of every terminal block: foreground on muted, a pair the rendered-contrast e2e holds to AA. */
 export const TERMINAL_CLASS =
-  "overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "rounded-md bg-muted p-3 font-mono text-xs text-foreground whitespace-pre-wrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-/**
- * A terminal block with a Copy button; the button copies exactly the shown text. A block that still holds
- * the token placeholder cannot be copied (V-07): the button is disabled and says why.
- */
+/** A step's terminal block: the shared copy box (P24.63), a command unless the step says otherwise. */
 export function CodeBlock({ code }: { code: StepCode }) {
-  const [copied, setCopied] = useState(false);
-  const hintId = useId();
-  const blocked = hasPlaceholder(code.text);
-  return (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm font-medium">{code.label}</span>
-        <span className="flex items-center gap-2">
-          {blocked ? (
-            <span id={hintId} className="text-xs text-muted-foreground">
-              Create a token above first.
-            </span>
-          ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label={`Copy ${code.label}`}
-            aria-describedby={blocked ? hintId : undefined}
-            disabled={blocked}
-            onClick={() => {
-              void navigator.clipboard.writeText(code.text).then(() => {
-                setCopied(true);
-              });
-            }}
-          >
-            {copied ? "Copied" : "Copy"}
-          </Button>
-        </span>
-      </div>
-      <pre tabIndex={0} role="region" aria-label={code.label} className={TERMINAL_CLASS}>
-        {code.text}
-      </pre>
-      <span role="status" className="sr-only">
-        {copied ? `${code.label} copied` : ""}
-      </span>
-    </div>
-  );
+  return <CopySnippet kind={code.kind ?? "command"} label={code.label} text={code.text} />;
 }
 
 function useNow(intervalMs: number): Date {
@@ -90,14 +59,21 @@ function useNow(intervalMs: number): Date {
   return now;
 }
 
-/** "Waiting for first call…" → "Last call N min ago", from the existing call log (`GET /api/mcp/calls`). */
-function CallStatus() {
-  const calls = useMcpCalls("", CALLS_POLL_MS);
+/**
+ * "Waiting for first call…" → "Last call N min ago", from the existing call log (`GET /api/mcp/calls`).
+ * P24.94: it checks the client being set up, never the local agent: with a token just made it reads that
+ * token's calls alone; before that, the newest call of any token but the local agent's helper tokens.
+ */
+function CallStatus({ tokenId, skip }: { tokenId: string | null; skip: ReadonlySet<string> }) {
+  const calls = useMcpCalls(tokenId ?? "", CALLS_POLL_MS);
   const now = useNow(CLOCK_MS);
   if (calls.data === undefined) {
     return <QueryFallback query={calls} label="the call status" count={1} />;
   }
-  const last = calls.data.calls[0] ?? null;
+  const last =
+    calls.data.calls.find((c) =>
+      tokenId === null ? !skip.has(c.token_id ?? "") : c.token_id === tokenId,
+    ) ?? null;
   const text = lastCallText(last?.called_at ?? null, now);
   return (
     <p role="status" className="flex items-center gap-2 text-sm font-medium">
@@ -106,7 +82,7 @@ function CallStatus() {
       ) : (
         <CircleCheck aria-hidden="true" className="size-4 text-success" />
       )}
-      <span title={last === null ? undefined : formatUtc(last.called_at)}>
+      <span title={last === null ? undefined : ageTitle(last.called_at)}>
         {last === null || last.token_name === null ? text : `${text} · ${last.token_name}`}
       </span>
     </p>
@@ -125,12 +101,19 @@ function ClientSteps({
   client,
   tab,
   token,
+  tokenId,
+  replacesHelper = false,
 }: {
   client: ClientId;
   tab: McpTab;
   token: string | null;
+  /** The id of the token just made for this client, whose calls the check step reads (P24.94). */
+  tokenId: string | null;
+  replacesHelper?: boolean;
 }) {
-  const steps = clientSteps(client, { endpoint: tab.endpoint, token });
+  // P24.94: the local agent's helper tokens are not the client being set up
+  const helpers = new Set(tab.tokens.filter((t) => t.kind === "helper").map((t) => t.token_id));
+  const steps = clientSteps(client, { endpoint: tab.endpoint, token, replacesHelper });
   const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
   // P13.28 (R-18): the client's steps sit inside step 4, so they are 4a, 4b, 4c, never a second 1, 2, 3
   return (
@@ -161,7 +144,7 @@ function ClientSteps({
               ))}
             </details>
           )}
-          {step.check ? <CallStatus /> : null}
+          {step.check ? <CallStatus tokenId={tokenId} skip={helpers} /> : null}
         </li>
       ))}
     </ol>
@@ -179,7 +162,7 @@ function ShownOnceToken({ issued, onDone }: { issued: McpIssuedToken; onDone: ()
           It is filled in the steps below. MIA keeps only a fingerprint of it.
         </AlertDescription>
       </Alert>
-      <CodeBlock code={{ label: "Your new token", text: issued.token }} />
+      <CopySnippet kind="secret" label="Your new token" text={issued.token} />
       <Button variant="outline" onClick={onDone}>
         Done, hide the token
       </Button>
@@ -187,11 +170,13 @@ function ShownOnceToken({ issued, onDone }: { issued: McpIssuedToken; onDone: ()
   );
 }
 
-/** Step 1 of the flow: where the agent runs (P13.21). */
+/** Step 2 of the flow: where the agent runs; it follows the client and can be changed (P20.04, X-26). */
 function PlaceChoice({
+  offered,
   place,
   onChange,
 }: {
+  offered: readonly (typeof PLACES)[number][];
   place: AgentPlace;
   onChange: (place: AgentPlace) => void;
 }) {
@@ -199,10 +184,10 @@ function PlaceChoice({
   return (
     <fieldset className="space-y-2">
       <legend className="sr-only">Where your agent runs</legend>
-      {PLACES.map((p) => (
+      {offered.map((p) => (
         <label
           key={p.id}
-          className="flex items-start gap-2 rounded-md border border-border p-3 text-sm has-[:checked]:border-primary"
+          className="flex items-start gap-2 rounded-md border border-border p-3 text-sm has-[:checked]:border-foreground"
         >
           <input
             type="radio"
@@ -227,7 +212,7 @@ function PlaceChoice({
 }
 
 /**
- * Step 2: the client, as a segmented control (a choice, not page tabs). The checked segment uses the
+ * Step 1: the client, as a segmented control (a choice, not page tabs). The checked segment uses the
  * V-19 active-segment pair: the lighter fill and a 2 px primary underline on the muted track.
  */
 function ClientChoice({
@@ -236,7 +221,7 @@ function ClientChoice({
   onChange,
 }: {
   offered: readonly (typeof CLIENTS)[number][];
-  client: ClientId;
+  client: ClientId | null;
   onChange: (client: ClientId) => void;
 }) {
   const id = useId();
@@ -284,37 +269,35 @@ function RemoteBlocker() {
   );
 }
 
-/** Clients that normally run on the owner's own computer, not on the server (P13.27, R-11). */
-const DESKTOP_CLIENTS: readonly ClientId[] = ["claude_desktop", "cursor"];
-
 /**
- * A desktop client paired with "On this server" while MIA has no public HTTPS address (R-11): the
- * address in the steps works only on the server itself, so say how to reach it from a laptop.
+ * "Hand over to your agent" (P24.06): one Copy button for a fixed prompt naming the MCP URL and the chosen
+ * client. The prompt never holds a token (U-08), so it is shown in full before it is copied.
  */
-function DesktopOnServerWarning({ label }: { label: string }) {
+function HandOver({ client, endpoint }: { client: ClientId; endpoint: string }) {
+  const prompt = handOverPrompt(client, endpoint);
   return (
-    <Alert variant="warning" role="note" data-desktop-warning="">
-      <TriangleAlert aria-hidden="true" />
-      <AlertTitle className="line-clamp-none">
-        {label} usually runs on your own computer.
-      </AlertTitle>
-      <AlertDescription>
-        <p>
-          The address below works only on this server. To connect from your computer, set a public
-          HTTPS address in Settings → General and pick &quot;On another computer&quot;.
-        </p>
-        <Link to="/settings/general" className="font-medium text-foreground underline">
-          Set up remote access
-        </Link>
-      </AlertDescription>
-    </Alert>
+    <section className="space-y-3" aria-label="Hand over to your agent">
+      <h2 className="text-lg font-semibold">Hand over to your agent</h2>
+      {/* a quote, not a copy block: the endpoint's one copy block stays in the client's steps (V-26) */}
+      <blockquote className="rounded-md bg-muted p-3 text-sm break-words whitespace-pre-wrap">
+        {prompt}
+      </blockquote>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void navigator.clipboard.writeText(prompt)}
+      >
+        Copy hand-over prompt
+      </Button>
+    </section>
   );
 }
 
 /**
- * The connect flow (P13.11, reordered in P13.21), shared by the Agents page and the setup wizard's agent
- * step: 1) where the agent runs, 2) the client, 3) a scoped token named after both, 4) only that client's
- * steps with the real endpoint and the new token filled in, ending with the first call arriving.
+ * The connect flow (P13.11, reordered in P13.21 and P20.04), shared by the Agents page and the setup
+ * wizard's agent step: 1) the client, 2) where it runs (inferred from the client, X-26), 3) a scoped token
+ * named after both, 4) only that client's steps with the real endpoint and the new token filled in, ending
+ * with the first call arriving. The public HTTPS address is asked for only when the chosen place needs it.
  */
 export function ConnectTab({
   tab,
@@ -322,6 +305,11 @@ export function ConnectTab({
   onIssued,
   onSignsIn,
   tryAsking = true,
+  handOver = false,
+  requested,
+  initialClient = "claude_desktop",
+  client: chosen,
+  onClient,
 }: {
   tab: McpTab;
   issued: McpIssuedToken | null;
@@ -333,76 +321,127 @@ export function ConnectTab({
   onSignsIn?: (signsIn: boolean) => void;
   /** The Agents page ends with questions to try; the wizard's Done step has its own. */
   tryAsking?: boolean;
+  /** The Agents & access page offers the hand-over prompt after the client's steps (P24.06). */
+  handOver?: boolean;
+  /** P24.79: permissions the agent's link asked for (`/agents?permissions=propose`), preselected. */
+  requested?: Permission[] | undefined;
+  /**
+   * The client picked when the tab opens. The wizard starts on Claude Desktop; the Agents page passes null
+   * (P24.94): the owner picks, so no client looks set up that never was.
+   */
+  initialClient?: ClientId | null;
+  /**
+   * The picked client when the page keeps it (with `onClient`), so it survives a switch to another tab and
+   * back while a just-made token is still on screen.
+   */
+  client?: ClientId | null;
+  onClient?: (client: ClientId) => void;
 }) {
   const id = useId();
-  const [place, setPlace] = useState<AgentPlace>(tab.public_url === null ? "server" : "remote");
-  const [client, setClient] = useState<ClientId>("claude_desktop");
-  const offered = clientsFor(place);
-  const shown = offered.some((c) => c.id === client) ? client : "claude_desktop";
-  const label = CLIENTS.find((c) => c.id === shown)?.label ?? shown;
+  const [own, setOwn] = useState<ClientId | null>(initialClient);
+  const client = onClient === undefined ? own : (chosen ?? null);
+  const setClient = onClient ?? setOwn;
+  const [place, setPlace] = useState<AgentPlace>(() =>
+    placeFor(client ?? "claude_desktop", tab.public_url),
+  );
+  const offered = client === null ? [] : placesFor(client);
+  const label = client === null ? "" : (CLIENTS.find((c) => c.id === client)?.label ?? client);
   const blocked = place === "remote" && tab.public_url === null;
-  const signsIn = !blocked && !usesToken(shown);
-  const desktopOnServer =
-    place === "server" && tab.public_url === null && DESKTOP_CLIENTS.includes(shown);
+  const signsIn = client !== null && !blocked && !usesToken(client);
+  const asked = requested !== undefined && requested.length > 0 ? requested : null;
+  const asksPropose = asked?.includes("propose") === true;
+  const setup = useSetupState(tryAsking).data;
+  // P24.83: a finished demo install offers the demo's own starter questions (one source:
+  // mia.demo.questions via GET /api/setup), so the first try is answerable from the demo data.
+  const prompts: readonly string[] =
+    setup?.mode === "demo" && setup.demo.status === "done" && setup.starter_questions.length > 0
+      ? setup.starter_questions.map((q) => q.text)
+      : TRY_ASKING;
   useEffect(() => {
     onSignsIn?.(signsIn);
   }, [onSignsIn, signsIn]);
   return (
     <div className="space-y-6">
-      <section className="space-y-3" aria-labelledby={`${id}-place`}>
-        <h2 id={`${id}-place`} className="text-lg font-semibold">
-          1. Where does your agent run?
+      <section className="space-y-3" aria-labelledby={`${id}-client`}>
+        <h2 id={`${id}-client`} className="text-lg font-semibold">
+          1. Pick your client
         </h2>
-        <PlaceChoice place={place} onChange={setPlace} />
-        {blocked ? <RemoteBlocker /> : null}
+        <ClientChoice
+          offered={CLIENTS}
+          client={client}
+          onChange={(next) => {
+            setClient(next);
+            setPlace(placeFor(next, tab.public_url));
+          }}
+        />
+        {client === null ? (
+          <p className="text-sm text-muted-foreground">
+            Pick the client you want to connect; its steps follow here.
+          </p>
+        ) : null}
       </section>
-      {blocked ? null : (
+      {client === null ? null : (
         <>
-          <section className="space-y-3" aria-labelledby={`${id}-client`}>
-            <h2 id={`${id}-client`} className="text-lg font-semibold">
-              2. Pick your client
+          <section className="space-y-3" aria-labelledby={`${id}-place`}>
+            <h2 id={`${id}-place`} className="text-lg font-semibold">
+              2. Where does it run?
             </h2>
-            <ClientChoice
-              offered={offered}
-              client={shown}
-              onChange={(next) => {
-                setClient(next);
-              }}
-            />
-            {desktopOnServer ? <DesktopOnServerWarning label={label} /> : null}
+            <PlaceChoice offered={offered} place={place} onChange={setPlace} />
+            {blocked ? <RemoteBlocker /> : null}
           </section>
-          <section className="space-y-3" aria-labelledby={`${id}-token`}>
-            <h2 id={`${id}-token`} className="text-lg font-semibold">
-              3. Create an access token
-            </h2>
-            {!usesToken(shown) ? (
-              <p className="text-sm">
-                {label} signs in to MIA with your panel password instead of a token.
-              </p>
-            ) : issued === null ? (
-              <TokenCreateForm
-                key={`${shown}-${place}`}
-                projects={tab.projects}
-                defaultName={defaultTokenName(shown, place)}
-                onCreated={(created) => {
-                  onIssued(created);
-                }}
-              />
-            ) : (
-              <ShownOnceToken
-                issued={issued}
-                onDone={() => {
-                  onIssued(null);
-                }}
-              />
-            )}
-          </section>
-          <section className="space-y-3" aria-labelledby={`${id}-steps`}>
-            <h2 id={`${id}-steps`} className="text-lg font-semibold">
-              {SETUP_STEP}. Set up {label}
-            </h2>
-            <ClientSteps client={shown} tab={tab} token={issued?.token ?? null} />
-          </section>
+          {blocked ? null : (
+            <>
+              <section className="space-y-3" aria-labelledby={`${id}-token`}>
+                <h2 id={`${id}-token`} className="text-lg font-semibold">
+                  3. Create an access token
+                </h2>
+                {!usesToken(client) ? (
+                  <p className="text-sm">
+                    {label} signs in to MIA with your panel password instead of a token.
+                  </p>
+                ) : issued === null ? (
+                  <>
+                    {asksPropose ? (
+                      <Alert role="note">
+                        <AlertDescription>{PROPOSE_ASKED_NOTE}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                    <TokenCreateForm
+                      key={`${client}-${place}`}
+                      projects={tab.projects}
+                      presets={tab.presets}
+                      defaultPreset={tab.default_preset}
+                      defaultName={defaultTokenName(client, place)}
+                      {...(asked === null ? {} : { initialScopes: askedScopes(tab, asked) })}
+                      onCreated={(created) => {
+                        onIssued(created);
+                      }}
+                    />
+                  </>
+                ) : (
+                  <ShownOnceToken
+                    issued={issued}
+                    onDone={() => {
+                      onIssued(null);
+                    }}
+                  />
+                )}
+              </section>
+              <section className="space-y-3" aria-labelledby={`${id}-steps`}>
+                <h2 id={`${id}-steps`} className="text-lg font-semibold">
+                  {SETUP_STEP}. Set up {label}
+                </h2>
+                <ClientSteps
+                  client={client}
+                  tab={tab}
+                  token={issued?.token ?? null}
+                  tokenId={issued?.info.token_id ?? null}
+                  replacesHelper={asksPropose}
+                />
+              </section>
+              {handOver ? <HandOver client={client} endpoint={tab.endpoint} /> : null}
+            </>
+          )}
         </>
       )}
       {tryAsking ? (
@@ -414,7 +453,7 @@ export function ConnectTab({
             MIA stores the data; your agent does the math.
           </p>
           <ul className="list-disc space-y-1 pl-6 text-sm" aria-label="Try asking">
-            {TRY_ASKING.map((prompt) => (
+            {prompts.map((prompt) => (
               <li key={prompt}>{prompt}</li>
             ))}
           </ul>

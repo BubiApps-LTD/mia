@@ -94,21 +94,33 @@ from mia.mcp.status import (
     stream_health,
     writers_of,
 )
-from mia.mcp.tokens import SCOPES, MiaAccessToken
+from mia.mcp.tokens import (
+    BOOTSTRAP_DEMO_READS,
+    BOOTSTRAP_REFUSAL,
+    BOOTSTRAP_TOOLS,
+    DEMO_READ_SCOPES,
+    SCOPES,
+    MiaAccessToken,
+)
+from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.memory import settings as memory_settings
 from mia.memory.index import summary_for
 from mia.memory.store import MemoryStore
+from mia.repos.sync import DEMO_SYNC, GITHUB_SYNC
 from mia.scheduler.model import RATE_LIMITED
-from mia.state.builtin import is_builtin
+from mia.state.builtin import builtin_pulls_on, finished_ecb_pulls, is_builtin
 from mia.state.connections import ConnectionStreamStore, StreamSetting
+from mia.state.demo import demo_repositories
 from mia.state.generations import Generation, GenerationStore
 from mia.state.holds import StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.state.repos import RepoSyncStore
 from mia.state.schema import connections as connections_table
 from mia.state.schema import gaps, jobs
-from mia.state.settings import mcp_hash_key
+from mia.state.settings import get_setting, mcp_hash_key
+from mia.state.setup import MODE_KEY
 from mia.supervisor import QueryError
 from mia.warehouse.catalog import ALWAYS, JSON_COLUMN, JsonField, catalog_dir, load_catalog, pitfall_tag
 from mia.warehouse.publish_state import read_publish_state
@@ -256,6 +268,15 @@ class Caller:
     user_level_tables: bool = True
     oauth_client: str | None = None
     """OAuth client ID when authenticated with an OAuth access token; ``None`` for a panel bearer token."""
+    bootstrap: bool = False
+    """The setup token (P16.14): it passes ``require`` only for a tool in ``BOOTSTRAP_TOOLS``."""
+    setup_hash: str | None = None
+    """The setup token only: the SHA-256 of the token that authenticated this call (P16.15)."""
+    demo_reads: bool = False
+    """The setup principal inside one admitted demo read (P21.04): ``read`` and ``memory`` checks pass."""
+    demo_portfolio: bool = False
+    """Inside a demo read: a ``portfolio`` read would be admitted now (P21.11); ``portfolio_access`` says
+    so (P24.95)."""
 
     @classmethod
     def of(cls, token: AccessToken | None) -> "Caller":
@@ -272,10 +293,20 @@ class Caller:
                 tables,
                 token.user_level_tables,
                 oauth_client,
+                token.bootstrap,
+                token.setup_hash if token.bootstrap else None,
+                token.bootstrap and token.demo_reads,
+                token.bootstrap and token.demo_reads and token.demo_portfolio,
             )
         # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
         # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
         return cls(token.client_id or "", tuple(token.scopes), (), (), False)
+
+    @property
+    def portfolio_access(self) -> bool:
+        """Whether a ``project="portfolio"`` read is allowed on this caller's path: a token for all projects,
+        or the setup principal's demo read while every project is a demo project (P21.11, P24.95)."""
+        return self.projects is None or self.demo_portfolio
 
     def has(self, scope: str) -> bool:
         """Whether the token holds ``scope`` itself or a scope that implies it (``SCOPE_IMPLIED_BY``)."""
@@ -286,14 +317,40 @@ class Caller:
     def require(self, scope: str, *, tool: str | None = None) -> None:
         """The one scope check every tool runs (P16.06); the message names the missing scope.
 
-        ``tool`` adds what the tool needs (``…; sync_request needs sync (or propose)``)."""
-        if self.has(scope):
+        ``tool`` adds what the tool needs (``…; sync_request needs sync (or propose)``). The setup token
+        (``bootstrap``) passes only for a tool in ``BOOTSTRAP_TOOLS``, whatever its usual scope, and never
+        for a check that names no tool (resources, P16.14). Inside a demo read that ``call_tool`` admitted
+        (``demo_reads``, P21.04) its ``read`` and ``memory`` checks pass too."""
+        if self.admits(scope, tool=tool):
             return
+        if self.bootstrap:
+            raise ReadError(BOOTSTRAP_REFUSAL)
         message = f"this token has no {scope} scope"
         if tool is not None:
             wider = " or ".join(SCOPE_IMPLIED_BY.get(scope, ()))
             message += f"; {tool} needs {scope}" + (f" (or {wider})" if wider else "")
         raise ReadError(message)
+
+    def admits(self, scope: str, *, tool: str | None = None, demo_open: bool = False) -> bool:
+        """The one decision behind ``require`` and the token's ``tools/list`` (P25.22, ADR-0065).
+
+        The setup token (``bootstrap``) is admitted for a ``BOOTSTRAP_TOOLS`` tool, inside an admitted demo
+        read (``demo_reads``) for the ``read`` and ``memory`` checks, and, when ``demo_open`` says the install
+        holds only demo data, for a ``BOOTSTRAP_DEMO_READS`` tool (``call_tool`` then admits the read per
+        call, P21.04). Any other token is admitted when it holds ``scope`` or a scope implying it."""
+        if self.bootstrap:
+            if tool in BOOTSTRAP_TOOLS:
+                return True
+            if self.demo_reads and scope in DEMO_READ_SCOPES:
+                return True  # P21.04: call_tool admitted this demo read for this call only
+            return demo_open and tool in BOOTSTRAP_DEMO_READS
+        return self.has(scope)
+
+    def may_call(self, tool: str, *, demo_open: bool = False) -> bool:
+        """Whether ``tools/list`` shows ``tool`` to this token (P25.22): ``admits`` with the tool's scope from
+        ``TOOL_SCOPES``; a tool without a scope there is never listed (fail closed)."""
+        scope = TOOL_SCOPES.get(tool)
+        return scope is not None and self.admits(scope, tool=tool, demo_open=demo_open)
 
     def require_read(self) -> None:
         self.require(READ_SCOPE)
@@ -310,6 +367,9 @@ class Caller:
             projects=None if self.projects is None else list(self.projects),
             tables=None if self.tables is None else list(self.tables),
             user_level_tables=self.user_level_tables,
+            bootstrap=self.bootstrap,
+            setup_hash=self.setup_hash,
+            demo_reads=self.demo_reads,
         )
 
 
@@ -483,7 +543,9 @@ class FreshnessLookup:
         if merged is None:
             return ()
         return (
-            Caveat(f"MIA {table}", merged.caveat_text(stream), untrusted=False, id=f"{table}#scan_coverage"),
+            Caveat(
+                f"MIA {table}", merged.caveat_text(stream), untrusted=False, id=f"{table}{SCAN_COVERAGE_ID}"
+            ),
         )
 
     def _table_caveats(self, table: str) -> Sequence[Caveat]:
@@ -498,6 +560,20 @@ class FreshnessLookup:
         if pitfall is None or current_view(table) not in self._meta.columns:
             return ()
         return (Caveat(f"catalog {table}", pitfall, untrusted=False, id=f"{table}#1"),)
+
+
+CATALOG_CAVEAT: Final = "catalog"
+SOURCE_CAVEAT: Final = "source"
+GENERATED_CAVEAT: Final = "generated"
+SCAN_COVERAGE_ID: Final = "#scan_coverage"
+
+
+def _caveat_origin(caveat: Caveat) -> str:
+    """Where a provenance caveat comes from (P24.91): MIA's generated scan-coverage line, a source's declared
+    caveat (untrusted text, S-08) or a catalog note."""
+    if caveat.id.endswith(SCAN_COVERAGE_ID):
+        return GENERATED_CAVEAT
+    return SOURCE_CAVEAT if caveat.untrusted else CATALOG_CAVEAT
 
 
 def _catalog_caveat(table: str, dataset: Dataset, index: int) -> Caveat:
@@ -600,7 +676,7 @@ def contained_score(query: str, value: str) -> float:
         if run == v_words:
             exact = True
             break
-        # a prefix only stands for a word next to a whole word of the same value ("puzzle pal"), never alone
+        # a prefix only stands for a word next to a whole word of the same value ("mossy rid"), never alone
         # ("the" is not "Therapy", "game" is not "Gamebox")
         whole = sum(q == v for q, v in zip(run, v_words, strict=True))
         if n > 1 and whole and all(q == v or _stands_for(q, v) for q, v in zip(run, v_words, strict=True)):
@@ -991,7 +1067,7 @@ class ReadService:
             "generation": None
             if generation is None
             else {"n": generation.n, "published_at": _iso(generation.published_at)},
-            "portfolio_access": caller.projects is None,
+            "portfolio_access": caller.portfolio_access,
         }
 
     def projects_list(self, caller: Caller) -> dict[str, Any]:
@@ -1012,7 +1088,7 @@ class ReadService:
         return {
             "provenance": self._state_provenance(None),
             "projects": out,
-            "portfolio_access": caller.projects is None,
+            "portfolio_access": caller.portfolio_access,
         }
 
     def project_resolve(self, caller: Caller, text: str) -> dict[str, Any]:
@@ -1421,9 +1497,14 @@ class ReadService:
                     "columns": list(result.columns),
                     "rows": [list(map(_cell, r)) for r in result.rows],
                 }
+        prov = build_provenance([name], lookup)
+        caveats = [{"text": c.text, "origin": _caveat_origin(c)} for c in prov.caveats]
+        marked = (["sample.rows"] if samples is not None else []) + (
+            ["caveats[].text"] if any(c["origin"] == SOURCE_CAVEAT for c in caveats) else []
+        )
         return {
-            "provenance": (build_provenance([name], lookup).short()),
-            "untrusted": field_mark(["sample.rows"] if samples is not None else []),
+            "provenance": prov.short(),
+            "untrusted": field_mark(marked),
             "table": name,
             "description": d.description if d else None,
             "grain": d.grain if d else None,
@@ -1431,6 +1512,7 @@ class ReadService:
             "sources": list(d.sources) if d else [],
             "join_recipes": list(d.join_recipes) if d else [],
             "pitfalls": list(d.pitfalls) if d else [],
+            "caveats": caveats,
             "restatement_window": d.restatement_window if d else None,
             "last_pull": _iso(fresh.last_pull) if fresh else None,
             "in_generation": name in meta.columns,
@@ -1837,10 +1919,12 @@ class ReadService:
                     "jobs[].error",
                     "jobs[].waiting_for",
                     "connections[].last_test_result",
+                    "repositories[].error",
                 ]
             ),
             "scope": PORTFOLIO if scope.portfolio else scope.project,
             "streams": rows,
+            "repositories": [] if job_ids is not None else self._repository_rows(snapshot, project_id),
             "connections": self._recovery_rows(snapshot, connection_ids, project_id),
             "jobs": tracked,
             "warehouse": self._warehouse(generation),
@@ -1856,6 +1940,29 @@ class ReadService:
             + self._publish_warnings(generation)
             + filter_warnings,
         }
+
+    def _repository_rows(self, snapshot: ProjectSnapshot, project_id: str | None) -> list[dict[str, Any]]:
+        """P22.05: the repositories bound in the scope (U-09: one project's own bindings), each once, with how
+        MIA keeps it; the demo's local copy reads ``demo (local, no sync)`` and has no job."""
+        engine = self._engine()
+        records = {r.repo: r for r in RepoSyncStore(engine).all()}
+        demo = demo_repositories(engine)
+        seen: dict[str, dict[str, Any]] = {}
+        for b in sorted(snapshot.repos, key=lambda b: (b.repo.lower(), b.created_at)):
+            if (project_id is not None and b.project_id != project_id) or b.repo in seen:
+                continue
+            rec = records.get(b.repo)
+            seen[b.repo] = {
+                "repo": b.repo,
+                "connection_id": b.connection_id,
+                "sync": DEMO_SYNC if b.repo.lower() in demo else GITHUB_SYNC,
+                "status": rec.status if rec is not None else "never",
+                "head_commit": rec.head_commit if rec is not None else None,
+                "commits": rec.commits if rec is not None else None,
+                "synced_at": rec.synced_at if rec is not None else None,
+                "error": None if rec is None or rec.error is None else escape(rec.error),
+            }
+        return list(seen.values())
 
     def _recovery_rows(
         self, snapshot: ProjectSnapshot, connection_ids: set[str] | None, project_id: str | None
@@ -2411,7 +2518,21 @@ class ReadService:
             (p.covered_through for p in pulls if p.last_complete and p.covered_through), default=None
         )
         today = now.astimezone(UTC).date()
-        if covered is None:
+        if not builtin_pulls_on(self._engine()):
+            # P24.85: the built-in pull waits for the install's first real source, so rates an earlier version
+            # pulled are old on purpose: said first, never as "stale"
+            demo = get_setting(self._engine(), MODE_KEY) == "demo"
+            text = f"{name}: off until the first real source is connected"
+            if demo:
+                text += "; core.fx_rates holds the demo's sample rates"
+            # the finished jobs decide, not the lake: the demo's sample rates are ecb_fx pulls there too
+            done, last = finished_ecb_pulls(self._engine())
+            if done:
+                pulls_stay, replace_ = ("pull stays", "replaces") if done == 1 else ("pulls stay", "replace")
+                text += f"; {done} earlier {pulls_stay} in the lake (last {last})"
+                text += f" and {replace_} the sample rates on overlapping days" if demo else ""
+            out.append(text)
+        elif covered is None:
             out.append(
                 f"{name}: never pulled yet, so core.fx_rates is empty until the first pull completes "
                 "(see sync_status)"

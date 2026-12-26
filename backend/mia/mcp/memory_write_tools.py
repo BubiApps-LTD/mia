@@ -38,7 +38,7 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, select
 
-from mia.mcp.human_tools import LOOPBACK_ORIGIN
+from mia.mcp.human_tools import page_origin
 from mia.mcp.memory_tools import CONTEXT, DISABLED, Kind, MemoryDisabledError
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
@@ -63,7 +63,6 @@ from mia.memory.store import (
 )
 from mia.state.projects import ProjectStore
 from mia.state.schema import mcp_tokens, oauth_clients
-from mia.state.settings import public_url
 from mia.vault import Vault
 
 __all__ = [
@@ -265,7 +264,7 @@ class MemoryWriteToolService:
         panel_url = panel_page = None
         if outcome.proposal is not None:
             panel_page = f"/projects/{quote(project, safe='')}/memory"
-            panel_url = f"{(public_url(engine) or LOOPBACK_ORIGIN).rstrip('/')}{panel_page}"
+            panel_url = f"{page_origin(engine)}{panel_page}"
             where = f"r{note.current_revision}" if note is not None else "not created"
             line = (
                 f"provenance: project memory of {project}, {action} of note {slug} held for the owner's"
@@ -480,7 +479,7 @@ def import_result(engine: Engine, project: str, report: ImportReport, now: datet
         for r in ordered[:IMPORT_ROWS]
     ]
     panel_page = f"/projects/{quote(project, safe='')}/memory" if held and not report.dry_run else None
-    panel_url = f"{(public_url(engine) or LOOPBACK_ORIGIN).rstrip('/')}{panel_page}" if panel_page else None
+    panel_url = f"{page_origin(engine)}{panel_page}" if panel_page else None
     what = "dry run of a memory import" if report.dry_run else "memory import"
     line = (
         f"provenance: {what} into {project} by MIA at {at}: {accepted} accepted ({held} held for the owner's"

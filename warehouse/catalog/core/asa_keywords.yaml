@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.asa_keywords
+title: Apple Ads keywords
 description: >-
   Apple Ads targeting keywords (C-10) in their newest observed state: text, match type, status and bid as
   Apple reports them, with the project of the keyword's campaign.

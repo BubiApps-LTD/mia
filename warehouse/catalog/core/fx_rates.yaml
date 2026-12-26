@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.fx_rates
+title: ECB euro exchange rates
 description: >-
   European Central Bank daily euro foreign exchange reference rates as published (C-17): one rate per
   currency and TARGET business day since 1999. Reference data, the same for every project.

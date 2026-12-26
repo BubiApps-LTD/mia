@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ga4_report_rows
+title: GA4 report rows
 description: >-
   Firebase / GA4 Data API report rows (C-06 standard mode): the default report definitions of
   meta.ga4_report_defs and the reports and funnels agents defined with source_query_ga4 (report_def_id

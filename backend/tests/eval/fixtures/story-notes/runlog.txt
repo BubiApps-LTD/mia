@@ -1,0 +1,1 @@
+found why Android trial starts fell after 4.12.0: paywall preselect bug (no plan selected on Google Play); owner holds Android paid spend until the fix is live

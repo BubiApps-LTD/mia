@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { fillSetupCode } from "./setup-code";
 
 // P2.11: the first-launch wizard end to end in demo mode against a real MIA (docs/panel/panel.md#setup-wizard-
 // first-launch). Every step is audited with axe in a real browser, so colour contrast is judged too.
@@ -12,9 +13,14 @@ import { blockingFindings } from "./axe";
 const PASSWORD = "e2e-wizard-password-0001";
 const DEMO_LOAD_TIMEOUT = 240_000;
 
+// P24.36: the header counts the agent path (Welcome 1 to Done 6), not the `?step=` id
+const AGENT_POSITION: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 4, 8: 5, 9: 6 };
+
 async function expectStep(page: Page, number: number, name: string): Promise<void> {
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-  await expect(page.getByText(`MIA setup · Step ${String(number)} of 9`)).toBeVisible();
+  await expect(
+    page.getByText(`MIA setup · Step ${String(AGENT_POSITION[number] ?? number)} of 6`),
+  ).toBeVisible();
   expect(await blockingFindings(page), `axe on step ${String(number)} (${name})`).toEqual([]);
 }
 
@@ -27,6 +33,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
 
   // 2. Admin password; two-factor sign-in is optional and skipped here.
   await expectStep(page, 2, "Admin password");
+  await fillSetupCode(page);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();
@@ -57,7 +64,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
 
   // 4. How to start comes right after the key (P13.22, V-13): demo data loads in the background while
   // the page polls, and no project of the owner's is created.
-  await expectStep(page, 4, "How do you want to start?");
+  await expectStep(page, 4, "Let your agent set up MIA");
   await page.getByRole("button", { name: "Try with demo data" }).click();
   await expect(page.getByText(/^The demo data is loaded/)).toBeVisible({
     timeout: DEMO_LOAD_TIMEOUT,
@@ -66,29 +73,30 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await page.getByRole("button", { name: "Continue" }).click();
 
   // Steps 5-7 are skipped in demo mode: the demo data brings its own projects and sources.
-  await expectStep(page, 8, "Connect your agent");
+  await expectStep(page, 8, "Keep your agent connected");
   const progress = page.getByRole("navigation", { name: "Setup progress" });
   // P13.27 (R-24): greyed with the reason, never struck through
   await expect(progress.getByText("Not needed for the demo")).toHaveCount(3);
   // Back goes to the choice and never deletes anything; browser Back stays in the wizard
   await page.getByRole("button", { name: "Back" }).click();
-  await expectStep(page, 4, "How do you want to start?");
+  await expectStep(page, 4, "Let your agent set up MIA");
   await page.goBack();
-  await expectStep(page, 8, "Connect your agent");
+  await expectStep(page, 8, "Keep your agent connected");
   // P11.18: "Finish later" keeps the session and opens Projects; "Continue setup" returns to this step
   await page.getByRole("button", { name: "Finish later" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
+  // P24.02: Home is at /, Projects at /projects
+  await expect(page).toHaveURL(/\/projects$/);
   const resume = page
     .getByRole("list", { name: "Setup steps" })
     .getByRole("link", { name: "Continue setup" });
   await expect(resume).toHaveAttribute("href", "/setup?step=8");
   expect(await blockingFindings(page), "axe on Projects after Finish later").toEqual([]);
   await resume.click();
-  await expectStep(page, 8, "Connect your agent");
+  await expectStep(page, 8, "Keep your agent connected");
   await expect(page.getByRole("button", { name: "Finish setup" })).toBeDisabled();
-  // P13.21: the Agents flow: where the agent runs, the client, a token named after both, the steps
-  await expect(page.getByLabel("Token name")).toHaveValue("Claude Desktop on this server");
+  // P13.21, P20.04: the Agents flow: the client, where it runs, a token named after both, the steps
+  await expect(page.getByLabel("Token name")).toHaveValue("Claude Desktop on this computer");
   await page
     .getByRole("group", { name: "Client" })
     .getByText("Claude Code", { exact: true })

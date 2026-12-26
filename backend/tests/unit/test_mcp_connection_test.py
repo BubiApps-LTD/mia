@@ -34,6 +34,7 @@ from mia.mcp.reader import Caller
 from mia.scheduler import JobQueue
 from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
+from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, mark_demo_connections
 from mia.state.holds import StreamHoldStore
 from mia.state.projects import ProjectStore
 from mia.state.schema import mcp_calls
@@ -48,11 +49,12 @@ READ_ONLY = Caller("tok-read", ("read",), None)
 
 
 class _Site:
-    def __init__(self, client: TestClient, key_pem: str) -> None:
+    def __init__(self, client: TestClient, key_pem: str, api: FakeAppStoreConnectApi) -> None:
         self.client = client
         self.app: Any = client.app
         self.engine: Engine = client.app.state.state_engine  # type: ignore[attr-defined]
         self.key_pem = key_pem
+        self.api = api
 
 
 @pytest.fixture
@@ -79,13 +81,13 @@ def site() -> Iterator[_Site]:
         StreamHoldStore(engine).hold(
             CONN, stream, kind="auth", reason="AuthError: HTTP 401", basis={}, now=ASC_NOW
         )
-        yield _Site(client, credential["private_key"])
+        yield _Site(client, credential["private_key"], api)
 
 
-async def _call(site: _Site, caller: Caller, args: dict[str, Any]) -> Any:
+async def _call(site: _Site, caller: Caller, args: dict[str, Any], tool: str = "connection_test") -> Any:
     marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
     try:
-        return await site.app.state.mcp_server.call_tool("connection_test", args)
+        return await site.app.state.mcp_server.call_tool(tool, args)
     finally:
         auth_context_var.reset(marker)
 
@@ -137,3 +139,17 @@ async def test_connection_test_tool_lifts_auth_error_like_the_panel(site: _Site)
     for line in _key_lines(site):
         assert line not in shown
         assert line not in logged
+
+
+async def test_a_demo_connection_with_a_key_from_an_earlier_version_never_calls_the_provider(
+    site: _Site,
+) -> None:
+    """P22 review r1 (P22-R0-3): the key an earlier version saved on a demo connection stays in the vault, but
+    ``connection_test`` and ``connection_discover`` refuse it like a new key: no call reaches the provider."""
+    mark_demo_connections(site.engine, [CONN])
+    configure = Caller("tok-configure-a", ("sync", "configure"), (PRJ_A,))
+    for tool in ("connection_test", "connection_discover"):
+        with pytest.raises(ToolError, match=DEMO_CREDENTIAL_REFUSAL):
+            await _call(site, configure, {"project": PRJ_A, "connection": CONN}, tool)
+    assert site.api.seen == []
+    assert _status(site) == "auth_error"  # nothing recorded either

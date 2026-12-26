@@ -37,6 +37,7 @@ import mia
 from mia.app import create_app
 from mia.cli import main
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID, REFUND_PROJECT_ID
 from mia.mcp.audit import AuditLog
 from mia.mcp.bridge import BridgeError, check_url, encode_header_value
 from mia.mcp.mcpb import ENTRY_POINT, bridge_source, build_mcpb
@@ -48,8 +49,8 @@ from mia.state.projects import ProjectStore
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
-PUZZLE = "prj-puzzle-pals"
-HABIT = "prj-habit-harbor"
+PUZZLE = ADS_PROJECT_ID
+HABIT = REFUND_PROJECT_ID
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 SRC_ROOT = Path(mia.__file__).resolve().parent.parent
 LEGACY = "2025-11-25"
@@ -70,7 +71,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
     engine = open_state(state_path(folder))
     try:
         store = ProjectStore(engine)
-        write_demo(folder, store, start=date(2025, 10, 1), months=1)
+        write_demo(folder, store, end=date(2025, 10, 31), months=1)
         target = folder / "mia.duckdb"
         rebuild_warehouse(
             folder / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), store.snapshot()

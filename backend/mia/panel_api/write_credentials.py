@@ -47,6 +47,7 @@ from mia.panel_api.connections import (
     vault_of,
 )
 from mia.panel_api.forms import validate_credential
+from mia.state.demo import DemoConnectionError, refuse_demo_credential
 from mia.state.projects import Connection, ProjectStore
 
 __all__ = ["CALL_TIMEOUT_SECONDS", "router", "write_source"]
@@ -81,6 +82,10 @@ async def enable_writes(
 ) -> ConnectionDetail:
     """Save a separate, tested write credential; until then the connection is read-only (D-13)."""
     connection = write_source(request, connection_id)
+    try:
+        refuse_demo_credential(state_engine(request), connection_id)  # P22.06: sandbox write records only
+    except DemoConnectionError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     spec = connector_specs(request).get(connection.source)
     if spec is None:
         raise HTTPException(

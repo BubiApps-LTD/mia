@@ -22,6 +22,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
 from mia.datadir import WAREHOUSE_FILE
+from mia.demo.identity import ADS_PROJECT_ID, STORY_PROJECT_ID
 from mia.mcp.reader import Caller
 from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, forbidden_tool_names
 from mia.panel_api.setup import load_demo
@@ -32,10 +33,11 @@ from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import load_models, models_dir
 from mia.warehouse.raw import rebuild_warehouse
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
-RECIPES = "prj-snap-recipes"
+PUZZLE = ADS_PROJECT_ID
+RECIPES = STORY_PROJECT_ID
 CONFIGURE_ALL = Caller("tok-all", ("read", "configure"), None)
 READ_ALL = Caller("tok-read", ("read",), None)
 CONFIGURE_PUZZLE = Caller("tok-puzzle", ("read", "configure"), (PUZZLE,))
@@ -46,7 +48,12 @@ GROUPS = ("campaigns", "store_apps", "ad_units")
 @pytest.fixture
 def site(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         yield client
 
 

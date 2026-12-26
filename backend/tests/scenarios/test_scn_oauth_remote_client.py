@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import anyio.to_thread
 import httpx2
 import pytest
 import uvicorn
@@ -55,6 +56,8 @@ from mia.cli import main
 from mia.connectors.base.fetch import RestrictedFetcher
 from mia.connectors.base.http import Request as FetchRequest
 from mia.connectors.base.http import Response as FetchResponse
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, project_slug
+from mia.mcp import docgen
 from mia.mcp.server import MCP_PATH, apply_public_url
 from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
 from mia.oauth.cimd import CimdResolver
@@ -63,11 +66,12 @@ from mia.oauth.server import AS_METADATA_PATH, AUTHORIZE_PATH, PRM_PATH, TOKEN_P
 from mia.oauth.store import ACCESS_PREFIX
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code_at
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ISSUER = "https://mia.example.test"
 RESOURCE = f"{ISSUER}{MCP_PATH}"
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = ADS_PROJECT_ID
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
 AGENT_ID = "https://agent.example.test/oauth/client.json"
@@ -90,6 +94,7 @@ NO_SCOPE: dict[str, str] = {
     "connection_test": "no sync scope",  # P16.04
     "connection_credential_link": "no secrets scope",  # P16.11
     "setup_step": "no configure scope",  # P16.13
+    "setup_admin_link": "no configure scope",  # P16.15
     "connection_create": "no configure scope",  # P17.04
     "connection_update": "no configure scope",  # P17.05
     "stream_set": "no configure scope",  # P17.05
@@ -113,6 +118,7 @@ NO_SCOPE: dict[str, str] = {
     "unassigned_assign": "no configure scope",  # P17.17
     "settings_set": "no admin scope",  # P17.18
     "token_revoke": "no admin scope",  # P17.20
+    "mcp_token_create": "no admin scope",  # P17.21
     "oauth_client_create": "no admin scope",  # P17.22
     "oauth_client_revoke": "no admin scope",  # P17.22
     "oauth_grant_revoke": "no admin scope",  # P17.22
@@ -120,6 +126,7 @@ NO_SCOPE: dict[str, str] = {
     "guardrails_set": "no admin scope",  # P17.24
     "actions_undo_propose": NO_PROPOSE,  # P17.26
     "action_verify_manual": NO_PROPOSE,  # P17.26
+    "actions_review_link": NO_PROPOSE,  # P17.27
     "backup_create": "no admin scope",  # P17.28
     "warehouse_rebuild": "no admin scope",  # P17.29
     "lake_compact": "no admin scope",  # P17.29
@@ -155,10 +162,11 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
         "rationale": "pause the campaign",
     },
     "actions_cancel": {"project": PUZZLE, "proposal_id": "prop_does_not_exist"},
-    "sync_request": {"project": PUZZLE, "repo": "bubiapps/puzzle-pals"},
+    "sync_request": {"project": PUZZLE, "repo": f"bubiapps/{project_slug(PROJECT_NAMES[0])}"},
     "connection_test": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.04
     "connection_credential_link": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.11
     "setup_step": {"step": "complete"},  # P16.13
+    "setup_admin_link": {},  # P16.15
     "connection_create": {"project": PUZZLE, "source": "revenuecat", "display_name": "RC"},  # P17.04
     # P17.05
     "connection_update": {"project": PUZZLE, "connection": "conn-does-not-exist", "sync_every": "6h"},
@@ -209,6 +217,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     },  # P17.17
     "settings_set": {"backups_keep": 90},  # P17.18
     "token_revoke": {"token_id": "tok_does_not_exist"},  # P17.20
+    "mcp_token_create": {"name": "never made", "scopes": ["read"]},  # P17.21
     "oauth_client_create": {"name": "agent client", "redirect_uris": [AGENT_REDIRECT]},  # P17.22
     "oauth_client_revoke": {"client_id": "mia_client_does_not_exist"},  # P17.22
     "oauth_grant_revoke": {"grant_id": "grant_does_not_exist"},  # P17.22
@@ -216,6 +225,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "guardrails_set": {"project": PUZZLE, "change": {"setting": "master_switch", "on": False}},  # P17.24
     "actions_undo_propose": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
     "action_verify_manual": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
+    "actions_review_link": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.27
     "backup_create": {},  # P17.28
     "warehouse_rebuild": {},  # P17.29
     "lake_compact": {},  # P17.29
@@ -455,7 +465,12 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
         tools = (await client.list_tools()).tools
         names = [t.name for t in tools]
         assert forbidden_tool_names(names) == []  # U-02: no approve/execute tool, whatever the scope
-        writes = {t.name for t in tools if not (t.annotations and t.annotations.read_only_hint)}
+        # P25.22 (ADR-0065): a read token is listed only the read tools, so no write tool at all
+        assert names == sorted(n for n in names if TOOL_SCOPES[n] == "read")
+        assert {t.name for t in tools if not (t.annotations and t.annotations.read_only_hint)} == set()
+        registry = await anyio.to_thread.run_sync(docgen.list_tools)  # the registry WRITE_CALLS covers
+        assert set(names) == {t.name for t in registry if TOOL_SCOPES[t.name] == "read"}
+        writes = {t.name for t in registry if not (t.annotations and t.annotations.read_only_hint)}
         assert writes == set(WRITE_CALLS), "cover every write tool in WRITE_CALLS"
         for name in writes:  # a tool without readOnlyHint needs its own scope, never read (P18.12)
             assert TOOL_SCOPES[name] != "read", name
@@ -488,7 +503,9 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
 
     async with owner.web() as web:
         # the owner sets the panel password once (consent = the panel login)
-        assert (await web.post("/api/auth/setup", json={"password": PASSWORD})).status_code == 201
+        assert (
+            await web.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code_at(data_dir)})
+        ).status_code == 201
         unauthenticated = await web.post(MCP_PATH, json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
         assert unauthenticated.status_code == 401
         assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in unauthenticated.headers["www-authenticate"]

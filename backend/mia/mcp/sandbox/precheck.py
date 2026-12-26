@@ -196,8 +196,16 @@ def _parse_table(sql: str) -> exp.Table:
     return table
 
 
+_TERMINAL_ESCAPE: Final = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[@-_])")
+"""An ANSI/VT escape sequence (CSI or a two-byte one): sqlglot underlines the failing token with them."""
+
+
 def _short(exc: Exception) -> str:
-    return " ".join(str(exc).split())[:200]
+    """The parser's message on one line, without terminal escape codes or other control characters
+    (P24.96): an agent and the audit row get plain text."""
+    plain = _TERMINAL_ESCAPE.sub("", str(exc))
+    plain = "".join(ch if ch.isprintable() else " " for ch in plain)
+    return " ".join(plain.split())[:200]
 
 
 # --- the tree walk ---------------------------------------------------------------------------------------

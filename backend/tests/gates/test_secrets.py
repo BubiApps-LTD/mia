@@ -54,6 +54,7 @@ from mia.vault import (
     load_master_key,
     uninstall_log_redaction,
 )
+from tests._admin_setup import setup_code
 
 REPO = Path(__file__).resolve().parents[3]
 GITLEAKS = REPO / "infra" / "scripts" / "gitleaks_scan.py"
@@ -245,7 +246,10 @@ def test_a_saved_connection_credential_is_never_shown_again(
     texts: list[str] = []
     with TestClient(app) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "a panel password for the gate", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         store = ProjectStore(app.state.state_engine)
@@ -307,7 +311,10 @@ def test_a_source_card_credential_never_comes_back_from_test_or_discovery(
     texts: list[str] = []
     with TestClient(app) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "a panel password for the gate", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         token = client.cookies.get(SESSION_COOKIE)
@@ -369,7 +376,10 @@ def test_the_duplicate_guard_never_shows_the_key_or_the_client_email(
     texts: list[str] = []
     with TestClient(app) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "a panel password for the gate", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         token = client.cookies.get(SESSION_COOKIE)
@@ -611,7 +621,12 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
     texts: list[str] = []
     with TestClient(app, base_url=origin) as client:
         engine = app.state.state_engine
-        assert client.post("/api/auth/setup", json={"password": password}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": password, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()  # the human's browser starts signed out
         set_public_url(engine, origin)
         apply_public_url(app.state.mcp_server, origin)
@@ -704,6 +719,7 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
         assert form.status_code == 200, form.text
         assert form.headers["cache-control"] == "no-store"
         assert "secret_key" in [f["name"] for f in form.json()["fields"]]
+        assert form.json()["requester"] == "setup agent"  # P24.07: the page names who asked
         assert client.post(f"/api/connect/{link}", json={"values": {"secret_key": key}}).status_code == 403
         wrong = client.post(f"/api/connect/{link}", json={"values": {"secret_key": "no"}}, headers=headers)
         assert wrong.status_code == 422  # a refused form does not use the link up
@@ -741,6 +757,43 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
         assert call(mine, state=late["requestState"])["structuredContent"]["outcome"] == "expired"
         del app.state.clock
 
+        # P16.10 (M32 option 1): a client without URL mode gets the link printed in an ordinary result; the
+        # page still needs the panel sign-in, the key goes browser to MIA, and the agent then hears the
+        # outcome only, never the link again
+        no_url: dict[str, Any] = {"elicitation": {"form": {}}}
+        # this token's last link (``late``) is still open, but URL elicitation sent it: this client never
+        # received it, so it gets a printed link of its own, never a bare "pending" (P16.26)
+        printed = call(mine, capabilities=no_url)
+        assert printed.get("resultType") != "input_required", printed
+        shown = printed["structuredContent"]
+        assert shown["outcome"] == "pending"
+        assert shown["link"].startswith(f"{origin}/connect/"), shown
+        assert late_link not in shown["link"]
+        assert "sign in to MIA" in shown["message"]
+        printed_link = shown["link"].rsplit("/", 1)[1]
+        assert call(mine, capabilities=no_url)["structuredContent"]["link"] is None  # never repeated
+        client.cookies.clear()
+        assert client.get(f"/api/connect/{printed_link}").status_code == 401  # the link alone signs no one in
+        assert client.post("/api/auth/login", json={"password": password}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        typed = client.post(
+            f"/api/connect/{printed_link}", json={"values": {"secret_key": key}}, headers=headers
+        )
+        texts.append(typed.text)
+        assert typed.status_code == 200, typed.text
+        assert (
+            client.post(
+                f"/api/connect/{printed_link}", json={"values": {"secret_key": key}}, headers=headers
+            ).status_code
+            == 404
+        )  # single use
+        heard = call(mine, capabilities=no_url)["structuredContent"]
+        assert (heard["outcome"], heard["link"]) == ("saved_and_tested", None), heard
+        fresh = call({**mine, "new_link": True}, capabilities=no_url)["structuredContent"]
+        assert fresh["link"] not in (None, shown["link"])
+
         # a project-B link whose connection left project B is refused on the page (U-09)
         b_link = HumanLinkStore(engine).create(
             "credential", principal="tok-b", subject="conn-rc-b", project_id="prj-b"
@@ -759,6 +812,198 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
     texts += [r.getMessage() for r in caplog.records]
     texts += list(capfd.readouterr())
     assert leaks(texts, secrets_found) == []
+
+
+def test_token_create_over_mcp_returns_a_reveal_link_not_a_token(
+    canaries: list[str], caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """``mcp_token_create`` (P17.21, ADR-0045) answers with a single-use reveal link, never a token.
+
+    The reveal page needs the panel session; it shows the requested scopes and projects, the human may only
+    narrow them, and the token is shown once. A caller never creates a token wider than its own (S-03, U-09);
+    under the setup token the human's confirmation on the page replaces that rule. No ``mia_`` token shape is
+    in any MCP output or ``mcp_calls`` row (U-08)."""
+    import re
+
+    from sqlalchemy import select
+
+    from mia.mcp.server import apply_public_url
+    from mia.mcp.tokens import TokenStore
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import mcp_calls
+    from mia.state.settings import set_public_url
+
+    origin = "https://mia.example.test"
+    password = "a panel password for the gate"  # noqa: S105 - a test password
+    tool = "mcp_token_create"
+    url_mode: dict[str, Any] = {"elicitation": {"url": {}}}
+    token_shape = re.compile(r"mia_[A-Za-z0-9_-]{20,}")
+    app = create_app()
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app, base_url=origin) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)  # the setup token of `mia setup-token`; it stays live until setup completes
+        assert client.post("/api/auth/setup", json={"password": password, "code": boot}).status_code == 201
+        client.cookies.clear()  # the human's browser starts signed out
+        set_public_url(engine, origin)
+        apply_public_url(app.state.mcp_server, origin)
+        store = ProjectStore(engine)
+        store.create_project("Alpha", project_id="prj-a")
+        store.create_project("Bravo", project_id="prj-b")
+        tokens = TokenStore(engine)
+        admin = tokens.create("admin agent", scopes=["read", "configure", "admin"]).token
+        configure_admin = tokens.create("configure admin", scopes=["configure", "admin"]).token
+        restricted = tokens.create("restricted", scopes=["read", "admin"], projects=["prj-a"]).token
+        reader = tokens.create("reader", scopes=["read"]).token
+
+        def call(
+            arguments: dict[str, Any],
+            *,
+            token: str,
+            capabilities: dict[str, Any] | None = None,
+            state: str | None = None,
+        ) -> dict[str, Any]:
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "gate", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": capabilities or url_mode,
+            }
+            params: dict[str, Any] = {"name": tool, "arguments": arguments, "_meta": meta}
+            if state is not None:
+                params["requestState"] = state
+                params["inputResponses"] = {"token_reveal": {"action": "accept"}}
+            reply = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {token}",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": tool,
+                },
+            )
+            texts.append(reply.text)
+            assert reply.status_code in (200, 403), reply.text
+            body: dict[str, Any] = reply.json()
+            result: dict[str, Any] = body.get("result", body)
+            return result
+
+        def error_text(result: dict[str, Any]) -> str:
+            assert result.get("isError") is True, result
+            return " ".join(c["text"] for c in result["content"])
+
+        def link_of(asked: dict[str, Any]) -> str:
+            assert asked["resultType"] == "input_required", asked
+            [request] = asked["inputRequests"].values()
+            assert request["params"]["mode"] == "url"
+            url: str = request["params"]["url"]
+            assert url.startswith(f"{origin}/reveal/"), url
+            link = url.rsplit("/", 1)[1]
+            assert link not in asked["requestState"]
+            return link
+
+        # never wider than the caller: a configure+admin token cannot make a propose token, a restricted
+        # caller neither an all-projects token nor one for another project, a read token nothing at all
+        assert "propose" in error_text(
+            call({"name": "proposer", "scopes": ["propose"]}, token=configure_admin)
+        )
+        assert "all projects" in error_text(call({"name": "wide", "scopes": ["read"]}, token=restricted))
+        outside = error_text(
+            call({"name": "other", "scopes": ["read"], "projects": ["prj-b"]}, token=restricted)
+        )
+        assert "prj-b" in outside
+        # U-09 (P17 review r1): a project outside the caller's scope answers the same whether it exists or
+        # not, so a restricted token cannot probe which other projects the installation holds
+        absent = error_text(
+            call({"name": "other", "scopes": ["read"], "projects": ["prj-z"]}, token=restricted)
+        )
+        assert absent == outside.replace("prj-b", "prj-z")
+        assert "admin" in json.dumps(call({"name": "x", "scopes": ["read"]}, token=reader))
+        assert link_of(call({"name": "mine", "scopes": ["read"], "projects": ["prj-a"]}, token=restricted))
+
+        # an admin asks; the agent gets one URL request and its retry learns the outcome only
+        asked = call({"name": "laptop", "scopes": ["read", "configure"]}, token=admin)
+        link = link_of(asked)
+        state = asked["requestState"]
+        pending = call({"name": "laptop", "scopes": ["read", "configure"]}, token=admin, state=state)
+        assert pending["structuredContent"]["outcome"] == "pending", pending
+
+        # the link alone reveals nothing: the shell is public, the request and the reveal need a session
+        shell = client.get(f"/reveal/{link}")
+        assert shell.status_code == 200
+        assert shell.headers["cache-control"] == "no-store"
+        assert shell.headers["referrer-policy"] == "no-referrer"
+        assert client.get(f"/api/reveal/{link}").status_code == 401
+        assert client.post(f"/api/reveal/{link}", json={"scopes": ["read"]}).status_code == 401
+
+        assert client.post("/api/auth/login", json={"password": password}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        form = client.get(f"/api/reveal/{link}")
+        assert form.status_code == 200, form.text
+        assert form.headers["cache-control"] == "no-store"
+        shown = form.json()
+        assert (shown["name"], shown["scopes"], shown["projects"]) == ("laptop", ["read", "configure"], None)
+        assert shown["setup_token"] is False
+        assert token_shape.search(form.text) is None
+        assert client.post(f"/api/reveal/{link}", json={"scopes": ["read"]}).status_code == 403  # no CSRF
+        wider = client.post(f"/api/reveal/{link}", json={"scopes": ["read", "admin"]}, headers=headers)
+        assert wider.status_code == 422, wider.text  # the page only narrows, and keeps the link
+        revealed = client.post(
+            f"/api/reveal/{link}", json={"scopes": ["read"], "projects": ["prj-a"]}, headers=headers
+        )
+        assert revealed.status_code == 200, revealed.text
+        assert revealed.headers["cache-control"] == "no-store"
+        issued = revealed.json()
+        assert issued["token"].startswith("mia_")
+        assert issued["token"] in issued["snippets"]["claude_code"]
+        verified = tokens.verify(issued["token"])
+        assert verified is not None
+        assert (verified.scopes, verified.projects) == (["read"], ["prj-a"])
+        assert verified.token_id == issued["info"]["token_id"]
+        # shown once: a second open is refused
+        assert client.get(f"/api/reveal/{link}").status_code == 404
+        again_post = client.post(f"/api/reveal/{link}", json={"scopes": ["read"]}, headers=headers)
+        assert again_post.status_code == 404
+        done = call({"name": "laptop", "scopes": ["read", "configure"]}, token=admin, state=state)
+        assert done["structuredContent"]["outcome"] == "done", done
+
+        # under the setup token the human's confirmation on the page replaces "not wider than the caller"
+        boot_asked = call({"name": "first agent", "scopes": ["read", "admin"]}, token=boot)
+        boot_link = link_of(boot_asked)
+        boot_form = client.get(f"/api/reveal/{boot_link}").json()
+        assert (boot_form["scopes"], boot_form["setup_token"]) == (["read", "admin"], True)
+        confirmed = client.post(
+            f"/api/reveal/{boot_link}", json={"scopes": ["read", "admin"], "projects": None}, headers=headers
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        first = tokens.verify(confirmed.json()["token"])
+        assert first is not None
+        assert (first.scopes, first.projects) == (["read", "admin"], None)
+
+        # a client without URL mode gets the link printed once; the page still needs the session
+        no_url: dict[str, Any] = {"elicitation": {"form": {}}}
+        printed = call({"name": "printed", "scopes": ["read"]}, token=admin, capabilities=no_url)
+        assert printed.get("resultType") != "input_required", printed
+        assert printed["structuredContent"]["outcome"] == "pending"
+        assert printed["structuredContent"]["link"].startswith(f"{origin}/reveal/")
+        again = call({"name": "printed", "scopes": ["read"]}, token=admin, capabilities=no_url)
+        assert again["structuredContent"]["link"] is None  # never repeated
+
+        with engine.connect() as conn:
+            rows = conn.execute(select(mcp_calls)).fetchall()
+        assert {r.tool for r in rows} == {tool}
+        audited = [json.dumps([str(v) for v in r]) for r in rows]
+    mcp_out = texts + audited
+    assert [t for t in mcp_out if token_shape.search(t)] == []
+    texts += audited
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert leaks(texts, canaries) == []
 
 
 # --- a secret pasted into a tool argument (P16.12, ADR-0043) -------------------------------------------
@@ -952,3 +1197,163 @@ def test_a_memory_write_of_a_vault_value_is_refused_and_never_echoed(
         assert leaks(texts, [canary]) == []
     finally:
         REDACTOR.clear()
+
+
+# --- the Activity stream and its export (P24.03) ------------------------------------------------------------
+
+
+def test_activity_and_its_export_hold_no_token_session_id_or_link_secret(tmp_path: Path) -> None:
+    """``activity_list`` and ``GET /api/activity/export`` (P24.03, U-08): a token, its hash, a panel session
+    ID and a human link's clear ID or hash never appear in a page or an export, for the panel or any token;
+    a panel actor is "Admin", a link is its purpose."""
+    import hashlib
+    import re
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import insert, select
+
+    from mia.manage.activity import activity_events, render_export
+    from mia.mcp.admin_tools import ActivityToolService
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.reader import Caller
+    from mia.mcp.tokens import TokenStore
+    from mia.state.human_links import HumanLinkStore
+    from mia.state.migrations import open_state
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import action_events, action_proposals, mcp_tokens, panel_sessions, proposal_actions
+
+    engine = open_state(tmp_path / "state.sqlite")
+    ProjectStore(engine).create_project("One", project_id="p1")
+    ProjectStore(engine).add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    issued = TokenStore(engine).create("laptop", scopes=["read", "propose"], projects=["p1"])
+    now = datetime.now(UTC)
+    links = HumanLinkStore(engine)
+    link = links.create(
+        "credential", principal=issued.info.token_id, subject="conn-g", project_id="p1", now=now
+    )
+    assert links.consume(link.link_id, purpose="credential", now=now) is not None
+    links.record_outcome(link.link_id, "saved_and_tested")
+    session_id = "sess-" + "q" * 40
+    cookie_hash = hashlib.sha256(b"cookie value").hexdigest()
+    at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    with engine.begin() as conn:
+        conn.execute(
+            insert(panel_sessions).values(
+                session_id=session_id, token_hash=cookie_hash, created_at=at, last_seen_at=at, expires_at=at
+            )
+        )
+        conn.execute(
+            insert(action_proposals).values(
+                proposal_id="prop_1", project_id="p1", token_id=issued.info.token_id, rationale="r",
+                evidence="[]", created_at=at, expires_at=at,
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(proposal_actions).values(
+                action_id="act_1", proposal_id="prop_1", seq=1, project_id="p1", connection_id="conn-g",
+                source="google_ads", entity="campaign/1", entity_kind="campaign", campaign_id="1",
+                action_type="set_status", params="{}", before_state="{}", after_state="{}", inverse="{}",
+                warnings="[]", live_read_at=at, payload_digest="d" * 64, status="rejected", updated_at=at,
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(action_events).values(
+                action_id="act_1", at=at, from_status="pending_approval", to_status="rejected",
+                actor=f"panel:{session_id}", detail="not now", reason_code="not_now",
+            )
+        )  # fmt: skip
+        token_hash = conn.execute(select(mcp_tokens.c.token_hash)).scalar_one()
+    AuditLog(engine).record(
+        tool="project_overview",
+        arguments={"project": "p1"},
+        token_id=issued.info.token_id,
+        duration_ms=1,
+        called_at=now - timedelta(minutes=1),
+        project="p1",
+    )
+    service = ActivityToolService(lambda: engine)
+    texts = [
+        "".join(render_export(activity_events(engine), "csv")),
+        "".join(render_export(activity_events(engine), "jsonl")),
+    ]
+    for caller in (
+        Caller("tok-all", ("read", "admin"), None),
+        Caller(issued.info.token_id, ("read",), ("p1",)),
+    ):
+        for export_format in (None, "csv", "jsonl"):
+            texts.append(service.list(caller, limit=100, export_format=export_format).model_dump_json())
+    everything = "\n".join(texts)
+    assert "Admin" in everything
+    assert "agent token created" in everything.lower()
+    assert re.search(r"mia_[A-Za-z0-9_-]{20,}", everything) is None
+    for leak in (issued.token, token_hash, session_id, cookie_hash, link.link_id, link.link_hash):
+        assert leak not in everything
+    engine.dispose()
+
+
+# --- the Agents & access page after a token is created (P24.06) -------------------------------------------
+
+
+def test_tokens_list_and_the_agents_page_hold_no_token_after_creation(tmp_path: Path) -> None:
+    """P24.06 (U-08): the panel shows a new token once, in the create answer; after that ``tokens_list``,
+    ``GET /api/mcp`` (the Agents & access page's body, with ``last_call_at``) and the ``/agents`` page hold
+    no ``mia_`` token shape and no token hash, even after the token made a call."""
+    import re
+
+    from mia.mcp.tokens import hash_token
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+
+    token_shape = re.compile(r"mia_[A-Za-z0-9_-]{20,}")
+    password = "a panel password for the gate"  # noqa: S105 - a test password
+    spa = tmp_path / "panel"
+    spa.mkdir()
+    (spa / "index.html").write_text("<!doctype html><title>MIA</title><div id=root></div>", encoding="utf-8")
+    with TestClient(create_app(panel_dir=spa), base_url="http://127.0.0.1:8790") as client:
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": password, "code": boot}).status_code == 201
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        created = client.post(
+            "/api/mcp/tokens",
+            json={"name": "Агент 東京 build", "scopes": ["read", "admin"], "projects": None},
+            headers={CSRF_HEADER: csrf_token(session)},
+        )
+        assert created.status_code == 201, created.text
+        token = created.json()["token"]
+        assert token_shape.fullmatch(token)  # shown once, here
+        reply = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "tokens_list",
+                    "arguments": {},
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientInfo": {"name": "gate", "version": "0"},
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                },
+            },
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {token}",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": "tokens_list",
+            },
+        )
+        assert reply.status_code == 200, reply.text
+        assert "structuredContent" in reply.json()["result"], reply.text
+        tab = client.get("/api/mcp")
+        assert tab.status_code == 200
+        [listed] = tab.json()["tokens"]
+        assert listed["last_call_at"] is not None  # the call above is the token's last call
+        page = client.get("/agents")
+        assert page.status_code == 200
+        for text in (reply.text, tab.text, page.text):
+            assert token_shape.search(text) is None
+            assert token not in text
+            assert hash_token(token) not in text

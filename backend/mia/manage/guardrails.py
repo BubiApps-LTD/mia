@@ -5,7 +5,8 @@
 - ``write_settings`` is the body of ``GET /api/actions/settings`` (``getWriteSettings``) and of every ``PUT
   /api/actions/settings/*`` answer: the master switch, per platform the action types with their enablement
   and the accounts with their daily increase limit, the numeric limits with defaults and ranges, the entity
-  budget ceilings and the newest setting changes (``write_setting_events``).
+  budget ceilings, the newest setting changes (``write_setting_events``) and the master switch history
+  (``switch_history``, P24.09: time, from, to, actor; the System & security page and ``guardrails_get``).
 - ``synced_campaigns`` reads the accounts' synced campaigns through the query worker (T-01).
 - ``tighten`` is ``guardrails_set``: ``GuardrailStore.tighten`` applies only what makes writes stricter
   (S-05).
@@ -13,7 +14,7 @@
   project uses too, so the MCP view and changes stay inside the project (U-09).
 
 This module imports neither ``mia.actions.approval`` nor the executor (``writes:guard``). The models keep
-their names and fields: ``panel/openapi.json`` does not change.
+their names (``panel/openapi.json``); P24.09 added ``WriteSettings.switch_history``.
 """
 
 import json
@@ -26,12 +27,17 @@ from mia.actions import catalog
 from mia.actions.guardrails import (
     LIMIT_DEFAULTS,
     LIMIT_RANGES,
+    MASTER_KEY,
     PERCENT_LIMITS,
     GuardrailChange,
     GuardrailStore,
     Tightening,
+    reauthentication_sentence,
 )
 from mia.actions.proposals import ProposalService
+from mia.connectors.base.card import syncs_on_schedule
+from mia.connectors.registry import connector_by_id
+from mia.state.demo import demo_connections
 from mia.state.part_names import PartName, PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.supervisor import NoGeneration, QueryError
@@ -47,10 +53,12 @@ __all__ = [
     "LimitInfo",
     "PlatformSettings",
     "SettingEvent",
+    "SwitchChange",
     "WriteSettings",
     "campaigns_sql",
     "project_connections",
     "shared_connections",
+    "switch_history",
     "synced_campaigns",
     "tighten",
     "write_settings",
@@ -100,6 +108,12 @@ class PlatformSettings(_Body):
     constraints: list[str]
     actions: list[ActionToggle]
     accounts: list[AccountInfo]
+    connectable: bool
+    """MIA can connect this platform in this version (its connector syncs on a schedule, P14.08); when
+    false the platform has no real account to write to (P24.43)."""
+    demo: bool
+    """Every account of the platform is a ``mia demo`` connection: approved changes go to MIA's in-process
+    demo sandbox, never to a real account (P24.43); false with no accounts."""
 
 
 class LimitInfo(_Body):
@@ -126,6 +140,16 @@ class SettingEvent(_Body):
     """The new value as JSON text."""
 
 
+class SwitchChange(_Body):
+    """One change of the write master switch (P24.09): when, from which state to which, and who."""
+
+    at: str
+    from_on: bool
+    to_on: bool
+    actor: str
+    """``panel:<session>``, ``mcp:<token>``, ``cli`` or ``system`` (as ``write_setting_events.actor``)."""
+
+
 class WriteSettings(_Body):
     master_switch: bool
     platforms: list[PlatformSettings]
@@ -133,8 +157,26 @@ class WriteSettings(_Body):
     ceilings: list[CeilingInfo]
     events: list[SettingEvent]
     """The newest changes first."""
+    switch_history: list[SwitchChange]
+    """Every master switch change, newest first (at most ``EVENTS_SHOWN``); ``[]`` before the first."""
     reauthentication: str
     notice: str
+
+
+def switch_history(events: list[dict[str, Any]]) -> list[SwitchChange]:
+    """The master switch changes of ``events`` (``GuardrailStore.events``, oldest first), newest first.
+
+    ``from_on`` is the state before the change: off before the first one (S-05, off by default)."""
+    changes: list[SwitchChange] = []
+    current = False
+    for event in events:
+        if event["setting"] != MASTER_KEY or not isinstance(event["value"], bool):
+            continue
+        to_on = event["value"]
+        at, actor = str(event["at"]), str(event["actor"])
+        changes.append(SwitchChange(at=at, from_on=current, to_on=to_on, actor=actor))
+        current = to_on
+    return list(reversed(changes))[:EVENTS_SHOWN]
 
 
 # --- the page ------------------------------------------------------------------------------------------
@@ -251,6 +293,15 @@ def _account_of(
     return synced[0] if alone and len(synced) == 1 else None
 
 
+def connectable(source: str) -> bool:
+    """Whether MIA can connect the ad platform ``source`` in this version: its shipped connector syncs on a
+    schedule (``syncs_on_schedule``, P14.08), the same rule the source catalog's card follows (P24.43)."""
+    try:
+        return syncs_on_schedule(connector_by_id(source))
+    except KeyError:
+        return False
+
+
 def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
     """The body of ``GET /api/actions/settings`` (``getWriteSettings``) and every ``PUT`` answer."""
     engine = service.guardrails().engine
@@ -258,6 +309,7 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
     snapshot = ProjectStore(engine).snapshot()
     names = PartNameStore(engine).all()
     campaigns = synced_campaigns(worker)
+    demo = demo_connections(engine)
     platforms = []
     for source in catalog.PLATFORMS:
         actions = [
@@ -301,9 +353,12 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
                 constraints=list(catalog.PLATFORM_CONSTRAINTS[source]),
                 actions=actions,
                 accounts=accounts,
+                connectable=connectable(source),
+                demo=bool(accounts) and all(a.connection_id in demo for a in accounts),
             )
         )
-    events = GuardrailStore(engine).events()[-EVENTS_SHOWN:]
+    every = GuardrailStore(engine).events()
+    events = every[-EVENTS_SHOWN:]
     return WriteSettings(
         master_switch=rules.master_switch,
         platforms=platforms,
@@ -331,7 +386,8 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
             )
             for e in reversed(events)
         ],
-        reauthentication=dict(catalog.GUARDRAIL_DEFAULTS)["reauthentication"],
+        switch_history=switch_history(every),
+        reauthentication=reauthentication_sentence(),
         notice=catalog.UNDO_NOTICE,
     )
 

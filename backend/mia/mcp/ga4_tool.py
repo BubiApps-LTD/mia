@@ -74,6 +74,7 @@ from mia.mcp.budget import Page
 from mia.mcp.read_tools import Budget, Project, ResultPage
 from mia.mcp.reader import Caller, LakeAnswer, ReadError, ReadService
 from mia.state.action_log import applied_changes
+from mia.state.demo import demo_connections
 from mia.state.ga4 import Ga4ToolLedger, SavedReportStore
 from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectStore
@@ -98,6 +99,12 @@ SOURCE_HINTS: Final = ToolAnnotations(
 """Reads only, but every call spends GA4 quota and writes a new pull (not idempotent), and it reaches
 Google (open world)."""
 PROPERTY_SELECTOR: Final = "ga4_property"
+DEMO_PROPERTY_ANSWER: Final = (
+    "this is the demo's GA4 property: MIA sends no request for it, and its events_daily report (day x event "
+    "name x platform x app version) is already stored in core.ga4_report_rows; read it with sql_query "
+    "(report_def_id = 'events_daily')"
+)
+"""The answer on a demo GA4 connection (P22.03, ``mia.state.demo``): no request leaves MIA (U-05)."""
 RESULT_COLUMNS: Final = (
     "source_date", "range_start", "range_end", "dimensions", "metric", "metric_type", "value", "currency",
     "thresholded", "sampled", "other_row_loss", "other_row",
@@ -402,6 +409,9 @@ class Ga4QueryService:
             return page, None
         project_id = await anyio.to_thread.run_sync(self._reader.project_scope, caller, project)
         connection_id, prop = await anyio.to_thread.run_sync(self._property, project_id, property_id)
+        if connection_id in await anyio.to_thread.run_sync(demo_connections, self._engine()):
+            # P22.03: the demo property has no API behind it; nothing is sent (U-05)
+            raise ReadError(DEMO_PROPERTY_ANSWER)
         report, was_scheduled = self._definition(project_id, prop, definition, saved_report_id)
         today = self._clock().astimezone(UTC).date()
         start, end = report.date_range(today)

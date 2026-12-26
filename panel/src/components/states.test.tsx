@@ -10,8 +10,17 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { PlugIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "@/api/client";
@@ -135,10 +144,22 @@ describe("loading: a skeleton only after 300 ms", () => {
   });
 });
 
+/** Renders a node inside a router: the error state links to the server logs (P24.48). */
+async function renderRouted(node: ReactNode) {
+  const root = createRootRoute({ component: () => node });
+  const router = createRouter({
+    routeTree: root,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  const result = render(<RouterProvider router={router} />);
+  await screen.findByRole("alert");
+  return result;
+}
+
 describe("error and empty states", () => {
   it("an error says what happened and retries", async () => {
     const refetch = vi.fn();
-    render(
+    await renderRouted(
       <QueryFallback
         query={{
           data: undefined,
@@ -158,6 +179,52 @@ describe("error and empty states", () => {
     await expectAccessible();
   });
 
+  it("says the server did not answer for a network failure, never the browser's 'Failed to fetch' (P24.35)", async () => {
+    await renderRouted(
+      <QueryFallback
+        query={{
+          data: undefined,
+          error: new TypeError("Failed to fetch"),
+          isError: true,
+          fetchStatus: "idle",
+          refetch: vi.fn(),
+        }}
+        label="connections"
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load connections");
+    expect(alert).toHaveTextContent("The MIA server did not answer.");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+  });
+
+  // P24.48 (OPS-06, XF-04): every failed read shows when it failed, Retry and the server's error lines
+  it("a failed read shows its time, Retry and a link to the server's error logs", async () => {
+    await renderRouted(
+      <QueryFallback
+        query={{
+          data: undefined,
+          error: new TypeError("Failed to fetch"),
+          errorUpdatedAt: Date.parse("2026-12-21T14:11:00Z"),
+          isError: true,
+          fetchStatus: "idle",
+          refetch: vi.fn(),
+        }}
+        label="connections"
+      />,
+    );
+    const alert = await screen.findByRole("alert");
+    const time = alert.querySelector("time");
+    expect(time).toHaveAttribute("dateTime", "2026-12-21T14:11:00.000Z");
+    expect(alert).toHaveTextContent("Failed at 2026-12-21 14:11 UTC");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(within(alert).getByRole("link", { name: "Server logs (errors)" })).toHaveAttribute(
+      "href",
+      "/settings/logs?level=ERROR",
+    );
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+  });
+
   it("shows nothing once data is there or while the query is switched off", () => {
     const base = { error: null, isError: false, refetch: vi.fn() } as const;
     const { container } = render(
@@ -169,16 +236,47 @@ describe("error and empty states", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("an empty state has an icon tile, a title, a sentence and one action", async () => {
+  it("an empty state has an icon tile, a title, a sentence and its next steps, the agent line first", async () => {
     render(
-      <EmptyState icon={PlugIcon} title="No connections yet" action={<button>Connect</button>}>
+      <EmptyState
+        icon={PlugIcon}
+        title="No connections yet"
+        ask="Ask your agent to connect your first source."
+        steps={[<button key="c">Connect</button>]}
+      >
         Connect a source to start pulling its data.
       </EmptyState>,
     );
     expect(screen.getByText("No connections yet")).toBeInTheDocument();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(document.querySelector('[data-state="empty"] [data-slot="empty-icon"]')).not.toBeNull();
+    const steps = within(screen.getByRole("list", { name: "Next steps" })).getAllByRole("listitem");
+    expect(steps.map((s) => s.textContent)).toEqual([
+      "Ask your agent to connect your first source.",
+      "Connect",
+    ]);
     await expectAccessible();
+  });
+
+  it("a compact empty state has no icon tile", () => {
+    render(
+      <EmptyState
+        compact
+        icon={PlugIcon}
+        title="No apps yet"
+        ask="Ask your agent to add this project's apps."
+        steps={[
+          <a key="a" href="#apps">
+            Add app
+          </a>,
+          <a key="b" href="#help">
+            Help
+          </a>,
+        ]}
+      />,
+    );
+    expect(document.querySelector('[data-slot="empty-icon"]')).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
   it("ErrorState without a retry has no button", () => {

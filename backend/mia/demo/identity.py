@@ -37,6 +37,7 @@ SOURCE_LABELS: dict[str, str] = {
     "app_store_connect": "App Store Connect",
     "google_play": "Google Play",
     "revenuecat": "RevenueCat",
+    "ga4": "GA4",
 }
 """The product name the panel shows for each demo source (P13.32): connection names never show raw keys."""
 
@@ -47,7 +48,7 @@ def demo_account_name(source: str) -> str:
 
 
 def demo_project_connection_name(source: str, project_name: str) -> str:
-    """The display name of a project-level demo connection, e.g. "RevenueCat · Habit Harbor"."""
+    """The display name of a project-level demo connection, e.g. "RevenueCat · Cedar Ritual"."""
     return f"{SOURCE_LABELS[source]} · {project_name}"
 
 
@@ -207,12 +208,87 @@ def _check_currency(code: str) -> None:
         raise ValueError(f"bad currency code: {code}")
 
 
-# (slug, display name, reporting currency hint, reporting tz)
+# (slug, display name, product-identifier prefix, reporting currency hint, reporting tz). The names are
+# coined and cleared against the stores and the web (P22.01,
+# docs/research/public-readiness-2026-12/demo-names.md); every other spelling derives from this table.
 _PROJECTS = (
-    ("puzzle-pals", "Puzzle Pals", "USD", "America/Los_Angeles"),
-    ("habit-harbor", "Habit Harbor", "EUR", "Europe/Berlin"),
-    ("snap-recipes", "Snap Recipes", "TRY", "Europe/Istanbul"),
+    ("mossy-riddle", "Mossy Riddle", "mossy_premium", "USD", "America/Los_Angeles"),
+    ("cedar-ritual", "Cedar Ritual", "cedar_premium", "EUR", "Europe/Berlin"),
+    ("saffron-ladder", "Saffron Ladder", "saffron_premium", "TRY", "Europe/Istanbul"),
 )
+
+_NAME_WORD = re.compile(r"^[A-Za-z]{1,12}$")
+_PRODUCT_PREFIX = re.compile(r"^[a-z0-9_]+$")
+_FORBIDDEN_NAME_WORDS = frozenset({"agency", "bureau", "department", "official", "seal"})
+"""Words ADR-0057 forbids anywhere in the brand, panel, site and media."""
+
+
+def project_slug(name: str) -> str:
+    """The slug a demo project name derives: lower case, words joined by ``-``."""
+    return "-".join(name.lower().split())
+
+
+def check_project_rows(rows: Iterable[tuple[str, str, str, str, str]]) -> None:
+    """Refuse a demo project row whose name breaks the P22.01 naming rules; the error names the rule.
+
+    A name is two English words of ASCII letters, each at most 12 letters, holding neither ``MIA`` nor
+    a word ADR-0057 forbids; the slug is the name's own slug, unique across the rows; the product
+    prefix is lower-case ASCII.
+    """
+    seen: set[str] = set()
+    for slug, name, prefix, _currency, _tz in rows:
+        words = name.split(" ")
+        if not name:
+            raise ValueError("demo project name: empty")
+        if len(words) != 2:
+            raise ValueError(f"demo project name {name!r}: two words required")
+        for word in words:
+            if not word.isascii() or not word.isalpha():
+                raise ValueError(f"demo project name {name!r}: ASCII letters only")
+            if not _NAME_WORD.match(word):
+                raise ValueError(f"demo project name {name!r}: a word is longer than 12 letters")
+            if word.lower() in _FORBIDDEN_NAME_WORDS:
+                raise ValueError(f"demo project name {name!r}: forbidden word (ADR-0057)")
+        if "mia" in name.lower():
+            raise ValueError(f"demo project name {name!r}: must not hold MIA")
+        if slug != project_slug(name):
+            raise ValueError(f"demo project {name!r}: slug must be {project_slug(name)!r}")
+        if slug in seen:
+            raise ValueError(f"demo project {name!r}: duplicate slug {slug!r}")
+        seen.add(slug)
+        if not _PRODUCT_PREFIX.match(prefix):
+            raise ValueError(f"demo project {name!r}: product prefix must match [a-z0-9_]+")
+
+
+check_project_rows(_PROJECTS)
+
+PROJECT_NAMES: tuple[str, ...] = tuple(row[1] for row in _PROJECTS)
+"""The display names of the fixed demo projects, in seed order."""
+ADS_PROJECT_ID = f"prj-{_PROJECTS[0][0]}"
+"""The casual puzzle game: the demo's ad-campaign project and the one with seeded memory."""
+REFUND_PROJECT_ID = f"prj-{_PROJECTS[1][0]}"
+"""The habit tracker: the refund story."""
+STORY_PROJECT_ID = f"prj-{_PROJECTS[2][0]}"
+"""The recipe app with a subscription paywall: the main demo story."""
+
+
+def reverse_domain(slug: str) -> str:
+    """The bundle ID and Play package of a demo project: ``com.demostudio.<slug without dashes>``."""
+    return "com.demostudio." + slug.replace("-", "")
+
+
+def repository_name(slug: str) -> str:
+    """The demo repository of a project: ``demo-studio/<slug>``."""
+    return f"demo-studio/{slug}"
+
+
+def product_prefix(project_id: str) -> str:
+    """The product-identifier prefix of a fixed demo project, e.g. ``saffron_premium``."""
+    for slug, _name, prefix, _currency, _tz in _PROJECTS:
+        if f"prj-{slug}" == project_id:
+            return prefix
+    raise ValueError(f"not a fixed demo project: {project_id}")
+
 
 # (source, account key, currency, timezone, project indexes it promotes)
 _ACCOUNTS = (
@@ -249,9 +325,9 @@ def _project_rows(count: int) -> list[tuple[str, str, str, str]]:
     projects that cycle through the fixed currencies and time zones."""
     if count < 1:
         raise ValueError("projects must be at least 1")
-    rows = list(_PROJECTS[:count])
+    rows = [(slug, name, currency, tz) for slug, name, _prefix, currency, tz in _PROJECTS[:count]]
     for n in range(len(rows), count):
-        _, _, currency, tz = _PROJECTS[n % len(_PROJECTS)]
+        _, _, _, currency, tz = _PROJECTS[n % len(_PROJECTS)]
         rows.append((f"bench-app-{n + 1:02d}", f"Bench App {n + 1:02d}", currency, tz))
     return rows
 
@@ -267,7 +343,7 @@ def build_identity(seed: int = DEFAULT_SEED, *, projects_count: int = DEFAULT_PR
     for slug, name, currency, tz in _project_rows(projects_count):
         project_id = f"prj-{slug}"
         projects.append(DemoProject(project_id, name, (slug.replace("-", " "),), currency))
-        reverse = "com.demostudio." + slug.replace("-", "")
+        reverse = reverse_domain(slug)
         apps.append(
             DemoApp(
                 app_id=f"app-{slug}-ios",

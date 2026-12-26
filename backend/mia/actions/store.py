@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Any, Final
 
 from sqlalchemy import Connection as SAConnection
-from sqlalchemy import Engine, and_, func, insert, select, update
+from sqlalchemy import Engine, and_, func, insert, or_, select, update
 
 from mia.actions import state_machine
 from mia.state.schema import action_events, action_proposals, proposal_actions
@@ -25,6 +25,10 @@ from mia.state.schema import action_events, action_proposals, proposal_actions
 MANUAL_LIFETIME: Final = timedelta(hours=24)
 """A ``manual_required`` step expires this long after it opened (P9.10); it stops reserving the limits."""
 MANUAL: Final = "manual_required"
+APPLIED_STATUSES: Final = frozenset(
+    {"applied", "partially_applied", "reconciled_applied", "reconciled_partially_applied"}
+)
+"""Statuses of an action whose change (or part of it) holds on the platform."""
 
 
 def iso(moment: datetime) -> str:
@@ -166,6 +170,33 @@ class ProposalRecord:
 
 
 @dataclass(frozen=True)
+class ChangedSince:
+    """A later MIA action applied on the same connection and entity (P24.88): what changed and when."""
+
+    action_id: str
+    action_type: str
+    applied_at: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {"action_id": self.action_id, "action_type": self.action_type, "applied_at": self.applied_at}
+
+
+@dataclass(frozen=True)
+class EntityChange:
+    """What MIA's store says about an entity after a live read (P24.88): the later applied action when the
+    reader's own project made it, and whether any project made one (U-09: never which one or when)."""
+
+    own: ChangedSince | None = None
+    may_have_changed: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "entity_changed_since": None if self.own is None else self.own.as_dict(),
+            "entity_may_have_changed": self.may_have_changed,
+        }
+
+
+@dataclass(frozen=True)
 class EventRecord:
     event_id: int
     action_id: str
@@ -174,6 +205,16 @@ class EventRecord:
     to_status: str
     actor: str
     detail: str | None
+    reason_code: str | None = None
+    """A rejection's code (P24.12); ``None`` for every other event and for older rejections."""
+    read_back: dict[str, Any] | None = None
+    """The values the engine read back on this event (P24.28): ``{read_at, fields: [{field, expected, live,
+    held}]}``; ``None`` for an event without a read-back and for every event written before revision 0045."""
+
+
+def _event_record(m: Mapping[str, Any]) -> EventRecord:
+    kept = m.get("read_back")
+    return EventRecord(**{**m, "read_back": None if kept is None else json.loads(kept)})
 
 
 def _action(row: Any) -> ActionRecord:
@@ -268,29 +309,74 @@ class ProposalStore:
 
     @staticmethod
     def _event(
-        conn: SAConnection, action_id: str, at: str, old: str | None, new: str, actor: str, detail: str | None
+        conn: SAConnection,
+        action_id: str,
+        at: str,
+        old: str | None,
+        new: str,
+        actor: str,
+        detail: str | None,
+        reason_code: str | None = None,
+        read_back: Mapping[str, Any] | None = None,
     ) -> None:
         conn.execute(
             insert(action_events).values(
-                action_id=action_id, at=at, from_status=old, to_status=new, actor=actor, detail=detail
+                action_id=action_id,
+                at=at,
+                from_status=old,
+                to_status=new,
+                actor=actor,
+                detail=detail,
+                reason_code=reason_code,
+                read_back=None if read_back is None else dumps(read_back),
             )
         )
 
     def move(
-        self, conn: SAConnection, action_id: str, new: str, *, actor: str, now: datetime, detail: str | None
+        self,
+        conn: SAConnection,
+        action_id: str,
+        new: str,
+        *,
+        actor: str,
+        now: datetime,
+        detail: str | None,
+        read_back: Mapping[str, Any] | None = None,
     ) -> str:
-        """:meth:`transition` inside the caller's transaction ``conn``."""
-        return self._transition(conn, action_id, new, actor=actor, at=iso(now), detail=detail)
+        """:meth:`transition` inside the caller's transaction ``conn``; ``read_back`` is kept on the event
+        (P24.28)."""
+        return self._transition(
+            conn, action_id, new, actor=actor, at=iso(now), detail=detail, read_back=read_back
+        )
 
     def transition(
-        self, action_id: str, new: str, *, actor: str, now: datetime, detail: str | None = None
+        self,
+        action_id: str,
+        new: str,
+        *,
+        actor: str,
+        now: datetime,
+        detail: str | None = None,
+        reason_code: str | None = None,
     ) -> str:
-        """Move one action to ``new``; returns the previous status. ``TransitionError`` if not allowed."""
+        """Move one action to ``new``; returns the previous status. ``TransitionError`` if not allowed.
+        ``reason_code`` is a rejection's code (P24.12), recorded on the event."""
         with self._engine.begin() as conn:
-            return self._transition(conn, action_id, new, actor=actor, at=iso(now), detail=detail)
+            return self._transition(
+                conn, action_id, new, actor=actor, at=iso(now), detail=detail, reason_code=reason_code
+            )
 
     def _transition(
-        self, conn: SAConnection, action_id: str, new: str, *, actor: str, at: str, detail: str | None
+        self,
+        conn: SAConnection,
+        action_id: str,
+        new: str,
+        *,
+        actor: str,
+        at: str,
+        detail: str | None,
+        reason_code: str | None = None,
+        read_back: Mapping[str, Any] | None = None,
     ) -> str:
         current = conn.execute(
             select(proposal_actions.c.status).where(proposal_actions.c.action_id == action_id)
@@ -305,15 +391,24 @@ class ProposalStore:
         )
         if moved.rowcount != 1:  # pragma: no cover - SQLite serializes writers; kept for other engines
             raise state_machine.TransitionError("the action changed status meanwhile")
-        self._event(conn, action_id, at, current, new, actor, detail)
+        self._event(conn, action_id, at, current, new, actor, detail, reason_code, read_back)
         return str(current)
 
-    def note(self, conn: SAConnection, action_id: str, *, actor: str, now: datetime, detail: str) -> None:
+    def note(
+        self,
+        conn: SAConnection,
+        action_id: str,
+        *,
+        actor: str,
+        now: datetime,
+        detail: str,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> None:
         """Append an audit event that does not change the status (e.g. a manual step not verified yet)."""
         current = conn.execute(
             select(proposal_actions.c.status).where(proposal_actions.c.action_id == action_id)
         ).scalar_one()
-        self._event(conn, action_id, iso(now), current, current, actor, detail)
+        self._event(conn, action_id, iso(now), current, current, actor, detail, read_back=read_back)
 
     def expire_due(self, now: datetime) -> list[str]:
         """Expire every ``pending_approval`` action whose proposal lifetime is over and every
@@ -409,10 +504,33 @@ class ProposalStore:
         )
 
     def recent(
-        self, projects: Collection[str] | None, statuses: Collection[str] | None, limit: int
-    ) -> list[ProposalRecord]:
-        """Newest proposals first, of ``projects`` (``None`` = all) having an action in ``statuses``."""
+        self,
+        projects: Collection[str] | None,
+        statuses: Collection[str] | None,
+        limit: int,
+        before: str | None = None,
+    ) -> list[ProposalRecord] | None:
+        """Newest proposals first, of ``projects`` (``None`` = all) having an action in ``statuses``.
+
+        ``before`` is a proposal ID: only the proposals listed after it in this order (P24.21, the next
+        page). ``None`` when that proposal does not exist in ``projects``.
+        """
         query = select(action_proposals)
+        if before is not None:
+            where = action_proposals.c.proposal_id == before
+            if projects is not None:  # a cursor of another project is unknown here (U-09)
+                where = and_(where, action_proposals.c.project_id.in_(sorted(projects)))
+            with self._engine.connect() as conn:
+                anchor = conn.execute(select(action_proposals.c.created_at).where(where)).first()
+            if anchor is None:
+                return None
+            at = anchor._mapping["created_at"]
+            query = query.where(
+                or_(
+                    action_proposals.c.created_at < at,
+                    and_(action_proposals.c.created_at == at, action_proposals.c.proposal_id < before),
+                )
+            )
         if projects is not None:
             query = query.where(action_proposals.c.project_id.in_(sorted(projects)))
         if statuses is not None:
@@ -441,7 +559,49 @@ class ProposalStore:
                 .where(action_events.c.action_id.in_(sorted(action_ids)))
                 .order_by(action_events.c.event_id)
             ).all()
-        return [EventRecord(**r._mapping) for r in rows]
+        return [_event_record(dict(r._mapping)) for r in rows]
+
+    def changed_since(
+        self,
+        connection_id: str,
+        entity: str,
+        after: datetime | str,
+        exclude: str,
+        project_id: str,
+        conn: SAConnection | None = None,
+    ) -> EntityChange:
+        """Whether an action on ``connection_id`` and ``entity``, other than ``exclude``, is applied (fully,
+        partly or by reconciliation) with an applied event later than ``after`` (P24.88).
+
+        Only the newest one proposed in ``project_id`` is named. The entity can have moved between projects,
+        so one of another project sets ``may_have_changed`` alone: its ID, type and time stay in that
+        project (U-09). MIA's own store only: no platform call, so a change made outside MIA is not seen."""
+        if conn is None:
+            with self._engine.connect() as own:
+                return self.changed_since(connection_id, entity, after, exclude, project_id, own)
+        since = after if isinstance(after, str) else iso(after)
+        applied = sorted(APPLIED_STATUSES)
+        later = (
+            select(proposal_actions.c.action_id, proposal_actions.c.action_type, action_events.c.at)
+            .join(action_events, action_events.c.action_id == proposal_actions.c.action_id)
+            .join(action_proposals, action_proposals.c.proposal_id == proposal_actions.c.proposal_id)
+            .where(
+                proposal_actions.c.connection_id == connection_id,
+                proposal_actions.c.entity == entity,
+                proposal_actions.c.action_id != exclude,
+                proposal_actions.c.status.in_(applied),
+                action_events.c.to_status.in_(applied),
+                action_events.c.at > since,
+            )
+            .order_by(action_events.c.at.desc(), action_events.c.event_id.desc())
+            .limit(1)
+        )
+        row = conn.execute(later.where(action_proposals.c.project_id == project_id)).first()
+        if row is None:
+            elsewhere = conn.execute(later.where(action_proposals.c.project_id != project_id)).first()
+            return EntityChange(None, elsewhere is not None)
+        m = row._mapping
+        return EntityChange(ChangedSince(m["action_id"], m["action_type"], m["at"]), True)
 
     def blocking(
         self, source: str, connection_id: str, entity: str, conn: SAConnection | None = None

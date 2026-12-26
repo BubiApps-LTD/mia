@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict
 from mia import __version__
 from mia.panel_api import (
     actions,
+    activity,
+    admin_setup_page,
     agents,
     auth,
     confirm_page,
@@ -22,12 +24,16 @@ from mia.panel_api import (
     connections,
     data,
     github,
+    human_requests,
     memory,
     oauth_clients,
     projects,
+    reveal_page,
+    review_page,
     settings,
     setup,
     sources,
+    system,
     unassigned,
     user_oauth,
     write_credentials,
@@ -76,6 +82,12 @@ router.include_router(data.router)
 router.include_router(settings.router)
 # P2.12: the MCP tab (tokens: create, list, revoke; recent calls); wizard step 8 uses the same routes.
 router.include_router(agents.router)
+# P24.09: the System & security page's doctor report (the MCP tool system_doctor's body).
+router.include_router(system.router)
+# P24.03: the Activity page (one stream of agent, human, memory, source and access events; export).
+router.include_router(activity.router)
+# P24.10: the Connections page's open key, sign-in and review requests (the MCP tool human_requests_list).
+router.include_router(human_requests.router)
 # P10.02: the MCP tab's OAuth section (pre-registered clients, the DCR switch, live grants).
 router.include_router(oauth_clients.router)
 # P8.01: GitHub connections (fine-grained PATs) and the project ↔ repo binding; wizard step 7 uses them.
@@ -88,6 +100,12 @@ router.include_router(write_credentials.router)
 router.include_router(connect_page.router)
 # P16.22: the single-use page where the human confirms an irreversible job an agent asked for.
 router.include_router(confirm_page.router)
+# P17.21: the single-use page where the human creates the agent token an agent asked for (shown once).
+router.include_router(reveal_page.router)
+# P17.27: the single-use page where the human approves (after re-authentication) or rejects one action.
+router.include_router(review_page.router)
+# P16.15: the single-use admin setup page an agent's setup_admin_link opens (no session until the password).
+router.include_router(admin_setup_page.router)
 # P18.16: project memory (the note operations of the memory tools, on the same MemoryService).
 router.include_router(memory.router)
 

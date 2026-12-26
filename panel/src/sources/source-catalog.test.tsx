@@ -4,7 +4,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
-import type { ConnectionSummary } from "@/api/client";
+import type { ConnectionSummary, OutboundSource } from "@/api/client";
 import { cardHealth, connectionHealth } from "@/connections/state";
 import { SourceCatalog, SourceCatalogDialog } from "@/sources/source-catalog";
 import { expectAccessible } from "@/test/axe";
@@ -52,6 +52,11 @@ describe("source catalog", () => {
     renderCatalog(fake);
     const ga4 = await screen.findByRole("button", { name: /GA4 \(Firebase Analytics\)/ });
     expect(ga4).toHaveTextContent("Events and audiences via the GA4 API");
+    // R-15, P24.67: the hint is one clamped line; `block` would override line-clamp's -webkit-box display
+    // and let it take two lines, which pushed the catalog past one screen at 1280x720
+    const hint = within(ga4).getByText("Events and audiences via the GA4 API");
+    expect(hint.className).toContain("line-clamp-1");
+    expect(hint.className.split(" ")).not.toContain("block");
     const bq = screen.getByRole("button", { name: /Firebase raw events \(BigQuery\)/ });
     expect(bq).toHaveTextContent("Needs the BigQuery export");
     const name = within(bq).getByText("Firebase raw events (BigQuery)");
@@ -74,6 +79,64 @@ describe("source catalog", () => {
     expect(revenue).toHaveTextContent("~2 min");
   });
 
+  // P24.66 (INDIE-19): the minutes on a tile are the setup time, and a long line wraps instead of being cut
+  it("says what a tile's minutes measure and wraps the line", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), setup_minutes: 15 }, revenueCard()];
+    renderCatalog(fake);
+    const ads = await screen.findByRole("button", { name: /Example Ads/ });
+    expect(ads).toHaveTextContent("Shared · ~15 min to set up");
+    const line = within(ads).getByText(
+      (_, node) =>
+        node?.textContent === "Shared · ~15 min to set up" &&
+        node.tagName === "SPAN" &&
+        node.children.length === 1,
+    );
+    expect(line.className).not.toContain("truncate");
+    expect(line.parentElement?.className).not.toContain("whitespace-nowrap");
+    // P24.67: on a tile narrower than 15rem (four columns at 1280x720) the level word is for screen
+    // readers only and the Share/Lock icon with the legend above names it, so the minutes keep one line
+    // and the catalog keeps one screen; a wider tile shows "Shared · " too
+    expect(ads.className).toContain("@container");
+    const level = within(line).getByText("Shared ·");
+    expect(level.className).toContain("@max-[15rem]:sr-only");
+  });
+
+  // P24.64: a narrow tile wraps "Not syncing in this version" instead of cutting it
+  it("never cuts Not syncing in this version on a tile", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), syncs: false }, revenueCard()];
+    renderCatalog(fake);
+    const ads = await screen.findByRole("button", { name: /Example Ads/ });
+    const line = ads.querySelector<HTMLElement>("[data-not-syncing]");
+    expect(line).toHaveTextContent("Not syncing in this version");
+    expect(line?.className).not.toContain("truncate");
+    expect(line?.parentElement?.className).not.toContain("whitespace-nowrap");
+  });
+
+  it("lists a source that cannot sync apart, under Coming, and says why (P24.05, X-33)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), syncs: false }, revenueCard()];
+    renderCatalog(fake);
+    await screen.findByRole("button", { name: /RevenueCat/ });
+    expect(tileNames()).not.toContain("example_ads");
+    const coming = screen.getByRole("region", { name: "Coming in a later version" });
+    expect(coming).toHaveTextContent(
+      "MIA has no scheduled pull for these sources yet, so their keys cannot be saved.",
+    );
+    const list = within(coming).getByRole("list");
+    expect(within(list).getByRole("button", { name: /Example Ads/ })).toHaveTextContent(
+      "Not syncing in this version",
+    );
+  });
+
+  it("has no Coming section when every source syncs (the label follows the connector only)", async () => {
+    renderCatalog(catalogFake());
+    await screen.findByRole("button", { name: /RevenueCat/ });
+    expect(screen.queryByRole("region", { name: "Coming in a later version" })).toBeNull();
+    expect(screen.queryByText("Not syncing in this version")).toBeNull();
+  });
+
   it("shows search, category chips with counts, the legend, tiles and the built-in ECB tile", async () => {
     renderCatalog(catalogFake());
     const search = await screen.findByRole("searchbox", { name: "Search sources" });
@@ -90,19 +153,26 @@ describe("source catalog", () => {
     // source on this screen has no chip
     expect(chips.map((c) => c.textContent)).toEqual(["All4", "Revenue1", "Ads1", "Code1"]);
     expect(chips[0]).toHaveAttribute("aria-pressed", "true");
+    // P24.67 (ADR-0057): a pressed filter chip is neutral, never the primary fill
+    expect(chips[0]?.className).toContain("bg-secondary");
+    expect(chips[0]?.className).not.toMatch(/bg-primary/);
     expect(
       screen.getByText("Shared: connect once, assign to the projects you choose"),
     ).toBeInTheDocument();
     expect(screen.getByText("Project-only: a key for this project alone")).toBeInTheDocument();
     expect(tileNames()).toEqual(["revenuecat", "example_ads", "ecb_fx", "github"]);
     const rc = screen.getByRole("button", { name: /^Connect RevenueCat/ });
-    expect(rc).toHaveTextContent("Project-only · ~2 min");
+    expect(rc).toHaveTextContent("Project-only · ~2 min to set up");
     expect(screen.getByRole("button", { name: /^Connect Example Ads/ })).toHaveTextContent(
-      "Shared · ~2 min",
+      "Shared · ~2 min to set up",
     );
     // ECB is built in: a tile without a dialog
     expect(screen.getByText("ECB exchange rates")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /ECB/ })).toBeNull();
+    // P23.03: one line under the tiles while the source-marks flag shows logos
+    expect(
+      screen.getByText("Logos are trademarks of their owners and show compatibility only."),
+    ).toBeInTheDocument();
   });
 
   it("filters by search and category and offers to search all categories", async () => {
@@ -284,6 +354,94 @@ describe("tile state", () => {
     expect(connectionHealth(data, NOW)).toEqual({ kind: "data", text: "Data available" });
   });
 
+  it("says why the ECB tile is off and never claims always on (P24.55)", async () => {
+    const ecbRow = (reason: OutboundSource["off_reason"]): OutboundSource => ({
+      source: "ecb_fx",
+      display_name: "ECB exchange rates (built-in)",
+      hosts: ["data-api.ecb.europa.eu"],
+      connections: 0,
+      last_pull_finished_at: null,
+      on: false,
+      off_reason: reason ?? null,
+      refused: [],
+      host_reasons: {},
+    });
+    const demo = catalogFake();
+    demo.outbound = [ecbRow("demo")];
+    // P24.85: the demo has its built-in connection (not demo data) but its pull is off
+    demo.summaries = [
+      {
+        ...connectionSummary("builtin-ecb-fx"),
+        source: "ecb_fx",
+        credential_set: false,
+        demo: false,
+      },
+    ];
+    const view = renderWithApi(demo, <SourceCatalog projectId={demo.projectId} />);
+    const tile = () =>
+      screen
+        .getByRole("list", { name: "Sources" })
+        .querySelector<HTMLElement>('[data-source="ecb_fx"]');
+    await within(await screen.findByRole("list", { name: "Sources" })).findByText(
+      "Built in · off while only demo data is here: the demo uses its own sample rates",
+    );
+    expect(tile()).not.toHaveTextContent("always on");
+    view.unmount();
+
+    const waiting = catalogFake();
+    waiting.outbound = [ecbRow("no_source_yet")];
+    const second = renderWithApi(waiting, <SourceCatalog projectId={waiting.projectId} />);
+    await within(await screen.findByRole("list", { name: "Sources" })).findByText(
+      "Built in · starts when you connect your first source",
+    );
+    second.unmount();
+
+    const fresh = catalogFake();
+    fresh.outbound = [ecbRow("not_added")];
+    renderCatalog(fresh);
+    await within(await screen.findByRole("list", { name: "Sources" })).findByText(
+      "Built in · starts with MIA's scheduler",
+    );
+    expect(tile()).not.toHaveTextContent("always on");
+  });
+
+  it("says Built in while the outbound rows load", async () => {
+    const fake = catalogFake();
+    fake.hold("GET /api/settings");
+    renderCatalog(fake);
+    const list = await screen.findByRole("list", { name: "Sources" });
+    const tile = list.querySelector<HTMLElement>('[data-source="ecb_fx"]') as HTMLElement;
+    expect(within(tile).getByText("Built in")).toBeInTheDocument();
+    expect(tile).not.toHaveTextContent("always on");
+  });
+
+  it("says a demo Meta Ads tile is demo data only, in two clamped lines (P24.55)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [
+      {
+        ...adsCard([connection({ connection_id: "conn-meta_ads", credential_set: false })]),
+        source: "meta_ads",
+        display_name: "Meta Ads",
+        syncs: false,
+      },
+    ];
+    fake.summaries = [
+      {
+        ...connectionSummary("conn-meta_ads"),
+        source: "meta_ads",
+        credential_set: false,
+        demo: true,
+        demo_data: true,
+        available_in_this_version: false,
+      },
+    ];
+    renderCatalog(fake);
+    const tile = await screen.findByRole("button", { name: /Meta Ads/ });
+    const text = await within(tile).findByText("Demo data only: not available in this version");
+    expect(text.className).toContain("line-clamp-2");
+    expect(tile).not.toHaveTextContent(/Demo data$/);
+  });
+
   it("reads the data state from the connection summaries when they are loaded", () => {
     const summary = {
       ...connectionSummary("conn-new"),
@@ -316,8 +474,10 @@ function connectionSummary(id: string): ConnectionSummary {
     credential_set: true,
     needs_sign_in: false,
     demo: false,
+    demo_data: false,
     writes_available: false,
     writes_enabled: false,
+    available_in_this_version: true,
     projects: [],
     streams_on: 1,
     streams_total: 1,

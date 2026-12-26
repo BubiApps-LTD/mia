@@ -27,7 +27,7 @@ from mia.mcp.human_tools import HumanStepService
 from mia.mcp.reader import Caller
 from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, forbidden_tool_names
 from mia.state.projects import ProjectStore
-from mia.state.schema import mcp_calls, metadata
+from mia.state.schema import human_links, mcp_calls, mcp_tokens, metadata
 from mia.state.settings import set_public_url
 
 ORIGIN = "https://mia.example.test"
@@ -46,6 +46,7 @@ EXPECTED: dict[str, tuple[dict[str, str], str]] = {
     "guardrails": ({}, "/actions/guardrails"),
     "repos": ({}, "/settings/repos"),
     "oauth": ({}, "/agents"),
+    "propose_access": ({}, "/agents?section=connect&permissions=propose"),
     "actions": ({}, "/actions"),
     "settings": ({}, "/settings/general"),
     "backups": ({}, "/settings/backups"),
@@ -110,6 +111,9 @@ async def test_human_step_link_only_points_at_the_panel(site: TestClient) -> Non
     loopback = await _data(site, ALL, {"step": "security"})
     assert loopback["url"] == "http://127.0.0.1:8790/settings/security"
     assert loopback["performed"] is False
+    # P24.38: the page is named by its Settings tab, "Password & sign-in"
+    assert "Settings > Password & sign-in" in loopback["page"]
+    assert "Security" not in loopback["page"]
 
     set_public_url(engine, ORIGIN)
     before = _state(engine)
@@ -169,3 +173,26 @@ def test_a_client_with_url_elicitation_is_asked_with_the_panel_page(site: TestCl
     old = SimpleNamespace(protocol_version="2025-11-25", client_capabilities=url_mode, request_state=None)
     plain = service.link(ALL, "oauth", None, None, old)  # type: ignore[arg-type]
     assert not isinstance(plain, InputRequiredResult)
+
+
+def _rows(engine: Engine, table: Any) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(select(func.count()).select_from(table)).scalar_one())
+
+
+async def test_propose_access_opens_the_token_form_with_propose_preselected(site: TestClient) -> None:
+    """P24.79: an agent refused for lacking propose hands the human the Agents & access token form with
+    Suggest ad changes preselected; the tool mints, widens and links nothing (U-02)."""
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    tokens, links = _rows(engine, mcp_tokens), _rows(engine, human_links)
+    data = await _data(site, ALL, {"step": "propose_access"})
+    assert data["url"] == "http://127.0.0.1:8790/agents?section=connect&permissions=propose"
+    assert data["panel_page"] == "/agents?section=connect&permissions=propose"
+    assert "Suggest ad changes" in data["page"]
+    assert "agent-header never gets this permission" in data["page"]
+    assert data["performed"] is False
+    assert (_rows(engine, mcp_tokens), _rows(engine, human_links)) == (tokens, links)
+    set_public_url(engine, ORIGIN)
+    public = await _data(site, ALL, {"step": "propose_access"})
+    assert public["url"] == f"{ORIGIN}/agents?section=connect&permissions=propose"
+    assert (_rows(engine, mcp_tokens), _rows(engine, human_links)) == (tokens, links)

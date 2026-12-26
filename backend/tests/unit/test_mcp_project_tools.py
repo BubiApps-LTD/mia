@@ -48,6 +48,7 @@ from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
 from mia.state.settings import set_public_url
 from mia.warehouse.publish_state import record_failure
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 PROJECT_A = "prj-a"
@@ -76,7 +77,12 @@ SAME_FIELDS = ("name", "aliases", "description", "reporting_currency_hint", "app
 def site(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
     app = create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine: Engine = app.state.state_engine
         store = ProjectStore(engine)
         store.create_project("Alpha", project_id=PROJECT_A)

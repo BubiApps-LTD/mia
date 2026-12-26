@@ -171,6 +171,44 @@ def test_invalid_declarations_are_rejected(path: tuple[str | int, ...], value: o
     assert any(needle in p for p in found), found
 
 
+def test_every_wildcard_host_declares_its_reason() -> None:
+    """P24.62 (U-05): a '*.' egress host needs a reason in ``egress_reasons``; an exact host needs none."""
+    raw = example()
+    spec = parse_spec(raw, "test.yaml")
+    assert spec.egress_reasons == {"*.reports.example.com": "pre-signed report downloads, read only"}
+
+    no_reason = example()
+    del no_reason["egress_reasons"]
+    found = problems_of(no_reason)
+    assert any("egress_reasons" in p and "*.reports.example.com" in p for p in found), found
+
+    unlisted = example()
+    unlisted["egress_reasons"]["*.other.example.com"] = "not in egress_domains"
+    found = problems_of(unlisted)
+    assert any("egress_reasons.*.other.example.com" in p and "egress_domains" in p for p in found), found
+
+    blank = example()
+    blank["egress_reasons"]["*.reports.example.com"] = "  "
+    assert any("egress_reasons.*.reports.example.com" in p for p in problems_of(blank))
+
+    exact = example()
+    exact["egress_domains"] = ["api.example.com"]
+    del exact["egress_reasons"]
+    assert parse_spec(exact, "test.yaml").egress_reasons == {}
+
+
+def test_shipped_wildcard_hosts_carry_their_reasons() -> None:
+    """P24.62: every shipped connector gives a reason for each '*.' host, and only for its hosts."""
+    from mia.connectors.registry import CONNECTORS
+
+    for factory in CONNECTORS:
+        spec = getattr(factory(), "spec", None)
+        if not isinstance(spec, ConnectorSpec):
+            continue
+        wild = {d for d in spec.egress_domains if d.startswith("*.")}
+        assert set(spec.egress_reasons) == wild, spec.id
+
+
 def test_a_user_oauth_source_names_the_field_its_sign_in_fills() -> None:
     """P13.25: "Needs sign-in" reads whether this credential field is filled; only oauth2_user has one."""
     raw = example()
@@ -210,6 +248,33 @@ def test_a_file_that_is_not_yaml_is_rejected(tmp_path: Path) -> None:
     bad.write_text("id: [unclosed\n", encoding="utf-8")
     with pytest.raises(SpecError, match="not valid YAML"):
         load_spec(bad)
+
+
+# P24.82: every connector instance loads its spec, and the panel makes instances per request; the parsed
+# spec of an unchanged file is reused, a changed file is read again
+def test_load_spec_reuses_the_parse_of_an_unchanged_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "connector.yaml"
+    path.write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    parses: list[str] = []
+    real = yaml.safe_load
+
+    def counting(text: str) -> Any:
+        parses.append(text)
+        return real(text)
+
+    monkeypatch.setattr(yaml, "safe_load", counting)
+    first = load_spec(path, api_version="v3.1")
+    assert load_spec(path, api_version="v3.1") is first
+    assert len(parses) == 1
+    # the API version check is part of the key: a wrong one is still refused after a cached parse
+    with pytest.raises(SpecError, match="API_VERSION"):
+        load_spec(path, api_version="v9")
+    changed = path.read_text(encoding="utf-8").replace("display_name:", "display_name: Renamed #", 1)
+    path.write_text(changed, encoding="utf-8")
+    assert load_spec(path, api_version="v3.1") is not first
+    assert len(parses) == 3
 
 
 # --- windows ----------------------------------------------------------------------------------------

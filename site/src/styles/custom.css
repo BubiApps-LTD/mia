@@ -1,18 +1,19 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Starlight theme from the brand tokens (brand.css, a copy of docs/assets/brand/brand.css, P12.06): accents and
-   fonts only; every color is a token, never a raw value. Starlight's own grays stay. */
+/* Starlight theme from the brand tokens (brand.css, a copy of docs/assets/brand/brand.css, P12.06, P23.02): accents
+   and fonts only; every color is a token, never a raw value. Brass on ink in the dark theme, brass-text on paper
+   in the light theme (ADR-0057); Starlight's own grays stay. */
 :root {
   --sl-font: var(--mia-font-sans);
   --sl-font-mono: var(--mia-font-mono);
-  --sl-color-accent-low: var(--mia-accent-950);
-  --sl-color-accent: var(--mia-accent-500);
-  --sl-color-accent-high: var(--mia-accent-300);
+  --sl-color-accent-low: var(--mia-brass-wash-dark);
+  --sl-color-accent: var(--mia-brass);
+  --sl-color-accent-high: var(--mia-brass-pulse);
 }
 
 :root[data-theme="light"] {
-  --sl-color-accent-low: var(--mia-accent-100);
-  --sl-color-accent: var(--mia-accent-600);
-  --sl-color-accent-high: var(--mia-accent-900);
+  --sl-color-accent-low: var(--mia-brass-wash-light);
+  --sl-color-accent: var(--mia-brass-text);
+  --sl-color-accent-high: var(--mia-ink);
 }
 
 /* Landing blocks. */
@@ -32,4 +33,37 @@
   width: 100%;
   max-width: 812px;
   height: auto;
+}
+
+/* P25.08: the README hero (one picture per site theme; the <picture> sources pick the phone file and the static
+   still) and the 15 s loop, whose poster replaces it under reduced motion. Self-hosted files only. */
+.mia-hero img,
+.mia-loop video,
+.mia-loop img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+:root[data-theme="light"] .mia-hero-dark,
+:root:not([data-theme="light"]) .mia-hero-light {
+  display: none;
+}
+
+.mia-loop {
+  margin: 1rem 0 0;
+}
+
+.mia-loop img {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mia-loop video {
+    display: none;
+  }
+
+  .mia-loop img {
+    display: block;
+  }
 }

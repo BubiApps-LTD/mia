@@ -1,0 +1,189 @@
+{
+ "format": "mia-session-recording",
+ "version": 1,
+ "client": "Claude Code 2.1.354",
+ "model": "claude-opus-5-5",
+ "name": "REC-5",
+ "data": "MIA demo data (3 synthetic projects, 12 months to 2026-09-30)",
+ "demo": {
+  "end": "2026-09-30",
+  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30",
+  "hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+  "truths_version": 4
+ },
+ "mcp_config": {
+  "type": "http",
+  "url": "<MIA_LOCAL_URL>/mcp",
+  "headersHelper": "docker exec mia agent-header"
+ },
+ "token": {
+  "source": "agent-header",
+  "scopes": [
+   "read",
+   "sync",
+   "memory",
+   "configure",
+   "secrets"
+  ]
+ },
+ "human_steps": [
+  "none in this session (the instance and the agent REC-0 set up)"
+ ],
+ "captured": "2026-12-23",
+ "steps": [
+  {
+   "t": 0.0,
+   "kind": "prompt",
+   "text": "What changed in Cedar Ritual last week? Last week is 2026-09-21 to 2026-09-27; use as_of to show what MIA knew before and after."
+  },
+  {
+   "t": 2.96,
+   "kind": "tool",
+   "name": "project_resolve",
+   "args": "text: \"Cedar Ritual\""
+  },
+  {
+   "t": 2.99,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:23:52Z"
+  },
+  {
+   "t": 4.84,
+   "kind": "tool",
+   "name": "project_overview",
+   "args": "project: \"prj-cedar-ritual\""
+  },
+  {
+   "t": 4.88,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:23:54Z; warehouse generation 1 published 2026-12-23T07:19:08Z"
+  },
+  {
+   "t": 6.31,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "project: \"prj-cedar-ritual\""
+  },
+  {
+   "t": 6.37,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-12-23T07:19:08Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 15.41,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"WITH w AS (SELECT TIMESTAMPTZ '2026-09-21 00:00:00+00' a, TIMESTAMPTZ '2026-09-28 00:00:00+00' b) SELECT 'ad_perf' t, count(*) FILTER (WHERE valid_from>=a AND valid_from<b) new_versions, count(*) FILTER (WHERE retracted_at>=a AND retracted_at<b) retracted, count(*) FILTER (WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27') rows_for_week_days, min(valid_from) first_vf, max(valid_from) last_vf FROM hist.ad_perf_campaign_country_daily_versions, w UNION ALL SELECT 'ad_conv', count(*) FILTER (WHERE valid_from>=a AND valid_from<b), count(*) FILTER (WHERE retracted_at>=a AND retracted_at<b), count(*) FILTER (WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27'), min(valid_from), max(valid_from) FROM hist.ad_conversions_daily_versions, w UNION ALL SELECT 'revenue_events', count(*) FILTER (WHERE valid_from>=a AND valid_from<b), count(*) FILTER (WHERE retracted_at>=a AND retracted_at<b), count(*) FILTER (WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27'), min(valid_from), max(valid_from) FROM hist.revenue_events_versions, w UNION ALL SELECT 'store_installs', count(*) FILTER (WHERE valid_from>=a AND valid_from<b), count(*) FILTER (WHERE retracted_at>=a AND retracted_at<b), count(*) FILTER (WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27'), min(valid_from), max(valid_from) FROM hist.store_installs_daily_versions, w UNION ALL SELECT 'app_builds', count(*) FILTER (WHERE valid_from>=a AND valid_from<b), count(*) FILTER (WHERE valid_to>=a AND valid_to<b), NULL, min(valid_from), max(valid_from) FROM hist.app_builds, w UNION ALL SELECT 'offerings', count(*) FILTER (WHERE valid_from>=a AND valid_from<b), count(*) FILTER (WHERE valid_to>=a AND valid_to<b), NULL, min(valid_from), max(valid_from) FROM hist.offerings, w\""
+  },
+  {
+   "t": 15.5,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.ad_conversions_daily_versions (pulled 2026-10-01T00:00Z, restated 28 d), hist.ad_perf_campaign_country_daily_versions (pulled 2026-10-01T00:00Z, restated 28 d), hist.app_builds (pulled 2026-10-01T00:00Z), hist.offerings (pulled 2026-10-01T00:00Z), hist.revenue_events_versions (pulled 2026-10-01T00:00Z), hist.store_installs_daily_versions (pulled 2026-10-01T00:00Z), 50 caveats"
+  },
+  {
+   "t": 20.72,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"SELECT source, platform, track, version, build, processing_state, release_state, user_fraction, uploaded_at, valid_from, valid_to FROM hist.app_builds WHERE valid_from < TIMESTAMPTZ '2026-09-28 00:00:00+00' AND valid_to >= TIMESTAMPTZ '2026-09-14 00:00:00+00' ORDER BY valid_from\""
+  },
+  {
+   "t": 20.75,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.app_builds (pulled 2026-10-01T00:00Z), 6 caveats"
+  },
+  {
+   "t": 21.41,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "search: \"entity_changes\", include_empty: True, project: \"prj-cedar-ritual\""
+  },
+  {
+   "t": 21.44,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-12-23T07:19:08Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 23.12,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"SELECT platform, currency, sum(spend) spend, sum(impressions) impr, sum(clicks) clicks, sum(installs_reported) inst, count(*) n, max(pulled_at) last_pull FROM core.ad_perf_campaign_country_daily WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27' GROUP BY ALL ORDER BY 1\", as_of: \"2026-09-28T00:00:00Z\""
+  },
+  {
+   "t": 23.16,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: as of 2026-09-28T00:00:00+00:00, core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), 6 caveats"
+  },
+  {
+   "t": 24.43,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"SELECT platform, currency, sum(spend) spend, sum(impressions) impr, sum(clicks) clicks, sum(installs_reported) inst, count(*) n, max(pulled_at) last_pull FROM core.ad_perf_campaign_country_daily WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27' GROUP BY ALL ORDER BY 1\""
+  },
+  {
+   "t": 24.46,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), 6 caveats"
+  },
+  {
+   "t": 29.91,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"SELECT 'ad_perf' t, platform k, date_trunc('hour', valid_from) vf_hour, count(*) n, min(source_date) d0, max(source_date) d1 FROM hist.ad_perf_campaign_country_daily_versions WHERE valid_from >= TIMESTAMPTZ '2026-09-18 00:00:00+00' GROUP BY ALL UNION ALL SELECT 'installs', source, date_trunc('hour', valid_from), count(*), min(source_date), max(source_date) FROM hist.store_installs_daily_versions WHERE valid_from >= TIMESTAMPTZ '2026-09-18 00:00:00+00' GROUP BY ALL UNION ALL SELECT 'rev', provider, date_trunc('hour', valid_from), count(*), min(source_date), max(source_date) FROM hist.revenue_events_versions WHERE valid_from >= TIMESTAMPTZ '2026-09-18 00:00:00+00' GROUP BY ALL ORDER BY 1,2,3\", budget: 12000"
+  },
+  {
+   "t": 29.95,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.ad_perf_campaign_country_daily_versions (pulled 2026-10-01T00:00Z, restated 28 d), hist.revenue_events_versions (pulled 2026-10-01T00:00Z), hist.store_installs_daily_versions (pulled 2026-10-01T00:00Z), 32 caveats"
+  },
+  {
+   "t": 39.91,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"WITH t(label, ts) AS (VALUES ('A_2026-09-21', TIMESTAMPTZ '2026-09-21 00:00:00+00'), ('B_2026-09-28', TIMESTAMPTZ '2026-09-28 00:00:00+00'), ('C_now', TIMESTAMPTZ '2026-12-23 00:00:00+00')) SELECT 'ads' fam, platform k, currency cur, label, sum(spend) FILTER (WHERE source_date < DATE '2026-09-21') spend_before_wk, sum(installs_reported) FILTER (WHERE source_date < DATE '2026-09-21') inst_before_wk, sum(spend) FILTER (WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27') spend_wk, sum(installs_reported) FILTER (WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27') inst_wk, max(source_date) last_day FROM hist.ad_perf_campaign_country_daily_versions v JOIN t ON v.valid_from <= t.ts AND v.valid_to > t.ts WHERE source_date >= DATE '2026-09-01' GROUP BY ALL UNION ALL SELECT 'installs', source, NULL, label, sum(first_time_installs) FILTER (WHERE source_date < DATE '2026-09-21'), NULL, sum(first_time_installs) FILTER (WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27'), NULL, max(source_date) FROM hist.store_installs_daily_versions v JOIN t ON v.valid_from <= t.ts AND v.valid_to > t.ts WHERE source_date >= DATE '2026-09-01' GROUP BY ALL ORDER BY 1,2,4\", budget: 10000"
+  },
+  {
+   "t": 39.97,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.ad_perf_campaign_country_daily_versions (pulled 2026-10-01T00:00Z, restated 28 d), hist.store_installs_daily_versions (pulled 2026-10-01T00:00Z), 19 caveats"
+  },
+  {
+   "t": 47.55,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"WITH t(label, ts) AS (VALUES ('A', TIMESTAMPTZ '2026-09-21 00:00:00+00'), ('B', TIMESTAMPTZ '2026-09-28 00:00:00+00'), ('C', TIMESTAMPTZ '2026-12-23 00:00:00+00')) , s AS (SELECT platform, source_date, label, sum(spend) sp, sum(installs_reported) ins, any_value(source_tz) tz FROM hist.ad_perf_campaign_country_daily_versions v JOIN t ON v.valid_from <= t.ts AND v.valid_to > t.ts WHERE source_date BETWEEN DATE '2026-09-01' AND DATE '2026-09-21' GROUP BY ALL) , p AS (SELECT platform, source_date, tz, max(sp) FILTER (WHERE label='A') spA, max(sp) FILTER (WHERE label='B') spB, max(sp) FILTER (WHERE label='C') spC, max(ins) FILTER (WHERE label='A') iA, max(ins) FILTER (WHERE label='B') iB, max(ins) FILTER (WHERE label='C') iC FROM s GROUP BY ALL) SELECT * FROM p WHERE (spA IS NOT NULL AND spA IS DISTINCT FROM spB) OR spB IS DISTINCT FROM spC OR (iA IS NOT NULL AND iA IS DISTINCT FROM iB) OR iB IS DISTINCT FROM iC ORDER BY platform, source_date\""
+  },
+  {
+   "t": 47.61,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.ad_perf_campaign_country_daily_versions (pulled 2026-10-01T00:00Z, restated 28 d), 5 caveats"
+  },
+  {
+   "t": 50.38,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"WITH t(label, ts) AS (VALUES ('A_09-21', TIMESTAMPTZ '2026-09-21 00:00:00+00'), ('B_09-28', TIMESTAMPTZ '2026-09-28 00:00:00+00'), ('C_now', TIMESTAMPTZ '2026-12-23 00:00:00+00')) SELECT label, event_type, currency, amount_semantics, count(*) n, sum(price) amt, sum(price_usd) usd FROM hist.revenue_events_versions v JOIN t ON v.valid_from <= t.ts AND v.valid_to > t.ts WHERE source_date BETWEEN DATE '2026-09-21' AND DATE '2026-09-27' OR (label='B_09-28' AND source_date BETWEEN DATE '2026-09-15' AND DATE '2026-09-20' AND v.valid_from >= TIMESTAMPTZ '2026-09-21 00:00:00+00') GROUP BY ALL ORDER BY 1,2,3\""
+  },
+  {
+   "t": 50.42,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.revenue_events_versions (pulled 2026-10-01T00:00Z), 13 caveats"
+  },
+  {
+   "t": 70.29,
+   "kind": "text",
+   "text": "Last week, Cedar Ritual shipped iOS 3.8.0. MIA learned almost nothing about the week's numbers during the week itself. It pulled data on 2026-09-22 and next on 2026-09-29, so on 2026-09-28 it knew only 21 September. The rest of the week arrived on 29 September, and that pull also revised Meta's numbers for 14–20 September.\n\nTo compare, I read MIA's data as it stood at three points: **A = 2026-09-21 00:00 UTC** (start of the week), **B = 2026-09-28 00:00 UTC** (end of the week) and **C = now**.\n\n## What happened in the week\n\n**iOS release** (App Store Connect builds):\n- 3.8.0 (build 137) was uploaded on 21 September and showed as `WAITING_FOR_REVIEW` from 06:00 UTC that day.\n- It showed as `READY_FOR_SALE` from 24 September 06:00 UTC, and 3.7.0 (131) became `REPLACED_WITH_NEW_VERSION` at the same moment.\n- MIA only checks once a day, so approval came at some point in the 24 hours before that. Apple doesn't say when a version goes live.\n- Android didn't change: 3.7.1 (30701) has been in production since 27 August.\n\n**Ad settings:** MIA holds no recorded changes to campaign budgets, status or bids for this project, and there are no pending proposals.\n\n## Before and after\n\n| Ads, by network | At A: data through | At B: data through | Spend and installs for 21–27 Sep, at B | Same, now (full week) |\n|---|---|---|---|---|\n| Apple Ads (USD) | 14 Sep | 21 Sep | $12.07 / 10 | $187.74 / 149 |\n| Google Ads (USD) | 14 Sep | 21 Sep | $52.64 / 49 | $415.20 / 408 |\n| Meta Ads (TRY) | 14 Sep | 21 Sep | ₺1,436.24 / 56 | ₺13,351.93 / 481 |\n| TikTok Ads (USD) | 14 Sep | 21 Sep | $42.79 / 40 | $408.24 / 292 |\n\nInstalls in that table are the number each ad network claims for itself. They overlap, so they can't be added together or compared with store installs.\n\n**Store first-time installs for 21–27 Sep:**\n- App Store: 68 at B (one day), 662 now.\n- Google Play: 106 at B (one day), 591 now.\n- App Store counts leave out small lines (under 5 users), so they are a lower bound.\n\n**Revenue (RevenueCat):** the 22 September pull added 187 events dated 15–21 September: 76 first purchases, 93 renewals and 18 refunds. The events dated in the week itself (87 first purchases, 95 renewals, 17 refunds) only arrived from 29 September. Amounts come in five currencies (BRL, EUR, JPY, TRY, USD), and MIA doesn't convert them, so I haven't totalled them.\n\n## Revised numbers\n- **During the week (A to B):** the 22 September pull added 15–21 September but didn't change any figure MIA already had.\n- **After the week:** the 29 September pull revised **Meta** for 14–20 September. Spend went up about 5%, from ₺10,059.69 to ₺10,511.98 if you exclude the 14th. Meta's claimed installs went down about 12%. Across 1–20 September that is +₺573.80 and −60 installs. Meta's days run on Europe/Istanbul time.\n- No other network or store changed figures for earlier days.\n\n## Caveats\n- **The data is stale.** The last pull was 2026-10-01, almost 12 weeks ago. Anything after that, including later revisions, isn't in MIA. Ad numbers can still be revised for 28 days, and the week's last days were still inside that window at the last pull.\n- I didn't check whether MIA has finished scanning all RevenueCat customers. Until it has, RevenueCat figures may be incomplete."
+  }
+ ]
+}

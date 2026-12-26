@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.ad_campaigns
+title: Ad campaigns
 description: >-
   Ad campaigns of the ad networks in their newest observed state, with the app key the network reports
   for the promoted app and the project the campaign is bound to; for Google Ads and Meta Ads also the bid

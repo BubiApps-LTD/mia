@@ -67,6 +67,7 @@ from mia.scheduler.model import (
     from_text,
     to_text,
 )
+from mia.state.demo import note_pull_in
 from mia.state.holds import StreamHoldStore
 from mia.state.projects import (
     CREDENTIAL_ERRORS,
@@ -87,6 +88,7 @@ from mia.state.settings import get_setting, set_setting
 __all__ = [
     "FAILING",
     "RECENT_ERRORS",
+    "RECENT_RUNS",
     "BackfillProgress",
     "ConnectionActivity",
     "ConnectionStreamStore",
@@ -94,6 +96,7 @@ __all__ = [
     "HistorySettings",
     "IntervalReason",
     "JobFailure",
+    "JobRun",
     "StreamHealth",
     "StreamSetting",
     "SyncActivity",
@@ -110,6 +113,8 @@ __all__ = [
 
 RECENT_ERRORS: Final = 10
 """The newest resolved sync errors a connection page lists (P15.05)."""
+RECENT_RUNS: Final = 10
+"""The newest runs a connection page and ``connection_get`` list (P24.05)."""
 OPEN_ERRORS: Final = 20
 """The most open sync errors a connection page lists; resolved ones never push an open one out (P15.05)."""
 RESOLVED_ERRORS_FOR: Final = timedelta(days=7)
@@ -162,9 +167,10 @@ def record_lake_account(engine: Engine, connection_id: str, source: str, account
             .from_select([la.connection_id, la.source, la.account_id], present)
             .on_conflict_do_nothing()
         )
-        return (
-            conn.execute(select(c.connection_id).where(c.connection_id == connection_id)).first() is not None
-        )
+        found = conn.execute(select(c.connection_id).where(c.connection_id == connection_id)).first()
+        if found is not None:
+            note_pull_in(conn, connection_id)  # P21.04: a non-demo pull is real data (not a built-in one)
+        return found is not None
 
 
 def writes_enabled(engine: Engine, connection_id: str) -> bool:
@@ -300,6 +306,25 @@ class SyncActivity:
     """Per stream, the newest finished successful scheduled or manual pull."""
     history: Mapping[str, HistoryProgress] = field(default_factory=dict)
     """Per stream, its backfill and gap-fill parts."""
+
+
+@dataclass(frozen=True)
+class JobRun:
+    """One started job of a connection, as its run history lists it (P24.05); ``error`` is stored redacted."""
+
+    job_id: int
+    stream: str
+    kind: str
+    status: str
+    window_start: str | None
+    window_end: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    error_kind: str | None
+    error: str | None
+    rows: int | None = None
+    """The rows of the lake pulls the job recorded, as the source returned them (P24.18); ``None`` when it
+    recorded none, for another kind and for a job older than revision 0046."""
 
 
 @dataclass(frozen=True)
@@ -496,6 +521,58 @@ class ConnectionStreamStore:
             for r in conn.execute(select(la.connection_id, la.source, la.account_id)):
                 out.setdefault(r.connection_id, set()).add((r.source, r.account_id))
         return {k: frozenset(v) for k, v in out.items()}
+
+    def recent_runs(
+        self, connection_id: str, limit: int = RECENT_RUNS, include: frozenset[int] = frozenset()
+    ) -> tuple[JobRun, ...]:
+        """The newest ``limit`` started jobs of the connection (running, done or failed) plus every started
+        job of ``include`` not already among them, newest first by finish (a running job by start).
+
+        ``include`` carries the job ids of the connection's open sync errors (P24.56): a failed run stays in
+        the run history after a later cycle of ``limit`` or more good runs. Bounded by ``limit`` plus the
+        include set (itself capped by ``OPEN_ERRORS``); a job of another connection is never read (U-09)."""
+        j = jobs.c
+        moment = func.coalesce(j.finished_at, j.started_at)
+        columns = (
+            j.job_id,
+            j.stream,
+            j.kind,
+            j.status,
+            j.window_start,
+            j.window_end,
+            j.started_at,
+            j.finished_at,
+            j.error_kind,
+            j.error,
+            j.row_count,
+        )
+        mine = (j.source_id == connection_id, j.started_at.is_not(None))
+        with self._engine.connect() as conn:
+            rows = list(
+                conn.execute(
+                    select(*columns).where(*mine).order_by(moment.desc(), j.job_id.desc()).limit(limit)
+                ).all()
+            )
+            missing = set(include) - {int(r.job_id) for r in rows}
+            if missing:
+                rows += conn.execute(select(*columns).where(*mine, j.job_id.in_(sorted(missing)))).all()
+        rows.sort(key=lambda r: (r.finished_at or r.started_at, int(r.job_id)), reverse=True)
+        return tuple(
+            JobRun(
+                job_id=int(r.job_id),
+                stream=r.stream,
+                kind=r.kind,
+                status=r.status,
+                window_start=r.window_start,
+                window_end=r.window_end,
+                started_at=from_text(r.started_at) if r.started_at is not None else None,
+                finished_at=from_text(r.finished_at) if r.finished_at is not None else None,
+                error_kind=r.error_kind,
+                error=r.error,
+                rows=None if r.row_count is None else int(r.row_count),
+            )
+            for r in rows
+        )
 
     def last_syncs(self) -> dict[str, datetime]:
         """The newest finished successful pull of every connection that has one (the list's "Last sync")."""

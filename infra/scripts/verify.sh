@@ -38,7 +38,7 @@ q_name=(); q_cmd=(); q_lane=()
 lane_of() {
   case $1 in
     lang:check|spdx:check|docs:check|blueprint:check|invariants:check|metrics:guard|catalog:check|instructions:lint|\
-    deprecations:check|container:check) echo static ;;  # cheap read-only checks: one lane
+    deprecations:check|container:check|media:check|readme:truth) echo static ;;  # cheap read-only checks: one lane
     secrets:test|image:size) echo docker ;;            # gitleaks may run as a container; image:size builds one
     "panel "*|deps:check) echo panel ;;                # panel/node_modules (installed first) and panel/dist
     *) echo "${1//[^a-zA-Z0-9]/_}" ;;
@@ -175,6 +175,8 @@ case "$mode" in
         && run "scn_propose_approve_execute" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_propose_approve_execute.py"
       changed_has "^backend/(mia/(oauth/|mcp/|app)|tests/scenarios/test_scn_oauth_remote_client)" \
         && run "scn_oauth_remote_client" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_oauth_remote_client.py"
+      changed_has "^backend/(mia/(memory/|mcp/memory_(write_)?tools|panel_api/memory)|tests/scenarios/test_scn_project_memory)" \
+        && run "scn_project_memory" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_project_memory.py"
       changed_has "^(warehouse/|backend/(mia/(mcp|demo|warehouse)/|tests/eval/|tests/scenarios/test_eval_agent_pack))" \
         && run "eval_agent_pack" bash -c "cd backend && uv run pytest -q tests/scenarios/test_eval_agent_pack.py"
       changed_has "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
@@ -197,20 +199,38 @@ case "$mode" in
       changed_has "^backend/(migrations/|mia/(state|memory)/|$R|tests/gates/test_migrations)" \
         && run "migrations:test" $G migrations:test
     fi
-    if changed_has '^(Dockerfile|\.dockerignore|deploy/)'; then
+    if changed_has '^(Dockerfile|\.dockerignore|deploy/|server\.json$|infra/scripts/server_json\.py)'; then
       run "container:check" $G container:check
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size
       else skip "image:size (docker daemon not reachable)"; fi
     fi
     # P12.05: the site's generated pages follow the catalog, the MCP tools and connector.yaml; P12.06: brand copies.
-    changed_has '^(site/|docs/assets/brand/|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
+    # P25.08: the comparison page, llms.txt and the media copies (site_pages.py) follow their sources.
+    changed_has '^(site/|docs/assets/brand/|docs/assets/media\.json|docs/alternatives\.md|docs/assets/readme/hero|infra/scripts/(site_check|site_pages)\.py|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
       && run "site:check" $G site:check
+    # P25.01 (ADR-0061): README and landing media, their generators, the brand tokens, the panel and the demo.
+    changed_has '^(docs/assets/|README\.md|site/src/content/docs/index\.mdx|site/(public/)?recordings/|infra/scripts/(session_recording|readme_hero|readme_figures|video|media|brand_build|forbidden_names)\.py|infra/scripts/forbidden-names|panel/src/|backend/mia/demo/)' \
+      && run "media:check" $G media:check
+    # P25.06 (ADR-0061 G-TRUTH): the README, its claims file and the sources its rules count or read; P25.23: the
+    # pages that say which sources connect today, the `schedulable` mark of a connector module, the soon flags.
+    changed_has '^(README\.md|CHANGELOG\.md|docs/assets/(readme-claims|media)\.json|docs/assets/brand/trademarks\.md|docs/assets/recordings/REC-[0-9]+\.json|docs/assets/readme/hero\.json|docs/mcp/tool-schemas\.md|docs/research/public-readiness-2026-12/readme-draft\.md|docs/connectors/|docs/(quickstart|questions|faq|alternatives)\.md|docs/product/launch-kit\.md|site/src/content/docs/|site/src/data/source-grid\.json|site/public/llms\.txt|backend/pyproject\.toml|backend/mia/memory/budget\.py|backend/mia/connectors/(registry\.py|[^/]+/[^/]+\.(py|yaml))|infra/scripts/(readme_truth|doc_claims|source_status|test_install_paths)\.py)' \
+      && run "readme:truth" $G readme:truth
+    # P22 root cause: a test or fixture that spells a demo app name passed K1 (the task's own tests only) and turned
+    # K2 red; a change under the name guard's caller roots, or to the name constants, runs that guard in K1.
+    [ -f backend/pyproject.toml ] && changed_has '^(backend/(tests/|mia/demo/identity\.py)|panel/(src|e2e)/|infra/smoke/)' \
+      && run "demo:names" bash -c "cd backend && uv run pytest -q tests/unit/test_demo_identity.py -k 'name_constants or name_goldens or working_names'"
     if [ -f backend/pyproject.toml ] && changed_has '^backend/'; then
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
       run "mypy" bash -c "cd backend && uv run mypy"
       run "import-linter" bash -c "cd backend && uv run lint-imports"
     fi
-    if [ -f panel/package.json ] && changed_has '^panel/'; then panel_steps; fi
+    # P24.76: the target `panel` (or `panel/`) runs the panel steps even when no panel file changed (the panel
+    # K1 receipt); it is not a pytest target.
+    want_panel=; targets=()
+    for t in "$@"; do case $t in panel|panel/) want_panel=1 ;; *) targets+=("$t") ;; esac; done
+    set -- ${targets[@]+"${targets[@]}"}
+    if [ -f panel/package.json ] && { [ -n "$want_panel" ] || changed_has '^panel/'; }; then panel_steps
+    elif [ -n "$want_panel" ]; then skip "panel (not present yet)"; fi
     if [ $# -gt 0 ]; then
       if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q ${*#backend/}"
       else skip "pytest $* (backend/ not present yet)"; fi
@@ -253,6 +273,8 @@ case "$mode" in
     if [ -f panel/package.json ]; then panel_steps
     else skip "panel (not present yet)"; fi
     run "site:check" $G site:check
+    run "media:check" $G media:check --strict
+    run "readme:truth" $G readme:truth
     run "deps:check" $G deps:check
     run_queue
     if [ -f backend/pyproject.toml ]; then

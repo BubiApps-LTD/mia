@@ -11,7 +11,7 @@ page differs from what the sources give, so the site never drifts from the code:
   registered (the services are never called), with each tool's arguments, result fields, annotations and
   full JSON schemas, plus the prompts and resources.
 - **Source credential guides** (``sources/``): one page per shipped connector from its ``connector.yaml``:
-  the credential fields, the step-by-step console guide, the official setup guides and the streams.
+  the credential fields, the step-by-step console guide, the vendor's setup guides and the streams.
 - **Connecting agents** (``connect-agents.md``): the client snippets the panel prints
   (``mia.mcp.tokens.client_snippets``) with a placeholder token.
 
@@ -26,6 +26,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
+from mia.connectors.base.card import syncs_on_schedule
 from mia.connectors.base.spec import AuthType, ConnectorSpec, Verification
 from mia.connectors.registry import CONNECTORS, ConnectorFactory
 from mia.mcp.server import build_server
@@ -254,6 +255,7 @@ async def _lists() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dic
         unassigned=unused,  # unassigned_list, unassigned_assign (P17.17)
         settings=unused,  # settings_get, settings_set (P17.18)
         audit_tools=unused,  # logs_get, mcp_calls_list (P17.19)
+        activity_tools=unused,  # activity_list (P24.03)
         token_tools=unused,  # tokens_list, token_revoke, mcp_bundle_get (P17.20)
         oauth_tools=unused,  # oauth_clients_list, oauth_client_create, ... (P17.22)
         ops_tools=unused,  # system_doctor, ... (P17.28), lake_compact, ... (P17.29), person_purge (P17.30)
@@ -348,7 +350,18 @@ DOCS_VERIFIED_NOTE: Final = (
 )
 
 
-def _source(spec: ConnectorSpec) -> list[str]:
+NOT_YET: Final = "(not yet: no scheduled sync in this version)"
+"""What the index writes after a source the panel cannot connect yet (P25.23;
+``infra/scripts/source_status.py`` holds the same words for the README and the other public pages)."""
+
+NOT_SYNCING_NOTE: Final = (
+    "MIA ships this connector, but this version has no scheduled sync for it, so it cannot be connected yet: "
+    "the panel shows its card as not syncing and refuses to save its key. The fields and steps below are "
+    "what the card will ask for once it syncs."
+)
+
+
+def _source(spec: ConnectorSpec, connectable: bool = True) -> list[str]:
     auth = spec.auth
     out = [
         f"**Category:** {CATEGORIES.get(spec.category.value, spec.category.value)} · "
@@ -356,6 +369,8 @@ def _source(spec: ConnectorSpec) -> list[str]:
         f"**Credential type:** {_code(auth.type.value)} · **Verified:** {VERIFIED[spec.verification]}",
         "",
     ]
+    if not connectable:
+        out += [":::caution[Not syncing in this version]", NOT_SYNCING_NOTE, ":::", ""]
     if spec.verification is Verification.DOCS:
         out += [":::note[Docs-verified]", DOCS_VERIFIED_NOTE, ":::", ""]
     if auth.notice:
@@ -365,7 +380,7 @@ def _source(spec: ConnectorSpec) -> list[str]:
             "MIA pulls this public source on its own; there is nothing to connect and no card in the panel.",
             "",
         ]
-    else:
+    elif connectable:
         out += [
             f"Connect it on the {_text(spec.display_name)} card of the project's **Sources** tab (or the "
             "setup wizard's sources step). The form asks for the fields below. A saved credential is "
@@ -392,7 +407,8 @@ def _source(spec: ConnectorSpec) -> list[str]:
             out.append(f"{n}. {_text(step.text)}{link}")
         out.append("")
     if auth.guides:
-        out += ["## Official setup guides", "", *(f"- [{_text(g.title)}]({g.url})" for g in auth.guides), ""]
+        out += ["## The vendor's setup guides", ""]
+        out += [*(f"- [{_text(g.title)}]({g.url})" for g in auth.guides), ""]
     out += [
         "## Streams",
         "",
@@ -417,35 +433,41 @@ def _source(spec: ConnectorSpec) -> list[str]:
 
 
 def source_guides(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[str, str]:
-    specs = [
-        s
-        for s in (getattr(factory(), "spec", None) for factory in connectors)
+    shipped = [
+        (s, syncs_on_schedule(c))
+        for c in (factory() for factory in connectors)
+        for s in (getattr(c, "spec", None),)
         if isinstance(s, ConnectorSpec)
     ]
+    writable = [s.display_name for s, ok in shipped if ok and s.category.value == "ads"]
     banner = _banner("the connector declarations (`backend/mia/connectors/*/connector.yaml`)")
     pages: dict[str, str] = {}
     index = [
-        f"MIA ships {len(specs)} sources. Each page lists the fields the panel asks for, the console steps "
+        f"MIA ships {len(shipped)} sources. Each page lists the fields the panel asks for, the console steps "
         "and the official guides, the streams MIA pulls and the hosts it calls. MIA only reads from them; "
-        "the four ad platforms also accept changes you approve one by one (see Write actions).",
+        f"the ad platforms you can connect today ({', '.join(writable)}) also accept changes you approve one "
+        "by one (see Write actions).",
         "",
         "Docs-verified sources were checked against the official API documentation, not yet on a real "
         "account; a connector report issue from your account closes the gap.",
         "",
+        f"A source marked {NOT_YET} is built but cannot be connected yet: the panel refuses its key.",
+        "",
         "| Source | Category | Credential | Verified |",
         "|---|---|---|---|",
     ]
-    for n, spec in enumerate(specs, start=1):
+    for n, (spec, connectable) in enumerate(shipped, start=1):
         slug = _slug(spec.id)
+        mark = "" if connectable else f" {NOT_YET}"
         index.append(
-            f"| [{_cell(spec.display_name)}](/sources/{slug}/) | "
+            f"| [{_cell(spec.display_name)}](/sources/{slug}/){mark} | "
             f"{CATEGORIES.get(spec.category.value, spec.category.value)} | {_code(spec.auth.type.value)} | "
             f"{VERIFIED[spec.verification]} |"
         )
         pages[f"sources/{slug}.md"] = _page(
             _frontmatter(spec.display_name, f"How to connect {spec.display_name} to MIA.", n),
             banner,
-            _source(spec),
+            _source(spec, connectable),
         )
     pages["sources/index.md"] = _page(
         _frontmatter("Sources", "Credential guides for every source MIA connects to.", 0), banner, index
@@ -458,12 +480,13 @@ def source_guides(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[s
 
 def connect_agents() -> dict[str, str]:
     snippets = client_snippets(LOCAL_ENDPOINT, PLACEHOLDER_TOKEN)
-    langs = {"claude_code": "bash", "cursor": "json", "codex": "toml", "gemini_cli": "json"}
+    langs = {"claude_code": "bash", "cursor": "json", "codex": "toml", "gemini_cli": "json", "vscode": "bash"}
     names = {
         "claude_code": "Claude Code",
         "cursor": "Cursor",
         "codex": "Codex CLI",
         "gemini_cli": "Gemini CLI",
+        "vscode": "VS Code",
     }
     body = [
         "Create a token on the panel's **MCP** page (or in the setup wizard's agent step) and pick its "
@@ -506,6 +529,14 @@ def connect_agents() -> dict[str, str]:
         "These connect from the internet, so they need a public HTTPS address first (see Remote access). "
         "Then add MIA as a custom connector with the address `https://<your name>/mcp`; the client signs "
         "in with OAuth and you approve it on the panel's login page. No token is pasted.",
+        "",
+        "## Let your agent suggest ad changes",
+        "",
+        "Before the first proposal you allow it on MIA's pages: on **Agents & access** you confirm a token "
+        "with *Suggest ad changes*, which your agent's link opens, and put it in your agent's client (the "
+        "`agent-header` helper never gets that permission); on **Guardrails** you turn on *Allow ad account "
+        "changes* and the action type. Your agent then proposes, and you approve each change on its review "
+        "page.",
     ]
     front = _frontmatter("Connecting agents", "Connect Claude Code, Cursor, Codex, Gemini CLI and more.", 1)
     return {"connect-agents.md": _page(front, _banner("the panel's client snippets"), body)}

@@ -39,6 +39,7 @@ from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
 from mia.vault import KeyFence, Vault, VaultError
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -140,7 +141,9 @@ def client(connectors: dict[str, FakeCardConnector]) -> Iterator[TestClient]:
     app = create_app()
     app.state.source_connectors = connectors
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
         store.create_project("Snap Notes", project_id="p-snap")
         store.create_project("Run Club", project_id="p-run")
@@ -149,6 +152,15 @@ def client(connectors: dict[str, FakeCardConnector]) -> Iterator[TestClient]:
 
 def _post(client: TestClient, path: str, body: object = None) -> Any:
     return client.post(path, json=body, headers=_headers(client))
+
+
+def _saved_records(client: TestClient) -> dict[str, Any]:
+    """Every sealed vault record. Read before a request, it holds only what the fixture's sign-in kept (the
+    admin password's length, P24.13), so an equal read afterwards proves the request saved nothing."""
+    store = SqliteRecordStore(client.app.state.state_engine)  # type: ignore[attr-defined]
+    records = {record_id: store.load(record_id) for record_id in store.record_ids()}
+    assert not any(record_id.startswith("connection") for record_id in records), sorted(records)
+    return records
 
 
 def _connect(client: TestClient, token: str = TOKEN) -> str:
@@ -167,7 +179,9 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.post("/api/sources/x/connections", json={}).status_code == 401
         assert c.post("/api/connections/c/test").status_code == 401
         assert c.post("/api/connections/c/discover").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         # the shipped card sources in wizard order: RevenueCat since P4.03, App Store Connect since P4.05,
         # Google Play since P4.07, Google Ads since P4.08, Meta Ads since P4.10, Apple Ads since P4.12,
         # GA4 since P5.01, the BigQuery bridge since P5.03, AdMob since P5.04, AppLovin MAX since P5.05,
@@ -300,7 +314,9 @@ def test_a_card_that_does_not_sync_says_so_and_saves_nothing(data_dir: Path) -> 
     app = create_app()
     app.state.source_connectors = {"example_later": later, "example_ads": ads}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         cards = {card["source"]: card for card in c.get("/api/sources").json()}
         assert (cards["example_later"]["syncs"], cards["example_ads"]["syncs"]) == (False, True)
         body = {"display_name": "Later", "values": {"token": TOKEN}}
@@ -377,7 +393,12 @@ def test_no_first_sync_is_promised_without_a_scheduler_that_pulls(
     app = create_app(scheduler=False)
     app.state.source_connectors = connectors
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         assert app.state.pulls_connectors is False
         connection_id = _connect(client)
         assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True
@@ -612,6 +633,7 @@ def test_a_new_connection_whose_key_is_not_saved_leaves_no_connection(client: Te
     """Review r2: the connection row committed before its key; a vault write the key fence refuses left an
     ``active`` connection without a credential. Now neither is saved."""
     engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    signed_in = _saved_records(client)
     SqliteRecordStore(engine).set_fence(KeyFence(active_key_id="another-master-key"))
     with pytest.raises(VaultError, match="was not saved"):
         _post(client, "/api/sources/example_ads/connect", {"display_name": "Ads", "values": {"token": TOKEN}})
@@ -622,7 +644,7 @@ def test_a_new_connection_whose_key_is_not_saved_leaves_no_connection(client: Te
             {"display_name": "Ads", "values": {"token": TOKEN}},
         )
     assert _connection_ids(client) == []
-    assert SqliteRecordStore(engine).record_ids() == []
+    assert _saved_records(client) == signed_in
 
 
 def test_a_replacement_takes_its_status_from_this_test(
@@ -658,6 +680,7 @@ def test_a_refused_request_saves_nothing_even_after_the_test(
     """Review r2: the panel keeps a typed key only after ``ok: false`` or a 4xx, which must mean nothing was
     saved. A connection gone while its new key was tested is a 404 that leaves no key behind."""
     engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    signed_in = _saved_records(client)
     with engine.begin() as conn:  # a connection row the API never deletes, so the test removes it itself
         conn.exec_driver_sql(
             "INSERT INTO connections (connection_id, source, level, display_name, status, created_at)"
@@ -676,7 +699,7 @@ def test_a_refused_request_saves_nothing_even_after_the_test(
         client, "/api/sources/example_ads/connect", {"connection_id": "conn-gone", "values": {"token": TOKEN}}
     )
     assert response.status_code == 404
-    assert SqliteRecordStore(engine).record_ids() == []
+    assert _saved_records(client) == signed_in
 
 
 def test_test_and_save_refuses_a_connection_of_another_project_or_source(

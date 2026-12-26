@@ -33,6 +33,8 @@ from sqlalchemy.exc import IntegrityError
 
 from mia.actions.guardrails import (
     LIMIT_DEFAULTS,
+    REAUTH_RULES,
+    BudgetLimit,
     GuardrailError,
     GuardrailSettings,
     GuardrailStore,
@@ -41,12 +43,15 @@ from mia.actions.guardrails import (
     Reservation,
     Verdict,
     evaluate,
+    reauthentication_sentence,
 )
 from mia.actions.proposals import ActionInput, ProposalError, ProposalService, Proposer
 from mia.actions.spec import ActionRejectedError, Change, Impact, WriteSpec
 from mia.actions.store import ProposalStore
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.manage.guardrails import SwitchChange, switch_history, write_settings
 from mia.state import open_state, state_path
+from mia.state.demo import mark_demo_connections
 from mia.state.projects import ProjectStore
 from mia.state.schema import proposal_actions
 from tests.unit.test_action_proposals import enable_writes
@@ -101,6 +106,7 @@ def _money(value: object) -> Decimal:
 
 class Status:
     source, action_type = "meta_ads", "set_status"
+    params = frozenset({"status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         wanted = {"paused": "PAUSED", "active": "ACTIVE"}[str(params["status"])]
@@ -117,6 +123,7 @@ class Status:
 
 class Budget:
     source, action_type = "meta_ads", "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         before, after = _money(live.fields["daily_budget"]), _money(params["amount"])
@@ -132,6 +139,7 @@ class Budget:
 
 class Bid:
     source, action_type = "meta_ads", "set_bid_target"
+    params = frozenset({"field", "value"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         current = live.fields.get("bid")
@@ -143,6 +151,7 @@ class Bid:
 
 class Countries:
     source, action_type = "meta_ads", "targeting_countries"
+    params = frozenset({"add", "remove"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         current = list(live.fields["countries"])
@@ -314,6 +323,59 @@ def test_every_setting_change_is_audited_and_validated(site: Site) -> None:
                 raw.execute(sql)
 
 
+def test_the_master_switch_history_lists_every_switch_change_newest_first(site: Site) -> None:
+    """P24.09: the System & security page and ``guardrails_get`` show the switch history (time, from, to,
+    actor); other setting changes are not in it, and no change yet is an empty list."""
+    assert switch_history(site.rules.events()) == []
+    assert write_settings(site.service, None).switch_history == []
+    site.rules.set_enabled("meta_ads", "set_status", True, actor="panel:s1")  # not a switch change
+    site.rules.set_master_switch(True, actor="panel:s1")
+    site.clock.now = T0 + timedelta(hours=1)
+    site.rules.set_limit("budget_increase_per_action", 20, actor="panel:s1")
+    site.clock.now = T0 + timedelta(hours=2)
+    site.rules.set_master_switch(False, actor="mcp:tok-1")  # the agent may only turn it off (S-05)
+    site.clock.now = T0 + timedelta(days=1)
+    site.rules.set_master_switch(True, actor="panel:s2")
+    expected = [
+        SwitchChange(at="2026-11-01T09:00:00Z", from_on=False, to_on=True, actor="panel:s2"),
+        SwitchChange(at="2026-10-31T11:00:00Z", from_on=True, to_on=False, actor="mcp:tok-1"),
+        SwitchChange(at="2026-10-31T09:00:00Z", from_on=False, to_on=True, actor="panel:s1"),
+    ]
+    assert switch_history(site.rules.events()) == expected
+    assert write_settings(site.service, None).switch_history == expected
+
+
+def test_the_settings_say_which_platforms_this_version_connects_and_which_run_on_the_demo(
+    site: Site, tmp_path: Path
+) -> None:
+    """P24.43 (GROWTH-07): Google Ads and Apple Ads can be connected and written to; Meta Ads and TikTok Ads
+    cannot in this version. ``demo`` is true only when every account of the platform is a ``mia demo``
+    connection, whose approved changes go to the in-process demo sandbox."""
+    empty = open_state(state_path(tmp_path / "empty"))
+    try:
+        fresh = ProposalService(lambda: empty, site.platform.live_read, lambda s, c: None, specs=SPECS)
+        platforms = {p.platform: p for p in write_settings(fresh, None).platforms}
+        assert {name: (p.connectable, p.demo, p.accounts) for name, p in platforms.items()} == {
+            "google_ads": (True, False, []),
+            "meta_ads": (False, False, []),
+            "apple_ads": (True, False, []),
+            "tiktok_ads": (False, False, []),
+        }
+    finally:
+        empty.dispose()
+
+    def meta() -> tuple[bool, bool, list[str]]:
+        found = next(p for p in write_settings(site.service, None).platforms if p.platform == "meta_ads")
+        return found.connectable, found.demo, [a.connection_id for a in found.accounts]
+
+    assert meta() == (False, False, [CONN])  # a real connection is never called a demo
+    mark_demo_connections(site.engine, [CONN])
+    assert meta() == (False, True, [CONN])
+    projects = ProjectStore(site.engine)
+    projects.add_connection("conn-meta-2", source="meta_ads", level="account", display_name="Z")
+    assert meta() == (False, False, [CONN, "conn-meta-2"])  # one real account: not every change is a demo
+
+
 # --- per-action limits --------------------------------------------------------------------------------------
 
 
@@ -324,7 +386,11 @@ async def test_a_budget_increase_needs_the_ceiling_and_the_account_limit_and_sta
     up30 = act("campaign/c1", "set_daily_budget", amount="130")
     assert "no daily budget ceiling is set" in await refused(site, up30)
     site.rules.set_budget_ceiling(CONN, "campaign/c1", "500", "USD", actor="panel:s1")
-    assert "no daily budget increase limit is set for this account" in await refused(site, up30)
+    missing = await refused(site, up30)
+    assert "no daily budget increase limit is set for this account" in missing
+    # P24.96: the refusal names the limit as the panel labels it, the account and the Guardrails page
+    assert f'"Daily budget increase limit" for {CONN}' in missing, missing
+    assert "Guardrails page /actions/guardrails (human_step_link step=guardrails)" in missing, missing
     site.rules.set_account_limit(CONN, "100", "USD", actor="panel:s1")
     result = await ok(site, up30)
     (action,) = result["actions"]
@@ -413,7 +479,11 @@ async def test_starting_a_paused_campaign_counts_as_a_budget_increase_and_needs_
 ) -> None:
     site.writes_on()
     start = act("campaign/c5", "set_status", status="active")
-    assert "no daily budget increase limit is set" in await refused(site, start)
+    restart = await refused(site, start)
+    assert "no daily budget increase limit is set" in restart
+    assert "Guardrails page /actions/guardrails (human_step_link step=guardrails)" in restart, (
+        restart
+    )  # P24.96
     site.budgets(account="40")
     (action,) = (await ok(site, start))["actions"]
     assert action["reauthentication_required"] is True
@@ -518,3 +588,85 @@ async def test_guardrail_results_are_stored_with_the_action_and_fixed(site: Site
             site.engine.begin() as conn,
         ):
             conn.execute(update(proposal_actions).values({column: value}))
+
+
+# --- one re-authentication rule (P24.51) ---------------------------------------------------------------
+
+_REAUTH_ENABLED = frozenset(
+    {
+        ("meta_ads", "set_daily_budget"),
+        ("meta_ads", "targeting_countries"),
+        ("meta_ads", "set_status"),
+        ("meta_ads", "set_bid_target"),
+    }
+)
+_REAUTH_SETTINGS = GuardrailSettings(
+    master_switch=True,
+    enabled=_REAUTH_ENABLED,
+    ceilings={(CONN, "campaign/c1"): BudgetLimit(Decimal("200"), "USD")},
+    account_limits={CONN: BudgetLimit(Decimal("100"), "USD")},
+)
+
+
+@pytest.mark.parametrize(
+    ("action_type", "entity", "kind", "impact", "rule"),
+    [
+        (
+            "set_daily_budget",
+            "campaign/c1",
+            "campaign",
+            Impact(currency="USD", budget_before=Decimal("100"), budget_after=Decimal("120")),
+            "budget_increase",
+        ),
+        ("targeting_countries", "adset/s1", "adset", Impact(countries_added=2), "countries_added"),
+        (
+            "set_status",
+            "campaign/c5",
+            "campaign",
+            Impact(currency="USD", starts_paused=True, started_budget=Decimal("40")),
+            "start_paused_campaign",
+        ),
+        ("set_status", "campaign/c1", "campaign", Impact(currency="USD"), None),
+        (
+            "set_daily_budget",
+            "campaign/c1",
+            "campaign",
+            Impact(currency="USD", budget_before=Decimal("100"), budget_after=Decimal("80")),
+            None,
+        ),
+        (
+            "set_bid_target",
+            "adset/s2",
+            "adset",
+            Impact(bid_before=Decimal("2.00"), bid_after=Decimal("2.20")),
+            None,
+        ),
+    ],
+    ids=["budget_increase", "countries_added", "start_paused", "pause", "budget_decrease", "bid_change"],
+)
+def test_re_authentication_is_set_only_by_naming_one_rule(
+    action_type: str, entity: str, kind: str, impact: Impact, rule: str | None
+) -> None:
+    plan = Planned(CONN, "meta_ads", action_type, entity, kind, impact)
+    (verdict,) = evaluate(_REAUTH_SETTINGS, [plan], Reservation())
+    assert isinstance(verdict, Verdict), verdict
+    assert verdict.reauth_required is (rule is not None)
+    assert verdict.reauth_rules == (() if rule is None else (rule,))
+    assert set(verdict.reauth_rules) <= {key for key, _ in REAUTH_RULES}
+
+
+def test_the_re_authentication_sentence_names_exactly_the_rules() -> None:
+    assert [key for key, _ in REAUTH_RULES] == ["budget_increase", "countries_added", "start_paused_campaign"]
+    sentence = reauthentication_sentence()
+    assert sentence == (
+        "MIA asks for your password again, and your authenticator code when two-factor sign-in is on, "
+        "before a budget increase, adding countries or starting a paused campaign, and before any change you "
+        "approve from a link your agent sends."
+    )
+    for _, words in REAUTH_RULES:
+        assert words in sentence
+
+
+def test_the_write_settings_serve_the_re_authentication_sentence(site: Site) -> None:
+    settings = write_settings(site.service, None)
+    assert settings.reauthentication == reauthentication_sentence()

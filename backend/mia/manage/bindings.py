@@ -16,9 +16,17 @@ text: untrusted (S-08).
 ``bindings_set``. The U-09 checks stay in ``ProjectStore``: a project-level connection of another project,
 a campaign bound elsewhere, a store app registered in another project and a part the project already has
 raise ``ProjectModelError`` with the text both surfaces show.
+
+``bind_owned_parts`` (P24.30) runs after a passed Test, panel or MCP, and after a passed Test and save: a
+project-only connection whose pulls read bound parts (``bound_selector``, a RevenueCat key's projects) gets
+every reached part of that selector type that no project holds bound to its owner (``method="auto"``), so
+it syncs without the owner marking a part it cannot give to anyone else. A discovery failure is logged
+redacted and leaves the wait for a binding (P11.51); a part another project holds stays there (U-09); an
+account-level connection is never bound automatically. The source is called only through its connector.
 """
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,10 +37,19 @@ from mia.connectors.base.card import CardConnector, ReadableError
 from mia.connectors.base.errors import ConnectorError
 from mia.manage.connections import CALL_TIMEOUT_SECONDS, redacted_error, status_after, timeout_error
 from mia.state.part_names import PartNameStore
-from mia.state.projects import SELECTOR_TYPES, Connection, ProjectStore
+from mia.state.projects import SELECTOR_TYPES, Connection, ProjectModelError, ProjectStore
 from mia.vault import REDACTOR
 
-__all__ = ["DiscoveredPart", "DiscoveryOutcome", "add_binding", "remove_binding", "run_discovery"]
+__all__ = [
+    "DiscoveredPart",
+    "DiscoveryOutcome",
+    "add_binding",
+    "bind_owned_parts",
+    "remove_binding",
+    "run_discovery",
+]
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -113,3 +130,57 @@ def remove_binding(
 ) -> bool:
     """Unmark a part of a connection; ``False`` when the project has no such binding."""
     return store.unbind(project_id, connection_id, selector_type, selector_value)
+
+
+async def bind_owned_parts(
+    engine: Engine, connector: object, connection: Connection, credential: Mapping[str, str]
+) -> tuple[tuple[str, str], ...]:
+    """Bind what a project-only connection's key reaches to its owner (see the module doc, P24.30).
+
+    Returns the ``(selector_type, selector_value)`` pairs bound now; ``()`` when the connection is not
+    project-only, its connector reads no bound part, discovery fails or every reached part is held."""
+    selector = getattr(connector, "bound_selector", None)
+    owner = connection.owner_project_id
+    discover = getattr(connector, "discover", None)
+    if connection.level != "project" or owner is None or not isinstance(selector, str) or discover is None:
+        return ()
+    try:
+        found = await asyncio.wait_for(discover(dict(credential)), CALL_TIMEOUT_SECONDS)
+    except (TimeoutError, ConnectorError) as exc:
+        _log.warning(
+            "automatic binding of %s skipped: %s",
+            connection.connection_id,
+            REDACTOR.redact(f"{type(exc).__name__}: {exc}"),
+        )
+        return ()
+    store = ProjectStore(engine)
+    held = {
+        (b.selector_type, b.selector_value)
+        for b in store.snapshot().bindings
+        if b.connection_id == connection.connection_id
+    }
+    bound: list[tuple[str, str]] = []
+    names: list[tuple[str, str, str | None, str | None]] = []
+    for part in found:
+        key = (part.selector_type, part.selector_value)
+        if part.selector_type != selector or key in held:
+            continue
+        held.add(key)
+        try:
+            store.bind(owner, connection.connection_id, selector, part.selector_value, method="auto")
+        except ProjectModelError as exc:  # held elsewhere since the snapshot (U-09): it stays there
+            reason = REDACTOR.redact(str(exc))
+            _log.warning("automatic binding of %s skipped: %s", connection.connection_id, reason)
+            continue
+        bound.append(key)
+        names.append(
+            (
+                part.selector_type,
+                part.selector_value,
+                None if part.name is None else REDACTOR.redact(part.name),
+                None if part.detail is None else REDACTOR.redact(part.detail),
+            )
+        )
+    if names:
+        PartNameStore(engine).save(connection.connection_id, names)
+    return tuple(bound)

@@ -31,8 +31,9 @@ import {
   keyWorksText,
   scheduleOptions,
   scheduleText,
-  zoneText,
 } from "@/connections/feeds";
+import { fixAction } from "@/connections/fix";
+import { HealthBadge } from "@/connections/parts";
 import { SYNC_EVERY_HINT, SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
 import { SEARCH_LABEL } from "@/components/list-search";
 import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
@@ -42,16 +43,15 @@ import {
   connectionHealth,
   connectionProjects,
   dataState,
-  dayText,
   firstSyncLine,
   firstSyncText,
   historyLine,
-  lastSyncText,
   nextRunText,
   noSyncReason,
   syncLine,
 } from "@/connections/state";
 import { useSearchPages } from "@/hooks/use-search-pages";
+import { ageText, zoneText } from "@/lib/time";
 import { createAppRouter } from "@/router";
 import {
   HISTORY_PAUSED_TEXT,
@@ -68,6 +68,8 @@ class FakeConnections {
   credential: Record<string, string> | null = null;
   writeCredential: Record<string, string> | null = null;
   writesAvailable = true;
+  /** P24.55: Meta Ads and TikTok Ads ship as demo data only. */
+  availableInThisVersion = true;
   startBodies: unknown[] = [];
   userOAuth = false;
   /** P13.25: a saved OAuth client whose read sign-in has not happened yet. */
@@ -76,10 +78,14 @@ class FakeConnections {
   masterSwitch = false;
   completed: unknown = null;
   requests: string[] = [];
+  /** P24.85: the Outbound calls rows of Settings (`off_reason` of the built-in ECB source). */
+  outbound: { source: string; off_reason: string | null }[] = [];
   /** P13.10: the list's connections (`null`: the one example connection), discovery and bindings. */
   listed: ConnectionSummary[] | null = null;
   unassignedCampaigns = 0;
   status = "active";
+  /** P24.32: the connection is the demo's, on sample data. */
+  demo = false;
   expiresAt: string | null = "2026-12-01T00:00:00Z";
   lastSyncAt: string | null = "2026-10-31T11:00:00Z";
   warehouse: WarehousePublish = PUBLISHING_OK;
@@ -145,9 +151,11 @@ class FakeConnections {
       expires_at: this.expiresAt,
       credential_set: this.credential !== null,
       needs_sign_in: this.needsSignIn,
-      demo: false,
+      demo: this.demo,
+      demo_data: this.demo,
       writes_available: this.writesAvailable,
       writes_enabled: this.writeCredential !== null,
+      available_in_this_version: this.availableInThisVersion,
       projects: [
         { project_id: "p-run", name: "Run Club", parts: 1 },
         { project_id: "p-snap", name: "Snap Notes", parts: 2 },
@@ -203,9 +211,12 @@ class FakeConnections {
       ],
       streams: this.streams,
       errors: this.errors,
+      recent_runs: this.runs,
     };
   }
 
+  /** P24.05: the connection's last runs (`recent_runs`). */
+  runs: NonNullable<ConnectionDetail["recent_runs"]> = [];
   errors: ConnectionDetail["errors"] = [
     {
       stream: "insights_daily",
@@ -235,6 +246,7 @@ class FakeConnections {
     }
     if (url.pathname === "/api/connections") return json(this.listed ?? [this.summary()]);
     if (url.pathname === "/api/projects") return json(PROJECTS);
+    if (url.pathname === "/api/human-links/open") return json({ requests: [] }); // P24.10
     if (url.pathname === "/api/unassigned") {
       const campaign = (n: number) => ({
         kind: "campaign",
@@ -408,6 +420,7 @@ class FakeConnections {
     if (url.pathname.startsWith("/api/connections/")) {
       return json({ detail: "connection nope does not exist" }, 404);
     }
+    if (url.pathname === "/api/settings") return json({ outbound: this.outbound });
     if (url.pathname === "/api/actions/settings") {
       return json({
         master_switch: this.masterSwitch,
@@ -523,9 +536,12 @@ describe("connections", () => {
       // P13.18: the data state, never a bare "Connected"; the newest day and the next run in one line
       expect(ex.querySelector("[data-health]")).toHaveTextContent("Data available");
       expect(ex.querySelector("[data-sync-line]")).toHaveTextContent(
-        /^Data through Oct 30, 2026 · last sync 1 h ago · next sync .+\(in about 6 h\)$/,
+        /^Data through 2026-10-30 · last sync 1 h ago · next sync 2026-10-31 18:00 UTC \(in about 6 h\)$/,
       );
-      expect(ex.querySelector("[data-sync-line]")).toHaveAttribute("title", "2026-10-31 18:00 UTC");
+      expect(ex.querySelector("[data-sync-line]")).toHaveAttribute(
+        "title",
+        "Your time: 2026-10-31 18:00 GMT",
+      );
       const projects = within(ex).getByRole("list", { name: "Projects of Example Ads (Studio)" });
       expect(
         within(projects)
@@ -563,6 +579,162 @@ describe("connections", () => {
     expect(within(row).getByText("Demo data")).toBeInTheDocument();
     expect(row).toHaveTextContent("Sample data, never syncs");
     expect(row).not.toHaveTextContent("No credential");
+  });
+
+  it("says a demo Meta Ads row is demo data only and a demo ad row changes nothing (P24.55)", async () => {
+    const server = new FakeConnections();
+    const base = server.summary();
+    const demo = { ...base, credential_set: false, demo: true, demo_data: true };
+    server.listed = [
+      {
+        ...demo,
+        connection_id: "c-meta",
+        source: "meta_ads",
+        display_name: "Demo Meta",
+        writes_available: true,
+        available_in_this_version: false,
+      },
+      {
+        ...demo,
+        connection_id: "c-gads",
+        source: "google_ads",
+        display_name: "Demo Google",
+        writes_available: true,
+      },
+      {
+        ...demo,
+        connection_id: "c-rc",
+        source: "revenuecat",
+        display_name: "Demo RC",
+        writes_available: false,
+      },
+    ];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const row = (name: RegExp) => within(table).getByRole("row", { name });
+    const meta = row(/Demo Meta/);
+    expect(
+      within(meta).getByText("Demo data only: not available in this version"),
+    ).toBeInTheDocument();
+    expect(
+      within(meta).getByText("Demo sandbox: nothing is sent to Meta Ads."),
+    ).toBeInTheDocument();
+    expect(meta).not.toHaveTextContent("Sample data, never syncs");
+    const google = row(/Demo Google/);
+    expect(within(google).getByText("Sample data, never syncs")).toBeInTheDocument();
+    expect(
+      within(google).getByText("Demo sandbox: nothing is sent to Google Ads."),
+    ).toBeInTheDocument();
+    const rc = row(/Demo RC/);
+    expect(within(rc).getByText("Sample data, never syncs")).toBeInTheDocument();
+    expect(rc).not.toHaveTextContent("Demo sandbox");
+  });
+
+  it("groups the list by state, failing first, with a count per group (P24.05, mockup 05a)", async () => {
+    const server = new FakeConnections();
+    const base = server.summary();
+    server.listed = [
+      {
+        ...base,
+        connection_id: "c-fresh",
+        display_name: "Fresh one",
+        credential_set: true,
+        expires_at: null,
+      },
+      {
+        ...base,
+        connection_id: "c-demo",
+        display_name: "Demo one",
+        credential_set: false,
+        demo: true,
+      },
+      { ...base, connection_id: "c-off", display_name: "Off one", credential_set: false },
+      {
+        ...base,
+        connection_id: "c-bad",
+        display_name: "Bad one",
+        credential_set: true,
+        status: "auth_error",
+      },
+    ];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const groups = within(table).getAllByRole("rowgroup").slice(1); // after the header
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Failing (1)",
+      "Fresh (1)",
+      "Off (1)",
+      "Demo data (1)",
+    ]);
+    expect(
+      within(groups[0] as HTMLElement).getByRole("row", { name: /Bad one/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(groups[3] as HTMLElement).getByRole("row", { name: /Demo one/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("the built-in ECB row on a demo install says why it is off and is not demo data (P24.85)", async () => {
+    const server = new FakeConnections();
+    const base = server.summary();
+    const idle = { ...base.sync, has_data: false, next_run_at: null, covered_through: null };
+    server.listed = [
+      {
+        ...base,
+        connection_id: "c-demo",
+        display_name: "Demo one",
+        credential_set: false,
+        demo: true,
+        demo_data: true,
+      },
+      {
+        ...base,
+        connection_id: "builtin-ecb-fx",
+        source: "ecb_fx",
+        display_name: "ECB exchange rates",
+        credential_set: false,
+        expires_at: null,
+        demo: false,
+        demo_data: false,
+        sync: idle,
+      },
+    ];
+    server.outbound = [{ source: "ecb_fx", off_reason: "demo" }];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const ecb = within(table).getByRole("row", { name: /ECB exchange rates/ });
+    expect(
+      await within(ecb).findByText(
+        "Built in · off while only demo data is here: the demo uses its own sample rates",
+      ),
+    ).toBeInTheDocument();
+    const demoGroup = within(table).getByRole("rowgroup", { name: /^Demo data/ });
+    expect(within(demoGroup).queryByRole("row", { name: /ECB exchange rates/ })).toBeNull();
+    expect(within(demoGroup).getByRole("row", { name: /Demo one/ })).toBeInTheDocument();
+    // P24.96: an idle built-in source holds no key and fetches nothing: Off, never "Key verified" or Fresh
+    expect(within(ecb).queryByText("Key verified")).toBeNull();
+    expect(within(ecb).getByText("Off")).toBeInTheDocument();
+    expect(within(table).queryByRole("rowgroup", { name: /^Fresh/ })).toBeNull();
+    expect(within(table).getByRole("rowgroup", { name: /^Off/ })).toBeInTheDocument();
+  });
+
+  it("the built-in ECB row without a real source says it starts with the first one (P24.85)", () => {
+    const now = new Date("2026-12-25T12:00:00Z");
+    const base = new FakeConnections().summary();
+    const ecb = {
+      ...base,
+      connection_id: "builtin-ecb-fx",
+      source: "ecb_fx",
+      credential_set: false,
+      demo: false,
+      sync: { ...base.sync, has_data: false, next_run_at: null },
+    };
+    expect(noSyncReason(ecb, now, "no_source_yet")).toBe(
+      "Built in · starts when you connect your first source",
+    );
+    expect(noSyncReason(ecb, now, "demo")).toBe(
+      "Built in · off while only demo data is here: the demo uses its own sample rates",
+    );
   });
 
   it("opens the catalog from the header in a dialog with Close and Esc", async () => {
@@ -793,6 +965,99 @@ describe("connections", () => {
     await expectAccessible();
   });
 
+  // P24.32 (OPS-03, OPS-23): a demo connection runs on sample data; no control suggests its sync changes
+  it("a demo connection reads Sample data, never syncs, with sync, history and key controls off", async () => {
+    const server = new FakeConnections();
+    server.demo = true;
+    server.streams = server.streams.map((st) => ({
+      ...st,
+      last_success_at: "2026-10-31T10:00:00Z",
+    }));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    for (const name of [
+      "Pause history import",
+      "Save depth",
+      "Save interval",
+      "Edit schedules",
+      "Add credential",
+      "Change credential",
+    ]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    const switches = screen.getAllByRole("switch", { name: /^Sync / });
+    expect(switches).toHaveLength(2);
+    for (const s of switches) {
+      expect(s).toBeDisabled();
+      expect(s).toHaveAccessibleDescription(
+        "Sample data never syncs, so these settings do nothing.",
+      );
+    }
+    const statuses = document.querySelectorAll("[data-feed-status]");
+    expect(statuses).toHaveLength(2);
+    for (const cell of statuses) expect(cell).toHaveTextContent(/^Sample data, never syncs$/);
+    const table = screen.getByRole("table", { name: "Data feeds" });
+    for (const row of within(table).getAllByRole("row").slice(1)) {
+      expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(/^—$/);
+    }
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("Last successful syncSample data");
+    expect(summary).toHaveTextContent("Next syncSample data, never syncs");
+    expect(
+      screen.getByText("Demo connections run on sample data; no key can be saved."),
+    ).toBeInTheDocument();
+    await expectAccessible();
+  });
+
+  // P24.82 (P13): a demo connection offers nothing to sync, test, find or assign, and asks for no key
+  it("a demo connection has no Sync, Test, Find or Assign and reads Demo data, no key", async () => {
+    const server = new FakeConnections();
+    server.demo = true;
+    server.detail = ((original) => () => ({ ...original(), bindings: [] }))(
+      server.detail.bind(server),
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    for (const name of ["Sync now", "Test", "Find apps and campaigns", "Assign"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.queryByRole("group", { name: "Connection actions" })).toBeNull();
+    expect(
+      screen.getByText("Demo connection: sample data, nothing to sync, test or assign."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Save a credential to test it/)).toBeNull();
+    expect(screen.queryByText("Save a credential first.")).toBeNull();
+    expect(
+      screen.getByText("Not assigned to a project. A demo connection takes no assignments."),
+    ).toBeInTheDocument();
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("KeyDemo data, no key");
+    expect(summary).not.toHaveTextContent("Not saved yet");
+    await expectAccessible();
+  });
+
+  it("a real connection without a credential keeps its disabled actions and the sentence (P24.82)", async () => {
+    const server = new FakeConnections();
+    server.detail = ((original) => () => ({ ...original(), bindings: [] }))(
+      server.detail.bind(server),
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    for (const name of ["Test", "Find apps and campaigns", "Assign"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByText("Save a credential to test it, find apps and campaigns, and assign them."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Save a credential first.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent("KeyNot saved yet");
+    expect(
+      screen.queryByText("Demo connection: sample data, nothing to sync, test or assign."),
+    ).toBeNull();
+    await expectAccessible();
+  });
+
   it("shows each feed's effective interval and why", async () => {
     const server = new FakeConnections();
     server.streams = [
@@ -820,15 +1085,38 @@ describe("connections", () => {
     const cell = (feed: RegExp) =>
       within(table).getByRole("row", { name: feed }).querySelector("[data-feed-interval]")
         ?.textContent;
-    expect(cell(/Sales \(daily\)/)).toBe(
-      "Daily after 12:00 UTCSync every is 3 hours, but the source publishes this feed once a day",
-    );
-    expect(cell(/Audiences/)).toBe(
-      "Every 12 hoursSync every is 3 hours, but MIA pulls this feed at most every 12 hours",
-    );
+    expect(cell(/Sales \(daily\)/)).toBe("Daily after 12:00 UTCThe source publishes it once a day");
+    expect(cell(/Audiences/)).toBe("Every 12 hoursAt most every 12 hours for this feed");
     expect(cell(/Events/)).toBe("Every 3 hoursFollows Sync every");
     expect(cell(/Campaigns/)).toBe("Every 2 daysSet for this feed");
+    // P24.57: the connection's interval is stated once, in the Sync every help line, never per row
+    for (const c of table.querySelectorAll("[data-feed-interval]")) {
+      expect(c.textContent).not.toContain("Sync every is");
+    }
     await expectAccessible();
+  });
+
+  // P24.57 (INDIE-15, OPS-10): a feed MIA never schedules has no schedule beside "Not scheduled"
+  it("shows no schedule for a feed that is not scheduled", async () => {
+    const server = new FakeConnections();
+    server.streams = [
+      {
+        ...stream("subscriptions", "1d", NO_BACKFILL),
+        interval_reason: "freshness_floor",
+        not_scheduled: "comes with the nightly customers scan",
+      },
+      { ...stream("customers", "1d", NO_BACKFILL), interval_reason: "freshness_floor" },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const row = (feed: RegExp) => within(table).getByRole("row", { name: feed });
+    expect(row(/Subscriptions/).querySelector("[data-feed-interval]")?.textContent).toBe("—");
+    expect(row(/Subscriptions/).querySelector("[data-feed-status]")).toHaveTextContent(
+      "Not scheduled: comes with the nightly customers scan",
+    );
+    expect(row(/Customers/).querySelector("[data-feed-interval]")?.textContent).toBe(
+      "DailyAt most daily for this feed",
+    );
   });
 
   it("names the publication time zone the way the browser shows it", () => {
@@ -845,12 +1133,11 @@ describe("connections", () => {
           publication_time: "12:00",
           publication_tz: "America/Los_Angeles",
         },
-        "1d",
         winter,
       ),
     ).toEqual({
       schedule: "Daily after 12:00 PST",
-      reason: "Sync every is 24 hours, but the source publishes this feed once a day",
+      reason: "The source publishes it once a day",
     });
   });
 
@@ -872,6 +1159,348 @@ describe("connections", () => {
     );
     // P15.06: the summary counts open errors only (requirement changed from "1 recent error")
     expect(screen.getByLabelText("Status summary")).toHaveTextContent("1 open error");
+  });
+
+  it("a failing connection says its cause, its last success and one fix action (P24.05)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "auth_error";
+    server.lastSyncAt = "2026-10-31T11:00:00Z";
+    const [first] = server.errors;
+    if (first === undefined) throw new Error("no fixture error");
+    server.errors = [{ ...first, error_kind: "auth" }];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const section = screen.getByRole("region", { name: "Sync errors" });
+    const fix = within(section).getByRole("group", { name: "Fix it" });
+    expect(fix).toHaveTextContent("The source rejected the saved key.");
+    expect(fix).toHaveTextContent("Last successful sync 2026-10-31 11:00 UTC");
+    const actions = within(fix).getAllByRole("link");
+    expect(actions.map((a) => a.textContent)).toEqual(["Replace key"]);
+    expect(actions[0]).toHaveAttribute("href", "#connection-credential");
+  });
+
+  // P24.31 (OPS-01, INDIE-07): the last successful sync and the last attempt are two different facts
+  it("tells the last successful sync from the last attempt (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    const failedAt = new Date(Date.now() - 30 * 60_000).toISOString();
+    server.runs = [
+      {
+        stream: "insights_daily",
+        kind: "pull",
+        status: "failed",
+        window_start: null,
+        window_end: null,
+        started_at: failedAt,
+        finished_at: failedAt,
+        error_kind: "transient_exhausted",
+        error: "503 try later",
+        rows: null,
+      },
+    ];
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const summary = screen.getByLabelText("Status summary");
+    const terms = within(summary)
+      .getAllByRole("term")
+      .map((t) => t.textContent);
+    expect(terms).toContain("Last successful sync");
+    expect(terms).toContain("Last attempt");
+    expect(terms).not.toContain("Last sync");
+    const attempt = within(summary).getByText("Last attempt").nextElementSibling;
+    expect(attempt).toHaveTextContent("30 min ago · Failed");
+    view.unmount();
+
+    server.runs = [];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const empty = screen.getByLabelText("Status summary");
+    expect(within(empty).getByText("Last attempt").nextElementSibling).toHaveTextContent(
+      "None yet",
+    );
+  });
+
+  it("Fix it says since when the error is open and when data last arrived, both as times (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.lastSyncAt = "2026-12-21T13:48:00Z";
+    server.errors = [
+      {
+        stream: "insights_daily",
+        kind: "pull",
+        window_start: null,
+        window_end: null,
+        failed_at: "2026-12-21T13:50:00Z",
+        error: "503 try later",
+        error_kind: "transient_exhausted",
+        resolved_at: null,
+      },
+      {
+        stream: "insights_daily",
+        kind: "gap_fill",
+        window_start: "2026-12-20",
+        window_end: "2026-12-20",
+        failed_at: "2026-12-21T13:30:00Z",
+        error: "500 report not ready",
+        error_kind: "pull",
+        resolved_at: null,
+      },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const fix = within(screen.getByRole("region", { name: "Sync errors" })).getByRole("group", {
+      name: "Fix it",
+    });
+    const times = [...fix.querySelectorAll("time")].map((t) => t.getAttribute("dateTime"));
+    // the oldest open error says since when it is broken; then the last success
+    expect(times).toEqual(["2026-12-21T13:30:00Z", "2026-12-21T13:48:00Z"]);
+    expect(fix).toHaveTextContent("Open since 2026-12-21 13:30 UTC");
+    expect(fix).toHaveTextContent("Last successful sync 2026-12-21 13:48 UTC");
+    // no UTC time outside a <time> element (no plain formatted date in the red box)
+    const outside = fix.cloneNode(true) as HTMLElement;
+    for (const t of outside.querySelectorAll("time")) t.remove();
+    expect(outside.textContent).not.toMatch(/UTC/);
+  });
+
+  it("a synced feed with an open sync error says so, a resolved one does not (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.streams = server.streams.map((st) =>
+      st.name === "campaigns"
+        ? { ...st, last_success_at: "2026-12-21T13:48:00Z", health: "ok" }
+        : st,
+    );
+    const gap = {
+      stream: "campaigns",
+      kind: "gap_fill",
+      window_start: "2026-12-20",
+      window_end: "2026-12-20",
+      failed_at: "2026-12-21T13:30:00Z",
+      error: "500 report not ready",
+      error_kind: "pull",
+      resolved_at: null,
+    };
+    server.errors = [gap];
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const row = () =>
+      within(screen.getByRole("table", { name: "Data feeds" }))
+        .getAllByRole("row")
+        .find((r) => r.textContent.startsWith("Campaigns"));
+    const status = () => row()?.querySelector("[data-feed-status]");
+    expect(status()).toHaveTextContent(/^Synced · 1 open sync error \(Missing-day refill\)/);
+    expect(status()).not.toHaveTextContent("Failed");
+    view.unmount();
+
+    server.errors = [{ ...gap, resolved_at: "2026-12-21T13:58:00Z" }];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(status()?.textContent).toBe("Synced");
+  });
+
+  it("counts several open sync errors of one feed in words (P24.31)", () => {
+    const synced: StreamInfo = {
+      ...stream("campaigns", "1d", { total: 0, done: 0, failed: 0, pending: 0 }),
+      last_success_at: "2026-12-21T13:48:00Z",
+    };
+    const open = (kind: string) => ({ kind, resolved_at: null });
+    expect(feedStatus(synced, undefined, undefined, [open("gap_fill")])).toBe(
+      "Synced · 1 open sync error (Missing-day refill)",
+    );
+    expect(feedStatus(synced, undefined, undefined, [open("gap_fill"), open("pull")])).toBe(
+      "Synced · 2 open sync errors",
+    );
+    expect(
+      feedStatus(synced, undefined, undefined, [
+        { kind: "pull", resolved_at: "2026-12-21T14:00:00Z" },
+      ]),
+    ).toBe("Synced");
+    expect(feedStatus({ ...synced, enabled: false }, undefined, undefined, [open("pull")])).toBe(
+      "Off",
+    );
+  });
+
+  it("puts open sync errors right under the status, before the history import (P24.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "active";
+    const reason = "x".repeat(160);
+    server.streams = server.streams.map((st) =>
+      st.name === "campaigns" ? { ...st, not_scheduled: reason } : st,
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const errors = screen.getByRole("region", { name: "Sync errors" });
+    const history = screen.getByRole("region", { name: "History import" });
+    expect(errors.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("Status summary").compareDocumentPosition(errors)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(within(errors).getByRole("link", { name: "Server logs (errors)" })).toHaveAttribute(
+      "href",
+      "/settings/logs?level=ERROR",
+    );
+    const cell = within(screen.getByRole("table", { name: "Data feeds" }))
+      .getAllByRole("cell")
+      .find((c) => c.textContent.includes(reason));
+    expect(cell).toHaveClass("whitespace-normal");
+    expect(cell).toHaveClass("break-words");
+  });
+
+  it("names one fix per error kind, never a bare retry for a key problem", () => {
+    expect(fixAction("auth", "active")).toMatchObject({
+      label: "Replace key",
+      href: "#connection-credential",
+    });
+    expect(fixAction(null, "auth_error")).toMatchObject({ label: "Replace key" });
+    expect(fixAction("permission", "active")).toMatchObject({ href: "#connection-credential" });
+    expect(fixAction("config_unbound", "active")).toMatchObject({
+      href: "#connection-assignments",
+    });
+    expect(fixAction("unknown_stream", "active")).toMatchObject({ href: "#connection-streams" });
+    expect(fixAction("request_rejected", "active")).toMatchObject({ href: "#connection-streams" });
+    expect(fixAction("egress", "active")).toMatchObject({ href: "/settings/system#outbound" });
+    expect(fixAction("transient_exhausted", "active")).toMatchObject({ kind: "sync" });
+    expect(fixAction(null, "active")).toMatchObject({ kind: "sync" });
+    expect(fixAction("something_new", "active")).toMatchObject({ kind: "sync" });
+  });
+
+  it("lists the last runs with time, feed, kind, result and error kind; none says so (P24.05)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getByRole("region", { name: "Recent runs" })).toHaveTextContent("No runs yet");
+  });
+
+  it("shows each recent run as a row, the failed one with its error kind and source text", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.runs = [
+      {
+        stream: "insights_daily",
+        kind: "pull",
+        status: "failed",
+        window_start: null,
+        window_end: null,
+        started_at: "2026-12-21T09:58:00Z",
+        finished_at: "2026-12-21T09:58:01Z",
+        error_kind: "auth",
+        error: "HTTP 401 \u00b7 \u201cInvalid API key.\u201d \u041e\u0448\u0438\u0431\u043a\u0430",
+        rows: null,
+      },
+      {
+        stream: "campaigns",
+        kind: "backfill",
+        status: "done",
+        window_start: "2026-01-01",
+        window_end: "2026-01-30",
+        started_at: "2026-12-21T07:58:00Z",
+        finished_at: "2026-12-21T07:58:42Z",
+        error_kind: null,
+        error: null,
+        rows: 3,
+      },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const table = within(screen.getByRole("region", { name: "Recent runs" })).getByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("2026-12-21 09:58 UTC");
+    expect(rows[0]).toHaveTextContent("Insights (daily)");
+    expect(rows[0]).toHaveTextContent("Scheduled sync");
+    expect(rows[0]).toHaveTextContent("Failed");
+    expect(rows[0]).toHaveTextContent("Key rejected");
+    expect(rows[0]).toHaveTextContent("\u041e\u0448\u0438\u0431\u043a\u0430");
+    expect(rows[1]).toHaveTextContent("History import");
+    expect(rows[1]).toHaveTextContent("Done");
+    expect(rows[1]).toHaveTextContent("2026-01-01 to 2026-01-30");
+    // P24.18: the rows the run's pull recorded, "—" when unknown (a run older than the count)
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    const rowsAt = headers.indexOf("Rows");
+    expect(rowsAt).toBeGreaterThan(-1);
+    const rowsCells = rows.map((row) => within(row).getAllByRole("cell")[rowsAt]);
+    expect(rowsCells[0]).toHaveTextContent(/^—$/);
+    expect(rowsCells[1]).toHaveTextContent(/^3$/);
+  });
+
+  it("says '1 open sync error' in the header, links to the section and keeps the failed run (P24.56)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "active";
+    server.errors = [
+      {
+        stream: "insights_daily",
+        kind: "gap_fill",
+        window_start: "2026-06-09",
+        window_end: "2026-06-09",
+        failed_at: "2026-12-09T13:30:00Z",
+        error: "500 report not ready",
+        error_kind: "pull",
+        resolved_at: null,
+      },
+    ];
+    server.runs = [
+      {
+        stream: "campaigns",
+        kind: "pull",
+        status: "done",
+        window_start: null,
+        window_end: null,
+        started_at: "2026-12-09T13:48:00Z",
+        finished_at: "2026-12-09T13:48:10Z",
+        error_kind: null,
+        error: null,
+        rows: 2,
+      },
+      {
+        stream: "insights_daily",
+        kind: "gap_fill",
+        status: "failed",
+        window_start: "2026-06-09",
+        window_end: "2026-06-09",
+        started_at: "2026-12-09T13:29:00Z",
+        finished_at: "2026-12-09T13:30:00Z",
+        error_kind: "pull",
+        error: "500 report not ready",
+        rows: null,
+      },
+    ];
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const chip = screen.getByRole("link", { name: "1 open sync error" });
+    expect(chip).toHaveAttribute("href", "#sync-errors");
+    expect(document.getElementById("sync-errors")).toHaveTextContent("500 report not ready");
+    const summary = within(screen.getByLabelText("Status summary"));
+    expect(summary.getByText("1 open error")).toHaveClass("text-destructive");
+    const table = within(screen.getByRole("region", { name: "Recent runs" })).getByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.some((row) => row.textContent.includes("Failed"))).toBe(true);
+    await expectAccessible();
+    view.unmount();
+
+    // two open errors: the plural; none open: no chip
+    server.errors = [
+      ...server.errors,
+      ...server.errors.map((e) => ({
+        ...e,
+        stream: "campaigns",
+        failed_at: "2026-12-09T13:00:00Z",
+      })),
+    ];
+    const two = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getByRole("link", { name: "2 open sync errors" })).toBeInTheDocument();
+    two.unmount();
+    server.errors = server.errors.map((e) => ({ ...e, resolved_at: "2026-12-09T14:00:00Z" }));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.queryByRole("link", { name: /open sync error/ })).toBeNull();
+    expect(screen.getByText("No open sync errors")).not.toHaveClass("text-destructive");
   });
 
   it("lists open sync errors first and folds resolved ones with a badge and time (P15)", async () => {
@@ -954,7 +1583,8 @@ describe("connections", () => {
     const summary = screen.getByLabelText("Status summary");
     expect(summary).toHaveTextContent("KeyNever expires");
     expect(summary).toHaveTextContent("No sync errors");
-    expect(summary).toHaveTextContent("Last sync");
+    // P24.31: the term is "Last successful sync" now, next to "Last attempt" (requirement changed)
+    expect(summary).toHaveTextContent("Last successful sync");
     expect(summary).toHaveTextContent("Next sync");
     expect(screen.queryByRole("list", { name: "Sync errors" })).toBeNull();
     expect(screen.queryByText("No failed pull.")).toBeNull();
@@ -973,7 +1603,7 @@ describe("connections", () => {
     renderPanel(server, "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
     const summary = screen.getByLabelText("Status summary");
-    expect(summary).toHaveTextContent("Last sync5 min ago");
+    expect(summary).toHaveTextContent("Last successful sync5 min ago");
     expect(summary).not.toHaveTextContent("Never");
   });
 
@@ -1087,7 +1717,7 @@ describe("connections", () => {
   it("shows token expiry in the past as expired", () => {
     expect(expiryText(null)).toBe("Never expires");
     expect(expiryText("2026-01-01T00:00:00Z", new Date("2026-10-31T00:00:00Z"))).toBe(
-      "Expired on Jan 1, 12:00 AM",
+      "Expired on 2026-01-01 00:00 UTC",
     );
   });
 });
@@ -1384,6 +2014,7 @@ describe("connection detail header and sections (P13.10)", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Sync errors",
       "Data feeds",
+      "Recent runs",
       "Assignments",
       "Credential",
       "Ad changes (optional)",
@@ -1507,6 +2138,66 @@ describe("connection detail header and sections (P13.10)", () => {
     );
     expect(screen.queryByText("Not assigned to a project yet")).toBeNull();
     expect(screen.queryByRole("button", { name: "Assign to a project" })).toBeNull();
+  });
+
+  it("never says nothing to assign while a project-only key waits for a binding (P24.30)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => {
+      const d = original();
+      return {
+        ...d,
+        connection: {
+          ...d.connection,
+          level: "project",
+          owner_project_id: "p-snap",
+          sync: { ...d.connection.sync, waiting_for: "binding", waiting_part: "project" },
+        },
+        bindings: [],
+      };
+    })(server.detail.bind(server));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const assignments = (
+      await screen.findByRole("heading", { level: 2, name: "Assignments" })
+    ).closest("section") as HTMLElement;
+    await within(assignments).findByText(/Nothing syncs yet/);
+    expect(assignments).toHaveTextContent(
+      "Nothing syncs yet: the example_ads project this key reads isn't marked for Snap Notes yet.",
+    );
+    expect(screen.queryByText(/so there is nothing to assign/)).toBeNull();
+    fireEvent.click(within(assignments).getByRole("button", { name: "Find and add" }));
+    const found = await screen.findByRole("table", { name: "Found with this credential" });
+    expect(server.requests).toContain("POST /api/connections/conn-ex/discover");
+    fireEvent.click(
+      within(found).getByRole("button", { name: "Add Studio spare (act_9) to Snap Notes" }),
+    );
+    await waitFor(() => {
+      expect(server.bindingBodies).toEqual([
+        {
+          project: "p-snap",
+          body: { connection_id: "conn-ex", selector_type: "ad_account", selector_value: "act_9" },
+        },
+      ]);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the owner text for a project-only connection that waits for nothing", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => {
+      const d = original();
+      return {
+        ...d,
+        connection: { ...d.connection, level: "project", owner_project_id: "p-snap" },
+        bindings: [],
+      };
+    })(server.detail.bind(server));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByText(/so there is nothing to assign/);
+    expect(screen.queryByText(/Nothing syncs yet/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Find and add" })).toBeNull();
   });
 
   it("gives an unassigned connection an empty state with Assign to a project", async () => {
@@ -1701,6 +2392,24 @@ describe("searching and paging discovered parts (P11.28)", () => {
   });
 });
 
+// P24.58 (INDIE-17): "Needs sign-in" has the red of the pill's Failing segment on every badge
+describe("the needs-sign-in badge colour (P24.58)", () => {
+  it("renders the destructive variant, the same tone as a failing sync", () => {
+    const base = {
+      status: "untested",
+      expires_at: null,
+      credential_set: true,
+      needs_sign_in: true,
+      demo: false,
+      sync: IDLE,
+    };
+    const { container } = render(<HealthBadge connection={base} />);
+    const badge = container.querySelector('[data-health="needs_sign_in"]');
+    expect(badge).toHaveTextContent("Needs sign-in");
+    expect(badge).toHaveAttribute("data-variant", "destructive");
+  });
+});
+
 describe("connection state words (P13.10)", () => {
   const now = new Date("2026-10-31T12:00:00Z");
   const base = {
@@ -1778,13 +2487,13 @@ describe("connection state words (P13.10)", () => {
   });
 
   it("says when the last sync was, relative within a week", () => {
-    expect(lastSyncText(null, now)).toBe("Never");
-    expect(lastSyncText("2026-10-31T11:59:40Z", now)).toBe("Just now");
-    expect(lastSyncText("2026-10-31T11:48:00Z", now)).toBe("12 min ago");
-    expect(lastSyncText("2026-10-31T09:00:00Z", now)).toBe("3 h ago");
-    expect(lastSyncText("2026-10-30T12:00:00Z", now)).toBe("1 day ago");
-    expect(lastSyncText("2026-10-26T12:00:00Z", now)).toBe("5 days ago");
-    expect(lastSyncText("2026-10-02T08:00:00Z", now)).toBe("Oct 2, 2026");
+    expect(ageText(null, now)).toBe("Never");
+    expect(ageText("2026-10-31T11:59:40Z", now)).toBe("Just now");
+    expect(ageText("2026-10-31T11:48:00Z", now)).toBe("12 min ago");
+    expect(ageText("2026-10-31T09:00:00Z", now)).toBe("3 h ago");
+    expect(ageText("2026-10-30T12:00:00Z", now)).toBe("1 day ago");
+    expect(ageText("2026-10-26T12:00:00Z", now)).toBe("5 days ago");
+    expect(ageText("2026-10-02T08:00:00Z", now)).toBe("2026-10-02");
   });
 });
 
@@ -1828,17 +2537,13 @@ describe("data readiness (P13.18)", () => {
     }
   });
 
-  it("one sync line per state, the next run in local time with UTC on hover", () => {
+  // P24.22: the next run reads in UTC with how far off it is; the reader's time is the hover title
+  it("one sync line per state, the next run in UTC with the reader's time on hover", () => {
     expect(syncLine(verified, now)).toEqual({ text: "Waiting for first sync" });
     const soon = { ...verified, sync: { ...IDLE, next_run_at: "2026-10-31T12:20:00Z" } };
     const waiting = syncLine(soon, now);
-    expect(waiting?.text).toMatch(/^Starts .+ \(in about 20 min\)$/);
-    expect(waiting?.title).toBe("2026-10-31 12:20 UTC");
-    const local = new Date("2026-10-31T12:20:00Z").toLocaleString(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    expect(waiting?.text).toContain(local);
+    expect(waiting?.text).toBe("Starts 2026-10-31 12:20 UTC (in about 20 min)");
+    expect(waiting?.title).toBe("Your time: 2026-10-31 12:20 GMT");
     // R-25: the badge says "First sync queued"; the line says only when it starts
     expect(syncLine({ ...verified, sync: { ...IDLE, activity: "queued" } }, now)).toEqual({
       text: "Starts in a moment",
@@ -1869,11 +2574,11 @@ describe("data readiness (P13.18)", () => {
     };
     const line = syncLine(ready, now);
     expect(line?.text).toMatch(
-      /^Data through Oct 30, 2026 · last sync 12 min ago · next sync .+ \(in about 3 h\)$/,
+      /^Data through 2026-10-30 · last sync 12 min ago · next sync 2026-10-31 15:00 UTC \(in about 3 h\)$/,
     );
-    expect(line?.title).toBe("2026-10-31 15:00 UTC");
+    expect(line?.title).toBe("Your time: 2026-10-31 15:00 GMT");
     expect(syncLine({ ...ready, sync: { ...ready.sync, activity: "running" } }, now)?.text).toBe(
-      "Data through Oct 30, 2026 · last sync 12 min ago · syncing now",
+      "Data through 2026-10-30 · last sync 12 min ago · syncing now",
     );
     // the credential is the problem: the badge says so, no sync line
     expect(syncLine({ ...verified, credential_set: false }, now)).toBeNull();
@@ -1884,7 +2589,6 @@ describe("data readiness (P13.18)", () => {
   it("says when a run is due and which day the data reaches", () => {
     expect(nextRunText("2026-10-31T11:59:00Z", now).text).toBe("any moment now");
     expect(nextRunText("2026-11-02T12:00:00Z", now).text).toMatch(/\(in about 2 days\)$/);
-    expect(dayText("2026-10-30")).toBe("Oct 30, 2026");
     expect(firstSyncText(undefined)).toBe("Checking when the first sync starts…");
     expect(firstSyncText(IDLE)).toBe("No first sync is planned yet: use Sync now to start it.");
     expect(firstSyncText({ ...IDLE, activity: "queued" })).toBe(
@@ -1931,9 +2635,9 @@ describe("data readiness (P13.18)", () => {
       const header = within(banner);
       expect(header.getByText("First sync queued")).toBeInTheDocument();
       expect(header.queryByText("Connected")).toBeNull();
-      expect(header.getByText(/^Starts .+ \(in about 20 min\)$/)).toHaveAttribute(
+      expect(header.getByText("Starts 2026-10-31 12:20 UTC (in about 20 min)")).toHaveAttribute(
         "title",
-        "2026-10-31 12:20 UTC",
+        "Your time: 2026-10-31 12:20 GMT",
       );
       fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
       expect(
@@ -2072,9 +2776,13 @@ describe("one source state everywhere (P13.25)", () => {
     renderPanel(server, "/connections");
     const table = await screen.findByRole("table", { name: "Saved connections" });
     await waitFor(() => {
-      expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Sync failed");
+      expect(within(table).getByRole("row", { name: /Example Ads/ })).toHaveTextContent(
+        "Sync failed",
+      );
     });
-    expect(within(table).getAllByRole("row")[1]).not.toHaveTextContent("Data available");
+    expect(within(table).getByRole("row", { name: /Example Ads/ })).not.toHaveTextContent(
+      "Data available",
+    );
   });
 
   it("lists the owning project of a project-only connection; Not assigned only for an unbound shared one (R-03)", () => {
@@ -2382,7 +3090,7 @@ describe("stable per-stream sync health (P11.54)", () => {
       const summary = await screen.findByLabelText("Status summary");
       expect(summary).not.toHaveTextContent("Syncing now");
       expect(summary).toHaveTextContent(/Next sync.*\(in about 6 h\)/);
-      expect(summary).toHaveTextContent("Last sync30 min ago");
+      expect(summary).toHaveTextContent("Last successful sync30 min ago");
     } finally {
       vi.useRealTimers();
     }
@@ -2484,5 +3192,43 @@ describe("Sync now really syncs (P11.44)", () => {
     });
     expect(within(insights).queryByRole("button", { name: /Retry failed parts/ })).toBeNull();
     expect(server.sync.history?.pending).toBe(20);
+  });
+});
+
+/** Rejects GETs of `path` with the browser's network TypeError while `fail(n)` holds; counts them. */
+function abortWhile(server: FakeConnections, path: string, fail: (n: number) => boolean) {
+  const seen = { count: 0 };
+  const inner = server.fetch;
+  server.fetch = async (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    if (request.method === "GET" && new URL(request.url).pathname === path) {
+      seen.count += 1;
+      if (fail(seen.count)) throw new TypeError("Failed to fetch");
+    }
+    return inner(input);
+  };
+  return seen;
+}
+
+describe("a connection read hit by a one-off network abort (P24.48)", () => {
+  // OPS-08: a connection page showed 'Couldn't load' after one cancelled request
+  it("retries a network rejection, so the connection page renders", async () => {
+    const server = new FakeConnections();
+    const seen = abortWhile(server, "/api/connections/conn-ex", (n) => n === 1);
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(seen.count).toBe(2);
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+  });
+
+  it("a read the network rejects every time says the server did not answer", async () => {
+    const server = new FakeConnections();
+    abortWhile(server, "/api/connections/conn-ex", () => true);
+    renderPanel(server, "/connections/conn-ex");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load the connection");
+    expect(alert).toHaveTextContent("The MIA server did not answer.");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+    expect(alert.querySelector("time")).not.toBeNull();
   });
 });

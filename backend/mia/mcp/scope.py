@@ -189,6 +189,7 @@ class FixturePause:
 
     source = SOURCE
     action_type = "set_status"
+    params = frozenset({"status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         wanted = {"paused": "PAUSED", "active": "ACTIVE"}.get(str(params.get("status")))

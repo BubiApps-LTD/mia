@@ -49,7 +49,9 @@ and reaches no network. It answers the way the documented API does:
   /v1/adgroups/<id>`` (``status``, ``bidStrategy: {bidStrategyType: MANUAL_CPT, bid}``; another strategy
   type is HTTP 400), ``PUT /v1/keywords/<id>`` (``status``, ``bid``), the fields themselves merged into the
   object (a ``campaign`` wrapper, the legacy ``dailyBudgetAmount``, ``countriesOrRegions``,
-  ``defaultBidAmount`` and ``bidAmount`` or any other field is HTTP 400); ``POST /v1/keywords|negative-keywords/bulk-create`` (``data`` names ``campaignId`` and,
+  ``defaultBidAmount`` and ``bidAmount`` or any other field is HTTP 400); a campaign or ad group ``status``
+  write also sets the derived ``servingStatus`` and ``displayStatus`` the way the seeded records hold them
+  (``PAUSED`` gives ``NOT_RUNNING``/``PAUSED``, ``ENABLED`` gives ``RUNNING``/``RUNNING``, P24.89); ``POST /v1/keywords|negative-keywords/bulk-create`` (``data`` names ``campaignId`` and,
   for a keyword or an ad group's negative keyword, ``adGroupId``) and ``.../bulk-update`` (``data`` ``{id,
   status}``), ``{"items": [{"correlationId", "data"}]}``; the v5 nested paths (``/adgroups/<id>/keywords``)
   are HTTP 404 and a ``{"data": [...]}`` body HTTP 400; a created keyword's bid is ``bid``. A bulk create answers ``{"result": [{correlationId,
@@ -608,6 +610,10 @@ class FakeAppleAdsApi:
         if refused is not None:
             return _error(400, *refused)
         _merge(obj, body)
+        if kind in ("campaigns", "adgroups") and "status" in body:  # the derived statuses follow (P24.89)
+            paused = body["status"] == "PAUSED"
+            obj["servingStatus"] = "NOT_RUNNING" if paused else "RUNNING"
+            obj["displayStatus"] = "PAUSED" if paused else "RUNNING"
         return self._ok({"result": obj})
 
     def _update_refusal(

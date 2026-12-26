@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.store_sales
+title: Store sales report lines
 description: >-
   Store sales report lines exactly as the store reports them: App Store Connect SALES/SUMMARY daily files
   (C-04), one row per line of the newest file of each vendor day. Units and per-unit amounts are Apple's;

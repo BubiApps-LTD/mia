@@ -10,6 +10,7 @@ payload are refused; the agent's retry reports ``done`` (U-04, U-08, S-03, S-08,
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -24,12 +25,13 @@ from mia.manage.confirm import CONFIRMED_OPERATIONS, ConfirmedOperation, Confirm
 from mia.mcp.elicit import ConfirmStatus, need_human_confirm
 from mia.mcp.server import MiaMCPServer, apply_public_url
 from mia.mcp.tokens import MiaAccessToken, TokenStore
-from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
 from mia.state import SqliteRecordStore
 from mia.state.human_links import link_hash, sealed_record_id
 from mia.state.schema import human_links
 from mia.state.settings import set_public_url
 from mia.vault import Vault
+from tests._admin_setup import setup_code
 
 ORIGIN = "https://mia.example.test"
 PASSWORD = "a panel password for the confirm test"  # noqa: S105 - a test password
@@ -77,7 +79,12 @@ def test_an_irreversible_job_runs_only_after_the_page_confirm(runs: list[dict[st
 
     with TestClient(app, base_url=ORIGIN) as client:
         engine = app.state.state_engine
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()  # the human's browser starts signed out
         set_public_url(engine, ORIGIN)
         apply_public_url(app.state.mcp_server, ORIGIN)
@@ -148,6 +155,7 @@ def test_an_irreversible_job_runs_only_after_the_page_confirm(runs: list[dict[st
         assert form.headers["cache-control"] == "no-store"
         shown = form.json()
         assert shown["title"] == "Drop the test versions for good"
+        assert shown["requester"] == "ops agent"  # P24.07: the page names who asked
         assert shown["summary"] == "Drop the old versions of core.fact"
         assert shown["payload"] == {"table": "core.fact"}
         assert set(shown["untrusted"]) == {"summary", "payload"}
@@ -209,3 +217,32 @@ def test_an_irreversible_job_runs_only_after_the_page_confirm(runs: list[dict[st
         assert refused_change.status_code == 409
         assert runs == [{"table": "core.fact"}]
         assert call("core.other", state=other["requestState"])["structuredContent"]["outcome"] == "pending"
+
+        # P24.51 (ADR-0044 decision (d)): with two-factor on, the password alone runs nothing and keeps the
+        # link; the password and a current code run the job
+        secret = client.post("/api/auth/totp/setup", json={"password": PASSWORD}, headers=headers).json()[
+            "secret"
+        ]
+        step = int(datetime.now(UTC).timestamp()) // 30
+        enabled = client.post(
+            "/api/auth/totp/enable", json={"code": totp_code(secret, step)}, headers=headers
+        )
+        assert enabled.status_code == 204, enabled.text
+        two = call("core.two")
+        two_link = two["inputRequests"]["confirm"]["params"]["url"].rsplit("/", 1)[1]
+        two_digest = client.get(f"/api/confirm/{two_link}").json()["digest"]
+        one_factor = client.post(
+            f"/api/confirm/{two_link}", json={"digest": two_digest, "password": PASSWORD}, headers=headers
+        )
+        assert one_factor.status_code == 403
+        assert "password and your authenticator code" in one_factor.json()["detail"]
+        assert runs == [{"table": "core.fact"}]
+        assert client.get(f"/api/confirm/{two_link}").status_code == 200  # the link stays open
+        both = client.post(
+            f"/api/confirm/{two_link}",
+            json={"digest": two_digest, "password": PASSWORD, "totp_code": totp_code(secret, step + 1)},
+            headers=headers,
+        )
+        assert both.status_code == 200, both.text
+        assert both.json() == {"outcome": "done", "reason": None}
+        assert runs == [{"table": "core.fact"}, {"table": "core.two"}]

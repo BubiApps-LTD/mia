@@ -2,16 +2,17 @@
 
 """``mia doctor``: a shareable health report of one installation (docs/operations/upgrade-diagnostics.md).
 
-Checks disk, memory, clock sync, master key access, the state database, DuckDB integrity, source
-statuses, open ports and the bind address. The doctor only reads: it never creates the master key,
-never migrates ``state.sqlite`` and opens ``mia.duckdb`` read-only. Every stored credential is opened
-once so that the redactor knows it, and the whole report is redacted before it is returned (S-01, U-08);
-no credential value, key material or raw error text from a source is printed.
+Checks disk, memory, clock sync, master key access, the state database, DuckDB integrity, the local
+backups (P24.09), source statuses, open ports and the bind address. The doctor only reads: it never creates
+the master key, never migrates ``state.sqlite`` and opens ``mia.duckdb`` read-only. Every stored credential
+is opened once so that the redactor knows it, and the whole report is redacted before it is returned (S-01,
+U-08); no credential value, key material or raw error text from a source is printed.
 """
 
 import ctypes
 import ctypes.util
 import enum
+import ipaddress
 import json
 import os
 import shutil
@@ -21,13 +22,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from mia import __version__
+from mia.backup import BACKUPS_DIR, local_backups
 from mia.build import build_id
+from mia.connectors.ecb_fx import EcbFxConnector
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
 from mia.mcp.status import stream_health
+from mia.mcp.tokens import DEFAULT_LOCAL_ORIGIN, LocalUrlError, local_origin
 from mia.state import (
     STATE_FILE,
     MigrationError,
@@ -36,11 +40,23 @@ from mia.state import (
     current_revision,
 )
 from mia.state import head_revision as state_head_revision
-from mia.state.builtin import BUILTIN_ECB_FX
-from mia.state.schema import connection_streams, connections, jobs
+from mia.state.builtin import BUILTIN_ECB_FX, builtin_pulls_on, finished_ecb_pulls
+from mia.state.schema import connection_streams, connections
 from mia.state.settings import get_setting
 from mia.state.setup import MODE_KEY
-from mia.vault import REDACTOR, MasterKeyError, Redactor, VaultError, load_master_key, open_record
+from mia.vault import (
+    MASTER_KEY_ENV,
+    REDACTOR,
+    KeyLocations,
+    MasterKeyError,
+    MasterKeyUnreadable,
+    Redactor,
+    VaultError,
+    load_master_key,
+    open_record,
+    unreadable_key_line,
+)
+from mia.vault.master import DEFAULT_LOCATIONS
 from mia.warehouse import WarehouseState, inspect_warehouse
 
 MIN_FREE_BYTES: Final = 1 << 30  # below 1 GiB free in the data folder the lake writer may fail
@@ -69,13 +85,18 @@ class Report:
     checks: tuple[Check, ...]
     build: str = ""
     """The build identity (``mia.build.build_id``), P14.05."""
+    checked_at: str = ""
+    """When the checks ran, ISO UTC with ``Z`` (P24.40): the clock is read once per report."""
 
     @property
     def failed(self) -> bool:
         return any(c.status is Status.FAIL for c in self.checks)
 
     def text(self) -> str:
-        lines = [f"MIA doctor report (version {self.version}, build {self.build}); secrets redacted"]
+        lines = [
+            f"MIA doctor report (version {self.version}, build {self.build}, checked {self.checked_at});"
+            " secrets redacted"
+        ]
         lines += [f"[{c.status.value:>4}] {c.name}: {c.detail}" for c in self.checks]
         lines.append("result: " + ("FAIL" if self.failed else "OK"))
         return "\n".join(lines)
@@ -84,6 +105,7 @@ class Report:
         body = {
             "version": self.version,
             "build": self.build,
+            "checked_at": self.checked_at,
             "result": "fail" if self.failed else "ok",
             "checks": [{"name": c.name, "status": c.status.value, "detail": c.detail} for c in self.checks],
         }
@@ -202,14 +224,23 @@ def check_state(path: Path, engine: Engine | None) -> Check:
 
 
 def check_master_key(
-    key_path: Path, store: SqliteRecordStore | None, redactor: Redactor, environ: Mapping[str, str]
+    key_path: Path,
+    store: SqliteRecordStore | None,
+    redactor: Redactor,
+    environ: Mapping[str, str],
+    *,
+    locations: KeyLocations = DEFAULT_LOCATIONS,
 ) -> Check:
     try:
-        loaded = load_master_key(key_path, environ=environ, create=False)
+        loaded = load_master_key(key_path, environ=environ, create=False, locations=locations)
+    except MasterKeyUnreadable as exc:  # P24.78: the same line the start logs
+        line = unreadable_key_line(exc, locations.location_of(key_path))
+        return Check("master key", Status.FAIL, line)
     except MasterKeyError as exc:
         return Check("master key", Status.FAIL, str(exc))
-    where = str(loaded.path) if loaded.path is not None else "the MIA_MASTER_KEY environment variable"
-    detail = f"key {loaded.key.key_id} read from {where}"
+    # P21.01: the source (secret file, key volume, environment, key file), never key material.
+    where = str(loaded.path) if loaded.path is not None else f"({MASTER_KEY_ENV})"
+    detail = f"key {loaded.key.key_id} from the {loaded.location.value} {where}"
     if store is None:
         return Check("master key", Status.WARN, detail + "; stored credentials not checked")
     try:
@@ -247,6 +278,23 @@ def check_warehouse(folder: Path) -> Check:
     if found.state is WarehouseState.UNREADABLE:
         return Check("duckdb", Status.FAIL, f"{path} cannot be opened: {found.error}")
     return Check("duckdb", Status.OK, f"{path} opens read-only, {found.tables} tables")
+
+
+def check_backups(folder: Path) -> Check:
+    """The local backups (P24.09): the newest archive's time, size and name, and how many are kept. No backup
+    yet is information, not a failure: the daily backup runs at the first night of the service."""
+    found = local_backups(folder)
+    if not found:
+        return Check("backups", Status.INFO, "No backup yet")
+    newest = found[0]
+    info = newest.stat()
+    at = datetime.fromtimestamp(info.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    count = f"{len(found)} local backup{'s' if len(found) != 1 else ''}"
+    return Check(
+        "backups",
+        Status.OK,
+        f"last backup {at} ({_size(info.st_size)}), {newest.name}; {count} in {folder / BACKUPS_DIR}",
+    )
 
 
 def check_sources(engine: Engine | None, now: datetime | None = None) -> Check:
@@ -309,18 +357,12 @@ def check_reference_rates(engine: Engine | None) -> Check:
     if engine is None:
         return Check(name, Status.INFO, "not checked (state database unavailable)")
     try:
-        if get_setting(engine, MODE_KEY) == "demo":
-            return Check(name, Status.INFO, "demo install: the demo's synthetic rates, no built-in pull")
+        real_source = builtin_pulls_on(engine)
+        demo = get_setting(engine, MODE_KEY) == "demo"
+        done, last = finished_ecb_pulls(engine)
         with engine.connect() as conn:
             present = conn.execute(
                 select(connections.c.status).where(connections.c.connection_id == BUILTIN_ECB_FX)
-            ).scalar_one_or_none()
-            last = conn.execute(
-                select(func.max(jobs.c.finished_at)).where(
-                    jobs.c.source_id == BUILTIN_ECB_FX,
-                    jobs.c.status == "done",
-                    jobs.c.kind.in_(("pull", "backfill", "gap_fill")),
-                )
             ).scalar_one_or_none()
             held = (
                 conn.execute(
@@ -334,6 +376,34 @@ def check_reference_rates(engine: Engine | None) -> Check:
             )
     except SQLAlchemyError as exc:
         return Check(name, Status.FAIL, f"cannot read the built-in connection: {type(exc).__name__}")
+    if not real_source:
+        # P24.85: whether the pull is off comes from facts, not from the mode: it waits for the first real
+        # source. The mode only picks the words: the demo is named on a demo install alone.
+        host = ", ".join(sorted(EcbFxConnector().egress_domains))
+        if not demo:
+            text = (
+                "off until the first real source is connected: this install holds no real source yet, so MIA "
+                "calls no ECB host"
+            )
+            if done:
+                pulls, stay = ("pull", "stays") if done == 1 else ("pulls", "stay")
+                text += f"; {done} earlier {pulls} from {host} {stay} in the lake (last {last})"
+            return Check(name, Status.INFO, text)
+        if not done:
+            return Check(
+                name,
+                Status.INFO,
+                "off: this install holds no real source yet, so MIA calls no ECB host; "
+                "demo answers use the demo's sample rates",
+            )
+        return Check(
+            name,
+            Status.WARN,
+            f"{done} {'pull' if done == 1 else 'pulls'} from {host} finished before the demo was chosen "
+            f"(last {last}); {'its' if done == 1 else 'their'} rates "
+            "replace the demo's sample rates in core.fx_rates on overlapping days, so demo answers in EUR "
+            "may differ from the recordings",
+        )
     if present is None:
         return Check(name, Status.INFO, f"{BUILTIN_ECB_FX} is added when the app starts")
     if held:
@@ -381,25 +451,56 @@ def _address(hex_addr: str, width: int) -> str:
     return ":".join(joined[i : i + 2].hex() for i in range(0, 16, 2))
 
 
-def check_ports(proc: Path = Path("/proc")) -> Check:
+def _loopback(address: str) -> bool:
+    """127.0.0.0/8 and ::1; _address already turns a mapped ::ffff:127.x into its IPv4 form."""
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def _bind(address: str) -> str:
+    return f"[{address}]:{SERVICE_PORT}" if ":" in address else f"{address}:{SERVICE_PORT}"
+
+
+def check_ports(proc: Path = Path("/proc"), *, local: str = DEFAULT_LOCAL_ORIGIN) -> Check:
+    """What listens in the container, led by the panel's host-side address ``MIA_LOCAL_URL`` names (P24.40).
+
+    The doctor sees only this container's sockets, never the host's publish address, so it states the
+    configured panel address and the in-container bind without claiming a host exposure. OK when 8790 is
+    the only reachable listener; any other listener on 0.0.0.0, :: or the container's own address is a
+    WARN (P24.61) saying MIA opened none of them. Loopback listeners (127.0.0.0/8, ::1, ::ffff:127.x)
+    are left out (P24.81): no published port reaches them. That removes Docker's embedded DNS, which
+    listens on 127.0.0.11 at a random TCP port on every user-defined network.
+    """
     listening = _listening(proc)
     service = sorted(addr for addr, port in listening if port == SERVICE_PORT)
-    others = sorted({port for _addr, port in listening if port != SERVICE_PORT})
-    extra = f"; other listening ports: {', '.join(map(str, others))}" if others else ""
-    if not service:
-        return Check(
-            "ports",
-            Status.INFO,
-            f"nothing listens on {SERVICE_PORT} (the service is not running here){extra}",
+    others = sorted({port for addr, port in listening if port != SERVICE_PORT and not _loopback(addr)})
+    lead = f"panel address {local.removeprefix('http://')} (MIA_LOCAL_URL: loopback only on the host)"
+    if service:
+        binds = ", ".join(_bind(a) for a in service)
+        detail = (
+            f"{lead}; in the container the service listens on {binds}, as expected;"
+            " remote access only through the HTTPS public URL"
         )
-    exposed = [a for a in service if a not in {"127.0.0.1", "::1"}]
-    detail = f"{SERVICE_PORT} bound to {', '.join(service)}{extra}"
-    if exposed:
+    else:
+        idle = f"nothing listens on {SERVICE_PORT} in this container (the service is not running here)"
+        detail = f"{lead}; {idle}"
+    if others:
         detail += (
-            "; inside the container all addresses are expected, the host publish address decides"
-            " exposure (default 127.0.0.1:8790, remote access only over HTTPS)"
+            f"; other listening ports in this container: {', '.join(map(str, others))}."
+            f" MIA listens only on {SERVICE_PORT} and opened none of these; if you did not start them,"
+            " check what else runs in this container or whether it shares the host network"
         )
-    return Check("ports", Status.OK, detail)
+        return Check("ports", Status.WARN, detail)
+    return Check("ports", Status.OK if service else Status.INFO, detail)
+
+
+def _local(env: Mapping[str, str]) -> str:
+    try:
+        return local_origin(env)
+    except LocalUrlError as exc:  # create_app refuses to start with it; the doctor still reports
+        return str(exc)
 
 
 def run_doctor(
@@ -410,7 +511,9 @@ def run_doctor(
     redactor: Redactor = REDACTOR,
     clock_probe: Callable[[], bool | None] = kernel_clock_synced,
     proc: Path = Path("/proc"),
+    now: datetime | None = None,
 ) -> Report:
+    checked = (now or datetime.now(UTC)).astimezone(UTC)  # read the clock once (P24.40)
     env = os.environ if environ is None else environ
     path = folder / STATE_FILE
     # create_state_engine would create a missing file; the doctor only opens an existing one.
@@ -426,12 +529,13 @@ def run_doctor(
             check_master_key(key_path, store, redactor, env),
             state,
             check_warehouse(folder),
-            check_sources(usable),
+            check_backups(folder),
+            check_sources(usable, checked),
             check_reference_rates(usable),
-            check_ports(proc),
+            check_ports(proc, local=_local(env)),
         )
     finally:
         if engine is not None:
             engine.dispose()
     redacted = tuple(Check(c.name, c.status, redactor.redact(c.detail)) for c in checks)
-    return Report(__version__, redacted, build_id())
+    return Report(__version__, redacted, build_id(), checked.strftime("%Y-%m-%dT%H:%M:%SZ"))

@@ -33,6 +33,7 @@ from mia.state.projects import ProjectStore
 from mia.state.schema import human_links, mcp_calls
 from mia.state.settings import set_public_url
 from mia.vault import Vault
+from tests._admin_setup import setup_code
 from tests.scenarios._mcp_agent import AGENT, CLIENT_HEADER, HumanBrowser, McpAgent, PageScript, Recorder
 
 ORIGIN = "https://mia.example.test"
@@ -62,7 +63,11 @@ def test_oauth_source_sign_in_through_the_link() -> None:
     # --- first life: setup, the connection, the link and the start of the sign-in ------------------------
     with _mia(api) as (app, recorder, client):
         engine = app.state.state_engine
-        setup = client.post("/api/auth/setup", json={"password": PASSWORD}, headers={CLIENT_HEADER: "setup"})
+        setup = client.post(
+            "/api/auth/setup",
+            json={"password": PASSWORD, "code": setup_code(client)},
+            headers={CLIENT_HEADER: "setup"},
+        )
         assert setup.status_code == 201
         client.cookies.clear()  # the agent's client never holds a panel session
         set_public_url(engine, ORIGIN)
@@ -158,7 +163,12 @@ def test_a_second_sign_in_from_the_same_link_saves_nothing() -> None:
     api = FakeGoogleAdsApi(accounts=[docs_sample()])
     with _mia(api) as (app, _recorder, client):
         engine = app.state.state_engine
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()
         set_public_url(engine, ORIGIN)
         apply_public_url(app.state.mcp_server, ORIGIN)

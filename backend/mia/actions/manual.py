@@ -33,6 +33,20 @@ MANUAL: Final = "manual_required"
 APPLIED: Final = "applied"
 MOVED: Final = "moved meanwhile"
 MAX_DETAIL: Final = 500
+GUARDRAIL_PREFIX: Final = "guardrail: "
+"""How an audit detail of a guardrail refusal starts (P24.49): the engine writes it, the views classify it."""
+ENGINE_ACTOR: Final = "system"
+"""The audit actor of every event the engine writes itself (a guardrail refusal among them, P24.73)."""
+GUARDRAIL_STATUS: Final = "failed"
+"""The status a guardrail refusal moves the action to (P24.73): a ``rejected`` event is always a person's."""
+READ_BACK_CHECK: Final = "read_back"
+"""A kept read-back after a send, a reconciliation or a manual verification (the default ``check``)."""
+STALENESS_CHECK: Final = "staleness"
+"""A kept live read that found a touched field changed on the platform before anything was sent (P24.49)."""
+APPLIED_FIELD: Final = "applied"
+NOT_APPLIED_FIELD: Final = "not_applied"
+NOT_CONFIRMED_FIELD: Final = "not_confirmed"
+UNCHANGED_FIELD: Final = "unchanged"
 
 ManualLink = Callable[[str, str, str, str], Awaitable[str | None]]
 """(connection_id, source, entity, campaign_id) → the entity's page in the platform UI (P9.10)."""
@@ -65,6 +79,50 @@ def changed_held(action: ActionRecord, live: Mapping[str, Any]) -> tuple[list[st
     budget of the same amount), so the read-back does not confirm them on the entity MIA wrote to."""
     matching, differing = compare(action.after, live)
     return [f for f in matching if action.before.get(f) != action.after[f]], differing
+
+
+def kept_read_back(action: ActionRecord, live: LiveEntity) -> dict[str, Any]:
+    """What the event of a read-back keeps (P24.28): the read time and, for every field of ``after``, the
+    value sent, the source-reported live value and whether it holds (the same equality as :func:`compare`).
+    Platform data as read; nothing is derived (U-01)."""
+    fields = sorted(action.after)
+    now = plain({f: live.fields.get(f) for f in fields})
+    expected = plain(dict(action.after))
+    return {
+        "read_at": iso(live.read_at),
+        "fields": [
+            {"field": f, "expected": expected[f], "live": now[f], "held": now[f] == expected[f]}
+            for f in fields
+        ],
+    }
+
+
+def field_outcomes(action: ActionRecord, read_back: Mapping[str, Any]) -> dict[str, str]:
+    """Per field of a kept read-back (:func:`kept_read_back`), the engine's verdict (P24.49).
+
+    ``applied``: a changed field that holds its proposed value; ``unchanged``: a field kept in ``after``
+    with the value it had before (a routing dependency) that still holds; ``not_applied``: a field whose
+    live value is not the expected one; ``not_confirmed``: a changed field that holds while a dependency
+    moved, so the value was read through another resource or strategy and is not confirmed on the entity
+    MIA wrote to (the rule of :func:`changed_held`). Nothing was sent for a ``staleness`` read, so a field
+    there is ``not_applied`` when it changed on the platform and ``unchanged`` when it still holds the
+    value read at proposal time (P24.74). Equality verdicts on source values only (U-01)."""
+    fields = [f for f in read_back.get("fields") or [] if isinstance(f, Mapping) and "field" in f]
+    if read_back.get("check", READ_BACK_CHECK) != READ_BACK_CHECK:
+        return {str(f["field"]): UNCHANGED_FIELD if f.get("held") else NOT_APPLIED_FIELD for f in fields}
+    out: dict[str, str] = {}
+    moved = False
+    for f in fields:
+        name = str(f["field"])
+        changed = name not in action.after or action.before.get(name) != action.after[name]
+        if not f.get("held"):
+            out[name] = NOT_APPLIED_FIELD
+            moved = moved or not changed
+        else:
+            out[name] = APPLIED_FIELD if changed else UNCHANGED_FIELD
+    if moved:
+        out = {k: NOT_CONFIRMED_FIELD if v == APPLIED_FIELD else v for k, v in out.items()}
+    return out
 
 
 def short(text: str) -> str:
@@ -168,6 +226,7 @@ class ManualSteps:
             )
             matching, differing = changed_held(action, live.fields)
             when = iso(live.read_at)
+            kept = kept_read_back(action, live)
             if moved:
                 note = "not verified: the entity moved to another campaign"
             elif not differing:
@@ -175,7 +234,7 @@ class ManualSteps:
                     f"applied manually in the platform UI; read-back at {when} matches every changed field"
                 )
                 return await anyio.to_thread.run_sync(
-                    partial(self._settle, self.close, action_id, APPLIED, actor, detail)
+                    partial(self._settle, self.close, action_id, APPLIED, actor, detail, read_back=kept)
                 )
             elif matching:
                 note = (
@@ -184,13 +243,22 @@ class ManualSteps:
                 )
             else:
                 note = f"not verified: read-back at {when} shows no change yet ({', '.join(differing)})"
+            return await anyio.to_thread.run_sync(
+                partial(self._settle, self.note, action_id, actor, note, read_back=kept)
+            )
         return await anyio.to_thread.run_sync(partial(self._settle, self.note, action_id, actor, note))
 
-    def _settle(self, write: Callable[..., Outcome], action_id: str, *args: str) -> Outcome:
+    def _settle(
+        self,
+        write: Callable[..., Outcome],
+        action_id: str,
+        *args: str,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> Outcome:
         """Run a verification's closing or note; when another verification applied the step after this one
         found it open (an overlapping retry, P17 review round 2), return that stored result, the same one a
         later retry returns, instead of ``moved meanwhile``."""
-        outcome = write(action_id, *args)
+        outcome = write(action_id, *args, read_back=read_back)
         if outcome.status != APPLIED or outcome.detail != MOVED:
             return outcome
         return self.verified(action_id) or outcome
@@ -200,7 +268,15 @@ class ManualSteps:
         self.open_step(action_id)
         return self.close(action_id, "cancelled", actor, detail)
 
-    def close(self, action_id: str, new: str, actor: str, detail: str) -> Outcome:
+    def close(
+        self,
+        action_id: str,
+        new: str,
+        actor: str,
+        detail: str,
+        *,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> Outcome:
         """Move an open manual step to ``new``; ``moved meanwhile`` if it is no longer open.
 
         The read of the step and its move are one ``BEGIN IMMEDIATE`` transaction
@@ -211,10 +287,20 @@ class ManualSteps:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
                 return Outcome(action_id, current.status if current else "unknown", MOVED)
-            store.move(conn, action_id, new, actor=actor, now=self._clock(), detail=short(detail))
+            store.move(
+                conn,
+                action_id,
+                new,
+                actor=actor,
+                now=self._clock(),
+                detail=short(detail),
+                read_back=read_back,
+            )
         return Outcome(action_id, new, detail)
 
-    def note(self, action_id: str, actor: str, detail: str) -> Outcome:
+    def note(
+        self, action_id: str, actor: str, detail: str, *, read_back: Mapping[str, Any] | None = None
+    ) -> Outcome:
         """Audit a read-back that did not verify the step; the step stays open (one immediate transaction,
         as ``close``)."""
         store = self._store()
@@ -222,5 +308,7 @@ class ManualSteps:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
                 return Outcome(action_id, current.status if current else "unknown", MOVED)
-            store.note(conn, action_id, actor=actor, now=self._clock(), detail=short(detail))
+            store.note(
+                conn, action_id, actor=actor, now=self._clock(), detail=short(detail), read_back=read_back
+            )
         return Outcome(action_id, MANUAL, detail)

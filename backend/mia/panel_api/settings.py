@@ -6,7 +6,12 @@
   rotate it), the update check and "about", in one read.
 - ``PUT /api/settings/public-url``: set (``https://`` only, S-09) or clear the public URL; the MCP
   Host/Origin allowlist follows at once (``apply_public_url``).
+- ``GET /api/settings/backups`` (``getBackups``, P24 review r1): the backups part with the newest backup job,
+  ``backups_list``'s read, so the page follows Back up now to its end; ``?job=<id>`` (P24.47) reads the job
+  Back up now answered, not a newer one another caller queued.
 - ``PUT /api/settings/backups``: how many daily local backups are kept.
+- ``POST /api/settings/backups/run`` (``runBackup``, P24.39): Back up now, the job ``backup_create`` queues
+  (``mia.manage.ops.BackupJobs``, shared with MCP): one local backup per generation, in this process.
 - ``PUT /api/settings/retention``: deep mode event retention (months) and lake compaction.
 - ``PUT /api/settings/update-check``: the opt-in update check (off by default, U-05).
 - ``GET /api/settings/logs``: the newest log records of the process, redacted (S-01).
@@ -25,13 +30,16 @@ import logging
 from pathlib import Path
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.manage.audit import LogLevel, LogList, log_list
+from mia.manage.ops import BackupJobs, BackupRequest, BackupsState, backup_list
 from mia.manage.settings import (
     MAX_DEEP_MODE_MONTHS,
+    BackupSchedule,
     BackupSettings,
     PublicUrlSettings,
     RetentionSettings,
@@ -105,6 +113,13 @@ def _data_dir(request: Request) -> Path:
     return folder
 
 
+def _schedule(request: Request) -> BackupSchedule:
+    schedule = getattr(request.app.state, "backup_schedule", None)
+    if schedule not in ("daily", "off"):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
+    return schedule  # type: ignore[no-any-return]
+
+
 def _state(request: Request) -> SettingsState:
     engine = _engine(request)
     folder = _data_dir(request)
@@ -112,7 +127,9 @@ def _state(request: Request) -> SettingsState:
     loaded = getattr(request.app.state, "master_key", None)
     if not isinstance(auth, PanelAuth) or not isinstance(loaded, LoadedMasterKey):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
-    return settings_state(engine, folder, totp_enabled=auth.totp_enabled(), loaded=loaded)
+    return settings_state(
+        engine, folder, totp_enabled=auth.totp_enabled(), loaded=loaded, backup_schedule=_schedule(request)
+    )
 
 
 # --- routes ----------------------------------------------------------------------------------------------
@@ -142,13 +159,49 @@ async def put_public_url(body: PublicUrlUpdate, request: Request) -> PublicUrlSe
     return public_url_settings(engine)
 
 
+def _backup_jobs(request: Request) -> BackupJobs:
+    jobs = getattr(request.app.state, "backup_jobs", None)
+    if not isinstance(jobs, BackupJobs):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
+    return jobs
+
+
+@router.get("/backups", operation_id="getBackups")
+async def get_backups(
+    request: Request,
+    job: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+) -> BackupsState:
+    """The local backups, the current generation and the newest backup job (``backups_list``'s read): the
+    page reads it until a Back up now job is done or failed. ``job`` (P24.47) reads the job with that ID,
+    the one the page's Back up now answered, so another caller's newer job does not replace it; null when
+    this service does not know the ID."""
+    jobs = _backup_jobs(request)
+    return backup_list(_engine(request), _data_dir(request), jobs, schedule=_schedule(request), job_id=job)
+
+
 @router.put("/backups", operation_id="setBackupSettings")
 async def put_backups(body: BackupUpdate, request: Request) -> BackupSettings:
     """How many daily local backups ``<data dir>/backups`` keeps."""
     engine = _engine(request)
     folder = _data_dir(request)
     set_backup_keep(engine, body.keep)
-    return backup_settings(engine, folder)
+    return backup_settings(engine, folder, schedule=_schedule(request))
+
+
+PANEL_REQUESTER = "panel"
+"""``requested_by`` of a backup the human started with Back up now."""
+
+
+@router.post("/backups/run", operation_id="runBackup")
+async def run_backup(request: Request) -> BackupRequest:
+    """Back up now: queue a local backup of the current generation in this process, unless one is queued,
+    running or already holds it (the job of ``backup_create``)."""
+    engine = _engine(request)
+    folder = _data_dir(request)
+    jobs = _backup_jobs(request)
+    asked = await anyio.to_thread.run_sync(jobs.request, engine, folder, PANEL_REQUESTER)
+    log.info("backup now: %s", "queued" if asked.queued else "nothing queued")
+    return asked
 
 
 @router.put("/retention", operation_id="setRetentionSettings")

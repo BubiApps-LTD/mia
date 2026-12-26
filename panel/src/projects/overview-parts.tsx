@@ -12,7 +12,7 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { AppInfo } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +24,8 @@ import {
   type AttentionItem,
   type ChecklistItem,
   type FixTarget,
+  type OverviewTile,
+  type ReadyItem,
   type ProjectSource,
   type ProjectStatus,
   type StatusKind,
@@ -34,14 +36,14 @@ import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
 
 const LINK_CLASS =
-  "text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "text-sm font-medium text-primary underline underline-offset-4 hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 /** A fix action: one link to the page where the problem is solved. */
 export function FixLink({ target, children }: { target: FixTarget; children: ReactNode }) {
   switch (target.to) {
-    case "/":
+    case "/projects":
       return (
-        <Link to="/" hash={target.hash} className={LINK_CLASS}>
+        <Link to="/projects" hash={target.hash} className={LINK_CLASS}>
           {children}
         </Link>
       );
@@ -67,6 +69,8 @@ export function FixLink({ target, children }: { target: FixTarget; children: Rea
       );
     case "/projects/$projectId/apps":
     case "/projects/$projectId/sources":
+    case "/projects/$projectId/repos":
+    case "/projects/$projectId/memory":
       return (
         <Link to={target.to} params={{ projectId: target.projectId }} className={LINK_CLASS}>
           {children}
@@ -164,15 +168,26 @@ export function SetupChecklist({ items }: { items: readonly ChecklistItem[] }) {
       </div>
       <ul className="space-y-2" aria-label="Setup steps">
         {items.map((item) => (
-          <li key={item.id} className="flex flex-wrap items-center gap-2" data-step={item.id}>
+          <li key={item.id} className="flex items-start gap-2" data-step={item.id}>
+            {/* P24.36: the icon stays beside the text; the text and its fix link wrap together */}
             {item.done ? (
-              <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+              <CircleCheckIcon className="mt-1 size-4 shrink-0 text-success" aria-hidden="true" />
             ) : (
-              <CircleIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+              <CircleIcon
+                className="mt-1 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
             )}
-            <span className={item.done ? "text-muted-foreground" : undefined}>{item.label}</span>
-            <span className="sr-only">{item.done ? "(done)" : "(to do)"}</span>
-            {item.done ? null : <FixLink target={item.action.target}>{item.action.label}</FixLink>}
+            <span className="min-w-0 flex-1">
+              <span className={item.done ? "text-muted-foreground" : undefined}>{item.label}</span>
+              <span className="sr-only">{item.done ? "(done)" : "(to do)"}</span>
+              {item.done ? null : (
+                <>
+                  {" "}
+                  <FixLink target={item.action.target}>{item.action.label}</FixLink>
+                </>
+              )}
+            </span>
           </li>
         ))}
       </ul>
@@ -199,22 +214,47 @@ function WaitingSyncs({ waiting }: { waiting: readonly WaitingSync[] }) {
   );
 }
 
+/** "Not checked: approvals did not load." (P24.34): the reads a calm line could not include. */
+function notCheckedText(unchecked: readonly string[]): string {
+  const names =
+    unchecked.length <= 1
+      ? unchecked.join("")
+      : `${unchecked.slice(0, -1).join(", ")} and ${unchecked[unchecked.length - 1] ?? ""}`;
+  return `Not checked: ${names} did not load.`;
+}
+
+function NotChecked({ unchecked }: { unchecked: readonly string[] }) {
+  return (
+    <p className="flex items-center gap-1.5 text-sm text-muted-foreground" data-attention="unknown">
+      <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
+      {notCheckedText(unchecked)}
+    </p>
+  );
+}
+
 /**
  * "Needs your attention": one row per problem with exactly one fix action; a calm line when empty.
  * First syncs still ahead are listed above the calm line, which then says "Nothing else…".
+ * P24.34: the calm line waits for every read it sums up: none while one is `pending`, and a
+ * "Not checked" line naming each read in `unchecked` (one that failed) instead of it.
  */
 export function AttentionList({
   items,
   waiting = [],
+  unchecked = [],
+  pending = false,
 }: {
   items: readonly AttentionItem[];
   waiting?: readonly WaitingSync[];
+  unchecked?: readonly string[];
+  pending?: boolean;
 }) {
   // V-40: with nothing to fix the section collapses to one line, without a heading of its own
   if (items.length === 0) {
-    return (
-      <div className="space-y-2">
-        {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+    const calm =
+      unchecked.length > 0 ? (
+        <NotChecked unchecked={unchecked} />
+      ) : pending ? null : (
         <p
           className="flex items-center gap-1.5 text-sm text-muted-foreground"
           data-attention="none"
@@ -224,6 +264,12 @@ export function AttentionList({
             ? "All good: nothing needs your attention."
             : "Nothing else needs your attention."}
         </p>
+      );
+    if (waiting.length === 0 && calm === null) return null;
+    return (
+      <div className="space-y-2">
+        {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+        {calm}
       </div>
     );
   }
@@ -247,6 +293,118 @@ export function AttentionList({
         ))}
       </ul>
       {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+      {unchecked.length === 0 ? null : <NotChecked unchecked={unchecked} />}
+    </section>
+  );
+}
+
+const TILE_CLASS =
+  "flex h-full flex-col gap-1 rounded-xl border border-border bg-card p-4 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+function TileLink({ target, children }: { target: FixTarget; children: ReactNode }) {
+  if (target.to === "/actions") {
+    return (
+      <Link to="/actions" className={TILE_CLASS}>
+        {children}
+      </Link>
+    );
+  }
+  if ("projectId" in target) {
+    return (
+      <Link to={target.to} params={{ projectId: target.projectId }} className={TILE_CLASS}>
+        {children}
+      </Link>
+    );
+  }
+  return null;
+}
+
+/** P24.05 (mockup 03, X-04): sources, code, memory and approvals at a glance; counts of state only. */
+export function OverviewTiles({ tiles }: { tiles: readonly OverviewTile[] }) {
+  return (
+    <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Project at a glance">
+      {tiles.map((tile) => (
+        <li key={tile.key} data-tile={tile.key}>
+          <TileLink target={tile.target}>
+            <span className="text-sm font-semibold">{tile.title}</span>
+            <span>{tile.value ?? "…"}</span>
+            {tile.detail === null ? null : (
+              <span className="text-sm text-muted-foreground">{tile.detail}</span>
+            )}
+          </TileLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** P24.05: "Ready for your agent", every step with its state; an open one has its one fix. */
+export function ReadyList({ items }: { items: readonly ReadyItem[] }) {
+  const done = items.filter((item) => item.done).length;
+  return (
+    <section aria-labelledby="overview-ready" className="space-y-2">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h2 id="overview-ready" className="text-lg font-semibold">
+          Ready for your agent
+        </h2>
+        <p className="text-sm text-muted-foreground">{`${String(done)} of ${String(items.length)} ready`}</p>
+      </div>
+      <ul className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Ready steps">
+        {items.map((item) => (
+          <li key={item.id} className="flex items-center gap-2 text-sm" data-ready={item.id}>
+            {item.done ? (
+              <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+            ) : (
+              <CircleIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+            )}
+            <span className={item.done ? "text-muted-foreground" : undefined}>{item.label}</span>
+            <span className="sr-only">{item.done ? "(done)" : "(to do)"}</span>
+            {item.done ? null : <FixLink target={item.action.target}>{item.action.label}</FixLink>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CopyQuestion({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2 text-sm">
+      <span className="flex-1">{text}</span>
+      <button
+        type="button"
+        className="rounded-md border-2 border-border px-2 py-0.5 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        onClick={() => {
+          void navigator.clipboard.writeText(text).then(() => {
+            setCopied(true);
+          });
+        }}
+      >
+        Copy
+      </button>
+      <span role="status" className="sr-only">
+        {copied ? "Copied" : ""}
+      </span>
+    </li>
+  );
+}
+
+/** P24.05 (owner decision P5): questions to paste into the agent; copy only, MIA answers nothing here. */
+export function AskYourAgent({ questions }: { questions: readonly string[] }) {
+  return (
+    <section aria-labelledby="overview-ask" className="space-y-2">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h2 id="overview-ask" className="text-lg font-semibold">
+          Ask your agent
+        </h2>
+        <p className="text-sm text-muted-foreground">Copy only: MIA does not answer.</p>
+      </div>
+      <ul className="space-y-2">
+        {questions.map((q) => (
+          <CopyQuestion key={q} text={q} />
+        ))}
+      </ul>
     </section>
   );
 }

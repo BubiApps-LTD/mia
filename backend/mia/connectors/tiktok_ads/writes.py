@@ -129,6 +129,7 @@ def _daily(live: Mapping[str, Any]) -> Any:
 class SetStatus:
     source = SOURCE
     action_type = "set_status"
+    params = frozenset({"status"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("campaign", "adgroup", "ad"))
@@ -164,6 +165,7 @@ class SetStatus:
 class SetDailyBudget:
     source = SOURCE
     action_type = "set_daily_budget"
+    params = frozenset({"amount", "currency"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("campaign", "adgroup"))
@@ -206,6 +208,7 @@ class SetDailyBudget:
 class SetBidTarget:
     source = SOURCE
     action_type = "set_bid_target"
+    params = frozenset({"field", "value"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("adgroup",))
@@ -241,6 +244,7 @@ class SetBidTarget:
 class TargetingCountries:
     source = SOURCE
     action_type = "targeting_countries"
+    params = frozenset({"add", "remove"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         _only(kind, self.action_type, ("adgroup",))

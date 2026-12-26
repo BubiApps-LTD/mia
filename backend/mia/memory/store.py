@@ -26,7 +26,7 @@ import builtins
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -102,11 +102,26 @@ class MemoryConflictError(MemoryStoreError):
 
     code = "memory_conflict"
 
-    def __init__(self, slug: str, base_revision: int | None, current_revision: int, author: str) -> None:
-        super().__init__(
-            f"memory_conflict: note {slug!r} is at revision {current_revision} (by {author}), not at revision"
-            f" {base_revision}; read it again and write on top of revision {current_revision}"
-        )
+    def __init__(
+        self,
+        slug: str,
+        base_revision: int | None,
+        current_revision: int,
+        author: str,
+        *,
+        replaced: bool = False,
+    ) -> None:
+        if replaced:
+            message = (
+                f"memory_conflict: note {slug!r} is another note than the one read (it was deleted and"
+                f" created again, now at revision {current_revision} by {author}); read it again"
+            )
+        else:
+            message = (
+                f"memory_conflict: note {slug!r} is at revision {current_revision} (by {author}), not at"
+                f" revision {base_revision}; read it again and write on top of revision {current_revision}"
+            )
+        super().__init__(message)
         self.current_revision = current_revision
         self.author = author
 
@@ -207,6 +222,31 @@ class Proposal:
     sources: tuple[str, ...]
     created_at: str
     proposal_status: str
+    verified_at: str | None = None
+    review_by: str | None = None
+    as_of: str | None = None
+    supersedes: str | None = None
+    decided_at: str | None = None
+    decided_by: str | None = None
+    decision_note: str | None = None
+    decision_code: str | None = None  # a rejection's code (P24 review r1); NULL otherwise
+    distinct_from: tuple[str, ...] = ()  # a held create's near-duplicate exception (P19 review r1)
+    rotated: tuple[str, ...] = ()  # the runlog entries a held append rotated out (P19 review r2)
+
+    @property
+    def content(self) -> NoteContent:
+        """The note as the held write would leave it."""
+        return NoteContent(
+            kind=self.kind,
+            title=self.title,
+            summary=self.summary,
+            body=self.body,
+            verified_at=self.verified_at,
+            review_by=self.review_by,
+            as_of=self.as_of,
+            supersedes=self.supersedes,
+            links=self.links,
+        )
 
 
 def _cut_utf8(value: str, limit: int) -> str:
@@ -262,11 +302,13 @@ def _revision(row: RowMapping) -> Revision:
 
 
 def _proposal(row: RowMapping) -> Proposal:
-    skip = {"links", "sources"}
+    skip = {"links", "sources", "distinct_from", "rotated"}
     return Proposal(
         **{k: row[k] for k in Proposal.__dataclass_fields__ if k not in skip},
         links=tuple(json.loads(row["links"])),
         sources=tuple(json.loads(row["sources"])),
+        distinct_from=tuple(json.loads(row["distinct_from"] or "[]")),
+        rotated=tuple(json.loads(row["rotated"] or "[]")),
     )
 
 
@@ -291,6 +333,14 @@ class MemoryStore:
             query = query.where(memory_notes.c.status == "active")
         with self._engine.connect() as conn:
             return [_note(r) for r in conn.execute(query.order_by(memory_notes.c.slug)).mappings()]
+
+    def checked(
+        self, project_id: str, slug: str, base_revision: int | None, base_created_at: str | None = None
+    ) -> Note:
+        """``memory_conflict`` read ahead of a write's content checks (P19.30): a stale card is told it is
+        stale before it is told its old text links a note that is gone. The write transaction checks again."""
+        with self._engine.connect() as conn:
+            return self._checked(conn, project_id, slug, base_revision, base_created_at)
 
     @staticmethod
     def notes_in(conn: Connection, project_id: str) -> builtins.list[Note]:
@@ -338,6 +388,23 @@ class MemoryStore:
         )
         with self._engine.connect() as conn:
             return [_proposal(r) for r in conn.execute(query).mappings()]
+
+    def proposal_in(self, conn: Connection, project_id: str, proposal_id: str) -> Proposal:
+        """One held write of the project, any status; another project's is not found (U-09)."""
+        row = (
+            conn.execute(
+                select(memory_proposals).where(
+                    memory_proposals.c.project_id == project_id, memory_proposals.c.proposal_id == proposal_id
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise MemoryNotFoundError(
+                f"memory_not_found: no held write {proposal_id!r} in project {project_id}"
+            )
+        return _proposal(row)
 
     # --- writes --------------------------------------------------------------------------------------------
 
@@ -457,15 +524,26 @@ class MemoryStore:
         now: datetime,
         reverted_from: int | None = None,
         status: str = "active",
+        distinct_from: Collection[str] = (),
+        rotated: Collection[str] = (),
     ) -> Proposal:
         """Store a held write on ``conn`` (inside an open write transaction); ``status`` is the note's status
-        as the write would leave it."""
+        as the write would leave it, ``distinct_from`` a held create's near-duplicate exception (only the
+        slugs of the project's notes are kept: anything else the agent passed is never stored), ``rotated``
+        the runlog entries a held append rotated out."""
         author = _meta_values(meta, now)
         note_id = conn.execute(
             select(memory_notes.c.note_id).where(
                 memory_notes.c.project_id == project_id, memory_notes.c.slug == slug
             )
         ).scalar()
+        if distinct_from:
+            slugs = set(
+                conn.execute(
+                    select(memory_notes.c.slug).where(memory_notes.c.project_id == project_id)
+                ).scalars()
+            )
+            distinct_from = [s for s in dict.fromkeys(distinct_from) if s in slugs]
         proposal_id = f"mem-{uuid.uuid4().hex}"
         conn.execute(
             insert(memory_proposals).values(
@@ -477,6 +555,8 @@ class MemoryStore:
                 action=action,
                 reverted_from=reverted_from,
                 proposal_status="pending",
+                distinct_from=json.dumps(list(distinct_from)) if distinct_from else None,
+                rotated=json.dumps(list(rotated)) if rotated else None,
                 **_content_values(content, status),
                 **author,
             )
@@ -570,9 +650,11 @@ class MemoryStore:
         meta: WriteMeta,
         now: datetime,
         guard: Guard | None = None,
+        base_created_at: str | None = None,
     ) -> Note:
-        """``update`` on ``conn`` (inside an open write transaction)."""
-        note = self._checked(conn, project_id, slug, base_revision)
+        """``update`` on ``conn`` (inside an open write transaction). ``base_created_at``, when given, is the
+        ``created_at`` of the note the writer read: another note under the slug is ``memory_conflict``."""
+        note = self._checked(conn, project_id, slug, base_revision, base_created_at)
         values = _content_values(content, note.status)
         return self._write(conn, note, "update", values, meta, now, guard=guard)
 
@@ -615,10 +697,12 @@ class MemoryStore:
         meta: WriteMeta,
         now: datetime,
         guard: Guard | None = None,
+        base_created_at: str | None = None,
     ) -> Note:
-        """``archive`` or ``restore`` (``action``) on ``conn`` (inside an open write transaction)."""
+        """``archive`` or ``restore`` (``action``) on ``conn`` (inside an open write transaction);
+        ``base_created_at`` as in ``update_in``."""
         status = {"archive": "archived", "restore": "active"}[action]
-        note = self._checked(conn, project_id, slug, base_revision)
+        note = self._checked(conn, project_id, slug, base_revision, base_created_at)
         if note.status == status:
             raise MemoryStateError(f"memory_state: note {slug!r} is already {status}")
         values = {k: getattr(note, k) for k in _SNAPSHOT}
@@ -666,6 +750,44 @@ class MemoryStore:
         )
         return note
 
+    def confirm_in(self, conn: Connection, note: Note) -> Note:
+        """Record that a person confirmed ``note``'s current revision (P19.04). The text does not change, so
+        no revision is written; ``confirmed_revision`` is the note row's own field."""
+        conn.execute(
+            update(memory_notes)
+            .where(memory_notes.c.note_id == note.note_id)
+            .values(confirmed_revision=note.current_revision)
+        )
+        return self._current(conn, note.project_id, note.slug)
+
+    def decide_in(
+        self,
+        conn: Connection,
+        proposal: Proposal,
+        status: str,
+        *,
+        decided_by: str | None,
+        now: datetime,
+        note: str | None,
+        code: str | None = None,
+    ) -> Proposal:
+        """Close a pending held write as ``approved`` or ``rejected`` (the owner's decision, P19.04); a
+        rejection may carry its code (P24 review r1)."""
+        if status not in ("approved", "rejected"):
+            raise MemoryStoreError(f"unknown decision {status!r}")
+        conn.execute(
+            update(memory_proposals)
+            .where(memory_proposals.c.proposal_id == proposal.proposal_id)
+            .values(
+                proposal_status=status,
+                decided_at=now.isoformat(),
+                decided_by=decided_by,
+                decision_note=note,
+                decision_code=code if status == "rejected" else None,
+            )
+        )
+        return self.proposal_in(conn, proposal.project_id, proposal.proposal_id)
+
     def checked_in(self, conn: Connection, project_id: str, slug: str, base_revision: int | None) -> Note:
         """The note as read on ``conn``; ``memory_conflict`` when it is not at ``base_revision``."""
         return self._checked(conn, project_id, slug, base_revision)
@@ -701,9 +823,19 @@ class MemoryStore:
             raise MemoryNotFoundError(f"memory_not_found: no note {slug!r} in project {project_id}")
         return _note(row)
 
-    def _checked(self, conn: Connection, project_id: str, slug: str, base_revision: int | None) -> Note:
+    def _checked(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        base_revision: int | None,
+        base_created_at: str | None = None,
+    ) -> Note:
+        """The note at ``base_revision``; with ``base_created_at`` also the very note created then: a note
+        deleted and created again under the slug starts at revision 1 too (P19 review r1)."""
         note = self._current(conn, project_id, slug)
-        if note.current_revision != base_revision:
+        replaced = base_created_at is not None and note.created_at != base_created_at
+        if replaced or note.current_revision != base_revision:
             last = conn.execute(
                 select(memory_revisions.c.author_kind, memory_revisions.c.client_name).where(
                     memory_revisions.c.note_id == note.note_id,
@@ -711,7 +843,7 @@ class MemoryStore:
                 )
             ).one()
             author = f"{last.author_kind} ({last.client_name})" if last.client_name else last.author_kind
-            raise MemoryConflictError(slug, base_revision, note.current_revision, author)
+            raise MemoryConflictError(slug, base_revision, note.current_revision, author, replaced=replaced)
         return note
 
     def _write(

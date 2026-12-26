@@ -13,17 +13,41 @@ import {
   type SettingsState,
 } from "@/api/client";
 import { copyKeyCommand, KEY_LOSS_LINE } from "@/lib/key-loss";
+import { describeUserAgent } from "@/lib/user-agent";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
 const HOSTILE = "<img src=x onerror=alert(1)>";
+const HOSTILE_AGENT =
+  "Navigateur/9 (Linux; 日本語 Ελληνικά) <img src=x onerror=alert(1)>\u202egpj.exe";
 
 /** An in-memory stand-in for the P2.09 Settings API and the auth routes it uses. */
 class FakeSettings {
   requests: { method: string; path: string; body: unknown; csrf: string | null }[] = [];
   totp = false;
+  backupRun: { status: number } & Record<string, unknown> = {
+    status: 200,
+    queued: true,
+    generation: 4,
+    job: {
+      id: "job-panel",
+      status: "queued",
+      generation: 4,
+      requested_by: "panel",
+      queued_at: "2026-10-31T09:00:00Z",
+    },
+    note: "queued in MIA's writer process; backups_list shows its progress",
+  };
+  /** P24 review r1: the job each GET /api/settings/backups answers, in order (the last one repeats). */
+  jobReads: (Record<string, unknown> & { status: string; file?: string })[] = [];
+  /** P24.47: the states GET /api/settings/backups?job=<id> answers per job id, in order (the last repeats). */
+  jobsById: Record<string, (Record<string, unknown> & { status: string })[]> = {};
   state: SettingsState = {
-    public_url: { public_url: null, mcp_endpoint: "http://127.0.0.1:8790/mcp" },
+    public_url: {
+      public_url: null,
+      mcp_endpoint: "http://127.0.0.1:8790/mcp",
+      local_url: "http://127.0.0.1:8790",
+    },
     backups: {
       keep: 7,
       max_keep: 90,
@@ -31,6 +55,8 @@ class FakeSettings {
       files: [
         { name: "mia-2026-10-30.tar", size_bytes: 2048, modified_at: "2026-10-30T03:00:00Z" },
       ],
+      schedule: "daily",
+      next_after: "2026-10-31T03:00:00Z",
     },
     retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
     security: {
@@ -58,6 +84,7 @@ class FakeSettings {
       open_file_limit: 65536,
       open_file_warning: null,
     },
+    outbound: [],
   };
   sessions: SessionInfo[] = [
     {
@@ -81,12 +108,17 @@ class FakeSettings {
   ];
 
   denyExtra: string[] = [];
+  /** The setup state's key copy (P24.38): MIA made the key and no copy is confirmed by default. */
+  keyCopy: { generated: boolean; downloaded_at: string | null } = {
+    generated: true,
+    downloaded_at: null,
+  };
 
   logs(level: string): LogList {
     const all = [
       {
         seq: 2,
-        time: "2026-10-31T09:01:00.000000Z",
+        time: "2026-12-23T18:42:51.123456Z",
         level: "ERROR",
         logger: "mia.sync",
         message: `pull failed: ${HOSTILE}`,
@@ -100,6 +132,12 @@ class FakeSettings {
       },
     ];
     return { records: level === "ERROR" ? all.slice(0, 1) : all, capacity: 1000 };
+  }
+
+  addArchive(name: string): void {
+    const file = { name, size_bytes: 4096, modified_at: "2026-10-31T09:01:00Z" };
+    if (!this.state.backups.files.some((f) => f.name === file.name))
+      this.state.backups = { ...this.state.backups, files: [file, ...this.state.backups.files] };
   }
 
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
@@ -140,12 +178,31 @@ class FakeSettings {
       this.state.public_url = {
         public_url: value,
         mcp_endpoint: value === null ? "http://127.0.0.1:8790/mcp" : `${value}/mcp`,
+        local_url: "http://127.0.0.1:8790",
       };
       return json(this.state.public_url);
+    }
+    if (path === "/api/settings/backups" && request.method === "GET") {
+      // P24.47: the page asks for its own job by id; the fake answers it from jobsById, null when unknown
+      const asked = new URL(request.url).searchParams.get("job");
+      if (asked !== null) {
+        const reads = this.jobsById[asked] ?? [];
+        const own = reads.length > 1 ? reads.shift() : reads[0];
+        if (own?.status === "done" && typeof own.file === "string") this.addArchive(own.file);
+        return json({ generation: 4, backups: this.state.backups, job: own ?? null });
+      }
+      // P24 review r1: backups_list's read; each read takes the next job state the test planned
+      const job = this.jobReads.length > 1 ? this.jobReads.shift() : this.jobReads[0];
+      if (job?.status === "done" && job.file) this.addArchive(job.file);
+      return json({ generation: 4, backups: this.state.backups, job: job ?? null });
     }
     if (path === "/api/settings/backups") {
       this.state.backups = { ...this.state.backups, keep: (body as { keep: number }).keep };
       return json(this.state.backups);
+    }
+    if (path === "/api/settings/backups/run" && request.method === "POST") {
+      const { status: code, ...answer } = this.backupRun;
+      return json(answer, code);
     }
     if (path === "/api/settings/retention") {
       this.state.retention = { ...this.state.retention, ...(body as object) };
@@ -184,7 +241,22 @@ class FakeSettings {
       return new Response(null, { status: 204 });
     }
     if (path === "/api/projects") return json([]);
-    if (path === "/api/setup") return json({ completed: true });
+    if (path === "/api/setup") {
+      return json({
+        completed: true,
+        completed_at: "2026-10-30T08:00:00Z",
+        mode: "connect",
+        project_id: null,
+        starter_questions: [],
+        demo: { status: "idle", error: null, window_start: null, window_end: null },
+        master_key: {
+          key_id: "mk_0123456789abcdef",
+          downloadable: false,
+          served_at: null,
+          ...this.keyCopy,
+        },
+      });
+    }
     return json({ detail: `unexpected ${request.method} ${path}` }, 500);
   };
 }
@@ -207,6 +279,12 @@ function renderPanel(server: FakeSettings, path = "/settings/general") {
   return router;
 }
 
+/** A session row's text without its raw user-agent line. */
+function words(row: HTMLElement): string {
+  const raw = row.querySelector("[data-user-agent]")?.textContent ?? "";
+  return row.textContent.replace(raw, "");
+}
+
 function section(name: string): Promise<HTMLElement> {
   return screen.findByRole("region", { name });
 }
@@ -225,7 +303,8 @@ describe("settings sub-pages (P13.12)", () => {
     const links = within(nav).getAllByRole("link");
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["General", "/settings/general"],
-      ["Security", "/settings/security"],
+      ["System & security", "/settings/system"],
+      ["Password & sign-in", "/settings/security"],
       ["Backups", "/settings/backups"],
       ["Repositories", "/settings/repos"],
       ["Logs", "/settings/logs"],
@@ -238,7 +317,9 @@ describe("settings sub-pages (P13.12)", () => {
     // one sub-page at a time
     await section("Public URL");
     expect(screen.queryByRole("region", { name: "About" })).toBeNull();
-    fireEvent.click(within(nav).getByRole("link", { name: "Security" }));
+    // P24.38: the tab is named for what it holds; no second tab says "Security" for the same things
+    expect(within(nav).queryByRole("link", { name: "Security" })).toBeNull();
+    fireEvent.click(within(nav).getByRole("link", { name: "Password & sign-in" }));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/settings/security");
     });
@@ -260,13 +341,14 @@ describe("settings sub-pages (P13.12)", () => {
     // belongs to the container user, so a scp of the in-container path fails on the host
     const command = copyKeyCommand("/run/secrets/mia_master_key");
     expect(command).toBe(
-      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker exec mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
     );
     expect(command).not.toMatch(/^scp /);
-    // P13 review r1: Compose names the container <project>-mia-1, so `docker exec mia` finds nothing
-    expect(command).not.toContain("docker exec mia");
+    // P21.10: compose fixes container_name: mia (P20.03) and the one-liner uses --name mia, so one
+    // `docker exec mia` line serves both install paths; `docker compose -p` misses the one-liner
+    expect(command).not.toContain("docker compose");
     expect(copyKeyCommand("/run/secrets/my key")).toBe(
-      "mia_tmp=$(mktemp './.my key.XXXXXX') && ssh you@your-server 'docker compose -p mia exec -T mia cat '\\''/run/secrets/my key'\\''' > \"$mia_tmp\" && mv -f \"$mia_tmp\" './my key' || { rm -f \"$mia_tmp\"; false; }",
+      "mia_tmp=$(mktemp './.my key.XXXXXX') && ssh you@your-server 'docker exec mia cat '\\''/run/secrets/my key'\\''' > \"$mia_tmp\" && mv -f \"$mia_tmp\" './my key' || { rm -f \"$mia_tmp\"; false; }",
     );
   });
 
@@ -279,19 +361,38 @@ describe("settings sub-pages (P13.12)", () => {
     ).toBeInTheDocument();
     // P13.32/P13.33: the copy command uses the path shown above it, read through the container
     expect(key).toHaveTextContent(
-      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker exec mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
     );
     expect(key).not.toHaveTextContent("scp you@your-server:/run/secrets/");
     expect(key).not.toHaveTextContent("/path/to/");
     // P13.28 (R-21): plain words for where the key lives and how to copy it
     expect(key).toHaveTextContent("Kept inA key file on this server");
     expect(key).toHaveTextContent(
-      "This path is inside the MIA container. On the server the file sits next to compose.yaml (or where MIA_MASTER_KEY_FILE points). Run this on your computer to copy it (-p mia is the project name in compose.yaml; use yours if you started MIA with another -p):",
+      "This path is inside the MIA container. On the server the file sits next to compose.yaml (or where MIA_MASTER_KEY_FILE points). Run this on your computer to copy it (mia is the container name; if you named the container differently, use that name):",
     );
     expect(key).not.toHaveTextContent(/The path is where|SourceKey file/);
     // P13.22 (V-09): the one key-loss line, the same as the wizard's key step; a restore needs no key
     expect(within(key).getByText(KEY_LOSS_LINE)).toBeInTheDocument();
     expect(key).not.toHaveTextContent(/can.t be restored/);
+  });
+
+  it("reads a key on the key volume through the container (P21.01)", async () => {
+    const server = new FakeSettings();
+    server.state.security.master_key = {
+      ...server.state.security.master_key,
+      path: "/keys/mia_master_key",
+    };
+    renderPanel(server, "/settings/security");
+    const key = await section("Encryption key");
+    expect(key).toHaveTextContent("Key file path/keys/mia_master_key");
+    expect(key).toHaveTextContent(
+      "This path is inside the MIA container. On the server the file lives in the Docker volume mia-keys, so read it through the container. Run this on your computer to copy it",
+    );
+    expect(key).toHaveTextContent("docker exec mia cat /keys/mia_master_key");
+    expect(key).not.toHaveTextContent("docker compose");
+    expect(key).toHaveTextContent("if you named the container differently, use that name");
+    expect(key).not.toHaveTextContent("scp you@your-server:/keys/");
+    expect(key).not.toHaveTextContent("next to compose.yaml");
   });
 
   it("has no file to copy when the key comes from the environment", async () => {
@@ -324,6 +425,66 @@ describe("settings sub-pages (P13.12)", () => {
   });
 });
 
+describe("Backups warns about the key only while no copy is confirmed (P24.38)", () => {
+  const warning = (region: HTMLElement) => region.querySelector("[data-slot='alert'].text-warning");
+
+  it("keeps the warning with the key-loss line while MIA's key has no confirmed copy", async () => {
+    renderPanel(new FakeSettings(), "/settings/backups");
+    const backups = await section("Backups");
+    expect(warning(backups)).not.toBeNull();
+    expect(within(backups).getByRole("note")).toHaveTextContent(KEY_LOSS_LINE);
+    expect(backups).not.toHaveTextContent("Your copy was confirmed");
+  });
+
+  it("says plainly when the copy was confirmed, with no warning", async () => {
+    const server = new FakeSettings();
+    server.keyCopy = { generated: true, downloaded_at: "2026-10-30T08:10:00Z" };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    await waitFor(() => {
+      expect(backups).toHaveTextContent("Your copy was confirmed 2026-10-30 08:10 UTC.");
+    });
+    expect(backups).toHaveTextContent("Backups don't include your encryption key.");
+    expect(warning(backups)).toBeNull();
+    expect(backups).not.toHaveTextContent(KEY_LOSS_LINE);
+  });
+
+  it("says the owner supplied the key, with no warning", async () => {
+    const server = new FakeSettings();
+    server.keyCopy = { generated: false, downloaded_at: null };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(
+      await within(backups).findByText(/You supplied this key; keep your copy safe\./),
+    ).toBeInTheDocument();
+    expect(warning(backups)).toBeNull();
+  });
+});
+
+describe("Password & sign-in holds the one full sessions list (P24.38)", () => {
+  it("shows each browser's user agent as escaped text and signs one out", async () => {
+    const server = new FakeSettings();
+    server.sessions[1] = { ...(server.sessions[1] as SessionInfo), user_agent: HOSTILE_AGENT };
+    renderPanel(server, "/settings/security");
+    const sessions = await section("Sessions");
+    const raw = await within(sessions).findByText((text) => text.includes("日本語 Ελληνικά"));
+    expect(raw).toHaveAttribute("data-user-agent");
+    expect(raw.textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(raw.textContent).toContain("\\u{202E}gpj.exe"); // the direction override is shown, not obeyed
+    expect(raw.textContent).not.toContain("\u202e");
+    expect(document.body.querySelector("img[src='x']")).toBeNull();
+    expect(sessions.querySelectorAll("[data-user-agent]")).toHaveLength(2);
+    fireEvent.click(
+      within(sessions).getByRole("button", {
+        name: `Sign out ${describeUserAgent(HOSTILE_AGENT)}`,
+      }),
+    );
+    await waitFor(() => {
+      expect(server.requests.some((r) => r.method === "DELETE")).toBe(true);
+    });
+  });
+});
+
 describe("settings page", () => {
   it("refuses an http public URL and saves an https one", async () => {
     const server = new FakeSettings();
@@ -331,6 +492,10 @@ describe("settings page", () => {
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const publicUrl = await section("Public URL");
     const input = within(publicUrl).getByLabelText("Public URL");
+    // P20.03: the read-only loopback address MIA_LOCAL_URL names, with no field to change it
+    expect(publicUrl).toHaveTextContent("On this server: http://127.0.0.1:8790");
+    expect(publicUrl).toHaveTextContent("MIA_LOCAL_URL");
+    expect(within(publicUrl).getAllByRole("textbox")).toHaveLength(1);
 
     fireEvent.change(input, { target: { value: "http://mia.example.com" } });
     fireEvent.click(within(publicUrl).getByRole("button", { name: "Save public URL" }));
@@ -358,7 +523,7 @@ describe("settings page", () => {
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const backups = await section("Backups");
     expect(within(backups).getByRole("list", { name: "Local backups" })).toHaveTextContent(
-      /Oct 30(, 2026)?, 3:00 AM · 2\.0 KB · mia-2026-10-30\.tar/,
+      "2026-10-30 03:00 UTC · 2.0 KB · mia-2026-10-30.tar",
     );
     fireEvent.change(within(backups).getByLabelText("Local backups to keep"), {
       target: { value: "14" },
@@ -383,6 +548,185 @@ describe("settings page", () => {
       path: "/api/settings/retention",
       body: { deep_mode_months: 13, compaction: false },
     });
+  });
+
+  it("tells the real backup schedule and the next backup time (P24.39)", async () => {
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    // P24.61: one schedule sentence (BackupScheduleText), was "Next local backup: after …"
+    expect(backups).toHaveTextContent("Next local backup after 2026-10-31 03:00 UTC");
+    expect(backups).not.toHaveTextContent(/save a schedule/i);
+    expect(backups).not.toHaveTextContent("Automatic backups are off");
+  });
+
+  it("says the first local backup runs within the hour (P24.39, P24.61)", async () => {
+    const server = new FakeSettings();
+    server.state.backups = { ...server.state.backups, files: [], next_after: null };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    // P24.61 (P24.45, requirement changed): the empty state says the real schedule, not "once a day"
+    expect(backups).toHaveTextContent("The first local backup runs within the hour.");
+    expect(backups).not.toHaveTextContent(/once a day/);
+    expect(backups).toHaveTextContent("Local backups are kept in /data/backups.");
+    expect(backups).not.toHaveTextContent(/save a schedule/i);
+  });
+
+  it("schedule off and no file promise no daily backup (P24.45, P24.61)", async () => {
+    const server = new FakeSettings();
+    server.state.backups = {
+      ...server.state.backups,
+      files: [],
+      schedule: "off",
+      next_after: null,
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(backups).toHaveTextContent(
+      "Automatic backups are off on this server. Press Back up now to take one.",
+    );
+    expect(backups).not.toHaveTextContent(/once a day/);
+    expect(backups).not.toHaveTextContent("Daily local backups");
+  });
+
+  it("says when automatic backups are off on this server (P24.39)", async () => {
+    const server = new FakeSettings();
+    server.state.backups = { ...server.state.backups, schedule: "off", next_after: null };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    expect(backups).toHaveTextContent("Automatic backups are off on this server");
+    expect(backups).not.toHaveTextContent("Next local backup");
+  });
+
+  it("starts a backup with Back up now and shows the outcome (P24.39)", async () => {
+    const server = new FakeSettings();
+    server.jobsById = { "job-panel": [{ ...(server.backupRun.job as object), status: "queued" }] };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(await within(backups).findByText("Backup queued")).toBeInTheDocument();
+    expect(server.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/settings/backups/run",
+      csrf: "c",
+    });
+
+    server.backupRun = {
+      status: 200,
+      queued: false,
+      generation: 4,
+      job: {
+        status: "done",
+        generation: 4,
+        requested_by: null,
+        queued_at: null,
+        finished_at: "2026-10-31T09:01:00Z",
+        file: "mia-backup-20261031T090100Z.tar",
+      },
+      note: "the newest local backup holds this generation already; nothing was queued",
+    };
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText("Done: mia-backup-20261031T090100Z.tar"),
+    ).toBeInTheDocument();
+
+    server.backupRun = { status: 503, detail: "the panel is starting" };
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(await within(backups).findByText(/the panel is starting/)).toBeInTheDocument();
+  });
+
+  it("follows a Back up now job to its end and lists the new archive (P24 review r1)", async () => {
+    const server = new FakeSettings();
+    const job = {
+      id: "job-panel",
+      generation: 4,
+      requested_by: "panel",
+      queued_at: "2026-10-31T09:00:00Z",
+    };
+    server.jobsById = {
+      "job-panel": [
+        { ...job, status: "running" },
+        { ...job, status: "done", file: "mia-backup-20261031T090100Z.tar" },
+      ],
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText("Done: mia-backup-20261031T090100Z.tar"),
+    ).toBeInTheDocument();
+    const list = within(backups).getByRole("list", { name: "Local backups" });
+    expect(await within(list).findByText("mia-backup-20261031T090100Z.tar")).toBeInTheDocument();
+  });
+
+  it("shows the error of a Back up now job that failed later (P24 review r1)", async () => {
+    const server = new FakeSettings();
+    const job = {
+      id: "job-panel",
+      generation: 4,
+      requested_by: "panel",
+      queued_at: "2026-10-31T09:00:00Z",
+    };
+    server.jobsById = {
+      "job-panel": [{ ...job, status: "failed", error: "no space left on the backup disk" }],
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText(/no space left on the backup disk/),
+    ).toBeInTheDocument();
+    expect(within(backups).queryByText("Backup queued")).toBeNull();
+  });
+
+  it("follows the job Back up now started, not a newer job an agent queued (P24.47)", async () => {
+    const server = new FakeSettings();
+    const job = { generation: 4, requested_by: "panel", queued_at: "2026-10-31T09:00:00Z" };
+    server.backupRun = { ...server.backupRun, job: { ...job, id: "job-panel", status: "queued" } };
+    // the newest job is an agent's retry that succeeded; the panel's own job failed before it
+    server.jobReads = [
+      {
+        ...job,
+        id: "job-agent",
+        requested_by: "mcp:tok-admin",
+        status: "done",
+        file: "mia-backup-20261031T090200Z.tar",
+      },
+    ];
+    server.jobsById = {
+      "job-panel": [
+        { ...job, id: "job-panel", status: "running" },
+        { ...job, id: "job-panel", status: "failed", error: "no space left on the backup disk" },
+      ],
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText(/no space left on the backup disk/),
+    ).toBeInTheDocument();
+    expect(within(backups).queryByText(/Done: mia-backup-20261031T090200Z\.tar/)).toBeNull();
+    expect(server.jobsById["job-panel"]).toHaveLength(1); // both planned reads of the own job were taken
+  });
+
+  it("says so when the server no longer knows the job Back up now started (P24.47)", async () => {
+    const server = new FakeSettings();
+    server.backupRun = {
+      ...server.backupRun,
+      job: {
+        generation: 4,
+        requested_by: "panel",
+        queued_at: null,
+        id: "job-gone",
+        status: "queued",
+      },
+    };
+    renderPanel(server, "/settings/backups");
+    const backups = await section("Backups");
+    fireEvent.click(within(backups).getByRole("button", { name: "Back up now" }));
+    expect(
+      await within(backups).findByText(/MIA no longer knows this backup job/),
+    ).toBeInTheDocument();
   });
 
   it("shows the built-in repo read deny list and saves the owner's patterns", async () => {
@@ -505,19 +849,25 @@ describe("settings page", () => {
       await within(twoFactor).findByRole("button", { name: "Turn off two-factor sign-in" }),
     ).toBeInTheDocument();
 
-    // V-12: the browser in words, local times with UTC on hover, no raw user-agent string
+    // V-12: the browser in words; P24.22: times in UTC, the reader's on hover; P24.38: this is the one
+    // full list, so the raw user agent follows the words as escaped text (it moved here from System)
     const sessionsSection = await section("Sessions");
     const sessions = within(sessionsSection).getByRole("list", { name: "Sessions" });
     const rows = within(sessions).getAllByRole("listitem");
-    expect(rows[0]).toHaveTextContent(
-      /^Chrome on Windows · This browser · Signed in Oct 31(, 2026)?, 8:00 AM · Active now$/,
+    expect(words(rows[0] as HTMLElement)).toMatch(
+      /^Chrome on Windows · This browser · Signed in 2026-10-31 08:00 UTC · Active now$/,
     );
-    expect(within(rows[0] as HTMLElement).getByText(/Oct 31/)).toHaveAttribute(
+    expect(rows[0]?.querySelector("[data-user-agent]")).toHaveTextContent(
+      /^Mozilla\/5\.0 \(Windows NT 10\.0/,
+    );
+    expect(within(rows[0] as HTMLElement).getByText("2026-10-31 08:00 UTC")).toHaveAttribute(
       "title",
-      "2026-10-31 08:00 UTC",
+      "Your time: 2026-10-31 08:00 GMT",
     );
-    expect(rows[1]).toHaveTextContent(/^Safari on iOS · Signed in Oct 29(, 2026)?, 8:00 AM/);
-    expect(sessions).not.toHaveTextContent("Mozilla");
+    expect(rows[1]).toHaveTextContent(
+      /^Safari on iOS · Signed in 2026-10-29 08:00 UTC · Last active 2026-10-30 09:00 UTC/,
+    );
+    expect(words(rows[1] as HTMLElement)).not.toContain("Mozilla");
     fireEvent.click(
       within(sessionsSection).getByRole("button", { name: "Sign out all other sessions" }),
     );
@@ -570,6 +920,38 @@ describe("settings page", () => {
     expect(server.requests.at(-1)?.path).toMatch(/^\/api\/settings\/logs\?.*level=ERROR/);
   });
 
+  it("/settings/logs?level=ERROR opens the logs at ERROR (P24.31)", async () => {
+    // P24.31 (OPS-01): the connection page's "Server logs (errors)" link opens the error lines
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/logs?level=ERROR");
+    const records = await screen.findByRole("list", { name: "Log records" });
+    expect(screen.getByLabelText("Lowest level")).toHaveValue("ERROR");
+    expect(within(records).getAllByRole("listitem")).toHaveLength(1);
+    const logReads = server.requests.filter((r) => r.path.startsWith("/api/settings/logs"));
+    expect(logReads.length).toBeGreaterThan(0);
+    for (const r of logReads) expect(r.path).toMatch(/level=ERROR/);
+  });
+
+  it("an unknown level in the logs URL falls back to INFO (P24.31)", async () => {
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/logs?level=<b>LOUD</b>");
+    await screen.findByRole("list", { name: "Log records" });
+    expect(screen.getByLabelText("Lowest level")).toHaveValue("INFO");
+  });
+
+  it("Logs show each record's time in UTC with seconds", async () => {
+    // P24.23 (OPS-06): a log line uses the panel's one time format, not a cut ISO string
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/logs");
+    const records = await screen.findByRole("list", { name: "Log records" });
+    const [first] = within(records).getAllByRole("listitem");
+    expect(first).toHaveTextContent(/^2026-12-23 18:42:51 UTC ERROR mia\.sync:/);
+    expect(first?.querySelector("time")?.getAttribute("dateTime")).toBe(
+      "2026-12-23T18:42:51.123456Z",
+    );
+    expect(records.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+  });
+
   it("shows about: version, license and the published generation", async () => {
     renderPanel(new FakeSettings(), "/settings/about");
     await screen.findByRole("heading", { level: 1, name: "Settings" });
@@ -577,11 +959,13 @@ describe("settings page", () => {
     expect(about).toHaveTextContent("VersionMIA 0.0.0");
     expect(about).toHaveTextContent("AGPL-3.0-only");
     // V-34: when the data was last updated, in words; the internals under "Technical details"
-    expect(about).toHaveTextContent(/DataLast updated Oct 31(, 2026)?, 9:00 AM/);
+    expect(about).toHaveTextContent("DataLast updated 2026-10-31 09:00 UTC");
     const details = within(about).getByText("Technical details").closest("details");
     expect(details).not.toBeNull();
     expect(details).toHaveTextContent("State schema");
-    expect(details).toHaveTextContent("Published snapshot4");
+    // P24.01 (J-18): the published time in UTC, never the internal generation number
+    expect(details).toHaveTextContent("Data agents readPublished 2026-10-31 09:00 UTC");
+    expect(details).not.toHaveTextContent(/snapshot/i);
     expect(details).toHaveTextContent("Open-file limit65536");
     expect(details).not.toHaveAttribute("open");
     expect(within(about).queryByRole("note")).toBeNull();

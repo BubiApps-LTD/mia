@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.asa_search_terms_daily
+title: Apple Ads search terms by day
 description: >-
   Apple Ads search terms (C-10): spend, impressions, taps and installs per ad group, keyword, search term,
   day and country or region as Apple reports them, in the ad account's time zone.

@@ -9,6 +9,7 @@ import {
   getCsrfToken,
   type MemoryIndexNote,
   type MemoryNoteView,
+  type ActivityPage,
   type MemoryOverview,
   setCsrfToken,
 } from "@/api/client";
@@ -41,6 +42,8 @@ function row(slug: string, kind: string, extra: Partial<MemoryIndexNote> = {}): 
     body_bytes: 400,
     author_kind: "owner",
     client_name: null,
+    revision: 1,
+    confirmed_revision: 1,
     ...extra,
   };
 }
@@ -80,6 +83,7 @@ function view(slug: string, extra: Partial<MemoryNoteView> = {}): MemoryNoteView
     confirmed_revision: 1,
     confirmed: true,
     updated_at: "2026-12-10T09:00:00Z",
+    created_at: "2026-12-01T09:00:00+00:00",
     author_kind: "owner",
     client_name: null,
     stale: false,
@@ -111,7 +115,14 @@ class FakeMemory {
       row("runlog", "runlog", { title: "Runlog", author_kind: "system", client_name: null }),
     ],
     archived: [row("old-tests", "topic", { title: "Old tests", status: "archived" })],
-    usage: { notes: 4, note_limit: 30, bytes_used: 38_400, bytes_limit: 80_000, pending_review: 1 },
+    usage: {
+      notes: 4,
+      note_limit: 30,
+      bytes_used: 38_400,
+      bytes_limit: 80_000,
+      pending_review: 1,
+      to_review: 3,
+    },
   };
   notes: Record<string, MemoryNoteView> = {
     ads: view("ads", {
@@ -135,6 +146,9 @@ class FakeMemory {
   };
   searches: string[] = [];
   requests: string[] = [];
+  /** The project's memory events on the Activity stream (`GET /api/activity?kind=memory`). */
+  changes: ActivityPage["events"] = [];
+  activity: URL[] = [];
 
   client() {
     return createApiClient({
@@ -166,6 +180,10 @@ class FakeMemory {
       return json({ project: PROJECT, bindings: [], connections: [] });
     if (path === "/api/actions") return json({ pending_approval: 0, proposals: [] });
     if (path === "/api/projects/p-1/memory") return json(this.overview);
+    if (path === "/api/activity") {
+      this.activity.push(url);
+      return json({ events: this.changes, next_cursor: null });
+    }
     if (path === "/api/projects/p-1/memory/search") {
       const q = url.searchParams.get("q") ?? "";
       this.searches.push(q);
@@ -218,11 +236,12 @@ afterEach(() => {
 });
 
 describe("Memory tab: index", () => {
-  it("groups the notes by kind with hubs first, then topics, runlog and archived", async () => {
+  it("groups the notes by kind with hubs first, then topics and archived", async () => {
     renderAt(new FakeMemory(), "/projects/p-1/memory");
     const index = await screen.findByRole("navigation", { name: "Memory notes" });
     const groups = within(index).getAllByRole("heading", { level: 3 });
-    expect(groups.map((h) => h.textContent)).toEqual(["Hubs", "Topics", "Runlog", "Archived"]);
+    // P24.05: the runlog has its own view, so the Notes index holds hubs, topics and archived notes
+    expect(groups.map((h) => h.textContent)).toEqual(["Hubs", "Topics", "Archived"]);
     const hubs = within(index).getByRole("list", { name: "Hubs" });
     // hubs in their fixed order (overview before ads), whatever order the rows came in
     expect(
@@ -249,20 +268,39 @@ describe("Memory tab: index", () => {
     expect(naming).toHaveTextContent("Needs review"); // the "stale" flag
     const overview = within(index).getByRole("link", { name: /^Overview/ });
     expect(overview).toHaveTextContent("by you");
-    expect(within(index).getByRole("link", { name: /^Runlog/ })).toHaveTextContent("by MIA");
   });
 
-  it("shows the usage line and turns the bar amber past 80 %", async () => {
+  it("keeps the usage line in the tab footer and warns only past 80 % (P24.05, X-13)", async () => {
     const fake = new FakeMemory();
     renderAt(fake, "/projects/p-1/memory");
-    expect(await screen.findByText("38,400 of 80,000 bytes · 4 of 30 notes")).toBeInTheDocument();
-    expect(screen.getByTestId("memory-usage-bar")).toHaveAttribute("data-level", "normal");
+    // P24.69: the count includes the runlog, and the line says so
+    const line = await screen.findByText(
+      "38,400 of 80,000 bytes · 4 of 30 notes, the runlog included",
+    );
+    const footer = screen.getByRole("region", { name: "Memory usage" });
+    expect(footer).toContainElement(line);
+    // the footer comes after the notes, not ahead of them
+    const index = screen.getByRole("searchbox", { name: "Search notes" });
+    expect(index.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("memory-usage-bar")).toBeNull();
+    expect(within(footer).queryByRole("status")).toBeNull();
     cleanup();
     const full = new FakeMemory();
     full.overview.usage = { ...full.overview.usage, bytes_used: 66_000 };
     renderAt(full, "/projects/p-1/memory");
-    expect(await screen.findByText("66,000 of 80,000 bytes · 4 of 30 notes")).toBeInTheDocument();
+    expect(
+      await screen.findByText("66,000 of 80,000 bytes · 4 of 30 notes, the runlog included"),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("memory-usage-bar")).toHaveAttribute("data-level", "warning");
+    expect(screen.getByRole("status")).toHaveTextContent("The memory is almost full.");
+    cleanup();
+    // without an active runlog note the line is the plain count
+    const bare = new FakeMemory();
+    bare.overview.notes = bare.overview.notes.filter((n) => n.kind !== "runlog");
+    bare.overview.usage = { ...bare.overview.usage, notes: 3 };
+    renderAt(bare, "/projects/p-1/memory");
+    expect(await screen.findByText("38,400 of 80,000 bytes · 3 of 30 notes")).toBeInTheDocument();
+    expect(screen.queryByText(/the runlog included/)).toBeNull();
   });
 
   it("searches the notes and lists the hits instead of the index", async () => {
@@ -285,7 +323,14 @@ describe("Memory tab: index", () => {
   it("shows the eight hub templates as Start with… cards when the memory is empty", async () => {
     const fake = new FakeMemory();
     fake.overview = { ...fake.overview, notes: [], archived: [] };
-    fake.overview.usage = { ...fake.overview.usage, notes: 0, bytes_used: 0 };
+    // an empty memory has nothing to review: to_review counts held writes and flagged notes
+    fake.overview.usage = {
+      ...fake.overview.usage,
+      notes: 0,
+      bytes_used: 0,
+      pending_review: 0,
+      to_review: 0,
+    };
     renderAt(fake, "/projects/p-1/memory");
     const cards = await screen.findByRole("list", { name: "Start with…" });
     expect(
@@ -319,11 +364,16 @@ describe("Memory tab: index", () => {
 
 describe("Memory tab: reader", () => {
   it("renders the note with its provenance, backlinks and actions, without script or image", async () => {
-    renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads");
+    const fake = new FakeMemory();
+    fake.notes.ads = { ...(fake.notes.ads as MemoryNoteView), verified_at: "2026-12-09T08:00:00Z" };
+    renderAt(fake, "/projects/p-1/memory?note=ads");
     const reader = await screen.findByRole("article", { name: "Ads" });
-    expect(within(reader).getByText(/Revision r3/)).toHaveTextContent(
-      "Revision r3 · updated 2026-12-10 · by Claude Code · not confirmed",
+    // P24.69: 'facts checked' (was 'verified'), and the confirmation goes last, said as who
+    const line = within(reader).getByText(/Revision r3/);
+    expect(line).toHaveTextContent(
+      /^Revision r3 · updated 2026-12-10 · by Claude Code · facts checked 2026-12-09 · not confirmed by you$/,
     );
+    expect(line).not.toHaveTextContent(/verified/i);
     expect(within(reader).getByRole("heading", { name: "Networks" })).toBeInTheDocument();
     expect(within(reader).getByText("Meta").tagName).toBe("STRONG");
     // a script and an image in the body are never rendered as elements, only as text
@@ -347,7 +397,20 @@ describe("Memory tab: reader", () => {
     );
     const actions = within(reader).getByRole("group", { name: "Note actions" });
     expect(within(actions).getByRole("button", { name: "Archive" })).toBeInTheDocument();
+    // P24.69: Confirm comes first among the note actions
+    const names = (group: HTMLElement) =>
+      Array.from(group.querySelectorAll("a, button")).map((el) => el.textContent);
+    expect(names(actions)).toEqual(["Confirm", "Edit", "History", "Archive"]);
     await expectAccessible(document.body);
+    cleanup();
+    renderAt(new FakeMemory(), "/projects/p-1/memory?note=campaign-naming");
+    const confirmed = await screen.findByRole("article", { name: "Campaign naming" });
+    expect(within(confirmed).getByText(/Revision r1/)).toHaveTextContent(/ · confirmed$/);
+    expect(names(within(confirmed).getByRole("group", { name: "Note actions" }))).toEqual([
+      "Edit",
+      "History",
+      "Archive",
+    ]);
   });
 
   it("follows a [[wikilink]] to the linked note inside the app", async () => {
@@ -372,6 +435,114 @@ describe("Memory tab: reader", () => {
   it("says so when the note does not exist", async () => {
     renderAt(new FakeMemory(), "/projects/p-1/memory?note=nope");
     expect(await screen.findByText("no such note")).toBeInTheDocument();
+  });
+});
+
+function memoryEvent(
+  id: number,
+  summary: string,
+  extra: Partial<ActivityPage["events"][number]> = {},
+): ActivityPage["events"][number] {
+  return {
+    event_id: `memory:${String(id).padStart(12, "0")}`,
+    at: "2026-12-21T14:02:00Z",
+    kind: "memory",
+    actor_kind: "agent",
+    actor: "Claude Desktop",
+    projects: [{ project_id: "p-1", name: "Snap Notes" }],
+    summary,
+    error: false,
+    ...extra,
+  };
+}
+
+describe("Memory tab: views (P24.05)", () => {
+  it("splits the tab into Notes, Brief, Runlog and History, Notes first and current", async () => {
+    renderAt(new FakeMemory(), "/projects/p-1/memory");
+    const views = await screen.findByRole("navigation", { name: "Memory views" });
+    const links = within(views).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual(["Notes", "Brief", "Runlog", "History"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([
+      "/projects/p-1/memory",
+      "/projects/p-1/memory?view=brief",
+      "/projects/p-1/memory?view=runlog",
+      "/projects/p-1/memory?view=history",
+    ]);
+    expect(within(views).getByRole("link", { name: "Notes" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expectAccessible(document.body);
+  });
+
+  it("Brief shows what an agent gets at the start of a conversation", async () => {
+    const fake = new FakeMemory();
+    fake.overview.brief = "# Memory of Snap Notes\n\n- Выручка — 東京 first.\n";
+    renderAt(fake, "/projects/p-1/memory?view=brief");
+    const brief = await screen.findByRole("region", { name: "Brief" });
+    expect(within(brief).getByText(/start of every conversation/)).toBeInTheDocument();
+    expect(within(brief).getByText("Выручка — 東京 first.")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Memory notes" })).toBeNull();
+  });
+
+  it("Runlog lists the runlog pages and opens the newest", async () => {
+    const fake = new FakeMemory();
+    fake.notes.runlog = view("runlog", {
+      kind: "runlog",
+      title: "Runlog",
+      body: "# Runlog\n\n- 2026-12-21 Claude Desktop: checked the ads note.\n",
+      author_kind: "system",
+    });
+    renderAt(fake, "/projects/p-1/memory?view=runlog");
+    const pages = await screen.findByRole("list", { name: "Runlog pages" });
+    expect(within(pages).getByRole("link", { name: /^Runlog/ })).toHaveAttribute(
+      "href",
+      "/projects/p-1/memory?view=runlog&note=runlog",
+    );
+    const reader = await screen.findByRole("article", { name: "Runlog" });
+    expect(within(reader).getByText(/checked the ads note/)).toBeInTheDocument();
+  });
+
+  it("History lists the project's memory changes across notes with a link to each diff (X-10)", async () => {
+    const fake = new FakeMemory();
+    fake.changes = [
+      memoryEvent(7, "edited ads (revision 3)"),
+      memoryEvent(6, "created campaign-naming (revision 1)", {
+        actor_kind: "admin",
+        actor: "Admin",
+        at: "2026-12-20T09:30:00Z",
+      }),
+      memoryEvent(5, "Memory update of ads held for review", {
+        event_id: "memory_held:mp-1",
+      }),
+    ];
+    renderAt(fake, "/projects/p-1/memory?view=history");
+    const list = await screen.findByRole("list", { name: "Memory changes" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("Claude Desktop");
+    expect(rows[0]).toHaveTextContent("edited ads (revision 3)");
+    expect(rows[0]).toHaveTextContent("2026-12-21 14:02 UTC");
+    expect(
+      within(rows[0] as HTMLElement).getByRole("link", { name: "View diff of ads" }),
+    ).toHaveAttribute("href", "/projects/p-1/memory?note=ads&history=true&revision=3");
+    expect(
+      within(rows[1] as HTMLElement).getByRole("link", { name: "View diff of campaign-naming" }),
+    ).toHaveAttribute("href", "/projects/p-1/memory?note=campaign-naming&history=true&revision=1");
+    // a held write is decided in Approvals, so it links there, not to a diff
+    expect(within(rows[2] as HTMLElement).queryByRole("link", { name: /View diff/ })).toBeNull();
+    expect(
+      within(rows[2] as HTMLElement).getByRole("link", { name: "Review in Approvals" }),
+    ).toHaveAttribute("href", "/actions");
+    // one read, scoped to this project and to memory events
+    const read = fake.activity[0];
+    expect(read?.searchParams.get("project")).toBe("p-1");
+    expect(read?.searchParams.get("kind")).toBe("memory");
+  });
+
+  it("History says so when nothing changed yet", async () => {
+    renderAt(new FakeMemory(), "/projects/p-1/memory?view=history");
+    expect(await screen.findByText("No memory changes in this project yet")).toBeInTheDocument();
   });
 });
 

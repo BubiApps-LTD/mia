@@ -21,6 +21,7 @@ from mia.scheduler.model import (
     from_text,
     to_text,
 )
+from mia.state.db import immediate
 from mia.state.schema import gaps, jobs, stream_schedule
 from mia.vault import REDACTOR
 
@@ -135,7 +136,8 @@ class JobQueue:
         active = select(
             jobs.c.job_id, jobs.c.status, jobs.c.priority, jobs.c.not_before, jobs.c.error_kind
         ).where(jobs.c.dedupe_key == key, jobs.c.status.in_(_ACTIVE))
-        with self._engine.begin() as conn:
+        # it reads, then writes: IMMEDIATE, or a writer committing in between fails it (P17.32)
+        with immediate(self._engine).begin() as conn:
             row = conn.execute(active).first()
             if row is None:
                 result = conn.execute(
@@ -349,6 +351,12 @@ class JobQueue:
 
     def complete(self, job_id: int, now: datetime) -> None:
         self._finish(job_id, JobStatus.DONE, now, None, None)
+
+    def record_rows(self, job_id: int, rows: int) -> None:
+        """The rows of the lake pulls a running job recorded, as the source returned them (P24.18); the run
+        history's Rows. Set by the pull runner when its pull ends; nothing computed (U-01)."""
+        with self._engine.begin() as conn:
+            conn.execute(update(jobs).where(jobs.c.job_id == job_id).values(row_count=rows))
 
     def fail(self, job_id: int, now: datetime, error: str, *, error_kind: str | None = None) -> None:
         """Fail a job; ``error_kind`` classifies a permanent error (P11.39), ``None`` when none applies."""

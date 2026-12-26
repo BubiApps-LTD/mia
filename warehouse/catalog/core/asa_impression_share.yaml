@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.asa_impression_share
+title: Apple Ads impression share by search term
 description: >-
   Apple Ads impression share (C-10): Apple's own share range, rank and search popularity of an app per
   search term, UTC day and country or region, as Apple computes them.

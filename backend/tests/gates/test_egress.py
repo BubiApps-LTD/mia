@@ -178,6 +178,56 @@ def test_demo_mode_makes_no_outbound_connection(guard: SocketGuard) -> None:
     assert guard.attempts == []
 
 
+def test_the_demo_sandbox_approval_loop_makes_no_outbound_connection(
+    guard: SocketGuard, tmp_path: Path
+) -> None:
+    """P22.06: the whole demo-sandbox scenario (demo load, proposal, approval, the fake platform's write and
+    read-back, a restart) under the guard: zero outbound connects or lookups."""
+    from tests.scenarios.test_scn_demo_sandbox_write import run_journey
+
+    assert run_journey(tmp_path) == {"updates": 1}
+    assert guard.attempts == []
+
+
+def test_a_persistent_install_that_picks_the_demo_makes_no_outbound_connection(
+    guard: SocketGuard, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """P24.85: a persistent start adds the built-in ECB connection, but with no real source its pull waits:
+    the scheduler ticks before and after the demo is chosen, and nothing is looked up, connected or queued.
+    """
+    import time
+    from datetime import timedelta
+
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.scheduler import JobQueue
+    from mia.state.builtin import BUILTIN_ECB_FX
+    from tests._admin_setup import setup_code
+
+    monkeypatch.setattr("mia.app.SCHEDULER_POLL", timedelta(milliseconds=50))
+    monkeypatch.setattr("mia.app.ADD_BUILTINS", True)
+    folder, key = tmp_path / "data", tmp_path / "secrets" / "mia_master_key"
+    key.parent.mkdir(parents=True)
+    app = create_app(scheduler=True, master_key_path=key, data_dir=folder)
+    with TestClient(app, base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        time.sleep(1.0)  # the scheduler ticks before any mode is chosen
+        password = "a panel password for the egress test"  # noqa: S105 - a test password
+        made = client.post("/api/auth/setup", json={"password": password, "code": setup_code(client)})
+        assert made.status_code == 201, made.text
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        assert client.post("/api/setup/mode", json={"mode": "demo"}, headers=headers).status_code == 200
+        deadline = time.monotonic() + 300  # a hang guard, not a speed test
+        while (state := client.get("/api/setup").json())["demo"]["status"] == "running":
+            assert time.monotonic() < deadline, "the demo load did not finish in time"
+            time.sleep(0.2)
+        assert state["demo"]["status"] == "done", state
+        time.sleep(1.0)  # and after the demo is loaded
+        assert JobQueue(engine).jobs(source_id=BUILTIN_ECB_FX) == []
+    assert guard.attempts == []
+
+
 def test_guard_fails_on_a_planted_outbound_call(guard: SocketGuard) -> None:
     app = create_app()
 

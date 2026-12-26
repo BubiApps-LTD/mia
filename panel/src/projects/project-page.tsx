@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
 import { PublishBanner } from "@/components/publish-banner";
-import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
+import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { projectQueryKey, useActions, useConnections, useProject } from "@/api/queries";
+import {
+  projectQueryKey,
+  useActions,
+  useConnections,
+  useProject,
+  useProjectMemory,
+  useProjectRepos,
+} from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import {
   AlertDialog,
@@ -22,35 +29,42 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
 import { ConnectedSources } from "@/projects/connected-sources";
 import { CvSchemasEditor } from "@/projects/cv-schemas-editor";
-import { AppChip, AttentionList, FixLink, SourceRow, StatusLine } from "@/projects/overview-parts";
 import {
+  AppChip,
+  AskYourAgent,
+  AttentionList,
+  FixLink,
+  OverviewTiles,
+  ReadyList,
+  SourceRow,
+  StatusLine,
+} from "@/projects/overview-parts";
+import {
+  askQuestions,
   attentionItems,
+  overviewTiles,
   pendingApprovals,
   projectConnections,
   projectSources,
   projectStatus,
+  readyChecklist,
   statusRepeated,
   shownAliases,
   waitingSyncs,
 } from "@/projects/overview-state";
 import { MemorySettingsCard } from "@/projects/memory/memory-settings";
-import { MemoryTab } from "@/projects/memory/memory-tab";
+import { toReview } from "@/projects/memory/editing";
+import { MemoryTab, type MemoryView } from "@/projects/memory/memory-tab";
+import { Badge } from "@/components/ui/badge";
 import { ReposEditor } from "@/projects/repos-editor";
 import type { CitedRepoFile } from "@/projects/repo-source";
 import { useProjectUpdate } from "@/projects/shared";
-import { PROJECT_TABS } from "@/shell/nav";
+import { APPS_SECTIONS, PROJECT_TABS, projectTabOf } from "@/shell/nav";
 import { SourceCatalog } from "@/sources/source-catalog";
 
 const ProjectContext = createContext<ProjectDetail | null>(null);
@@ -67,18 +81,21 @@ function useProjectDetail(): ProjectDetail {
  */
 export function ProjectLayout({ projectId, children }: { projectId: string; children: ReactNode }) {
   const project = useProject(projectId);
+  // the path segment after the project ID: which tab (or Apps & code section) is open
+  const section = useRouterState({ select: (s) => s.location.pathname.split("/")[3] });
   if (project.isError) {
     return (
       <section className="space-y-2">
         <h1 className="text-2xl font-semibold">Project</h1>
         <ErrorState
           title="Couldn't load the project"
-          message={project.error.message}
+          error={project.error}
+          failedAt={project.errorUpdatedAt}
           onRetry={() => {
             void project.refetch();
           }}
         />
-        <Link to="/" className="underline">
+        <Link to="/projects" className="underline">
           All projects
         </Link>
       </section>
@@ -86,6 +103,7 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
   }
   if (project.data === undefined) return <LoadingState label="the project" shape="detail" />;
   const { project: info } = project.data;
+  const appsSection = projectTabOf(section) === PROJECT_TABS[3];
   return (
     <section className="space-y-6">
       <header className="space-y-1">
@@ -104,16 +122,71 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
                 to={`/projects/$projectId/${tab}`}
                 params={{ projectId: info.project_id }}
                 activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+                {...(tab === "apps" && appsSection ? { "aria-current": "page" as const } : {})}
                 className="inline-flex h-9 items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-primary aria-[current=page]:text-foreground"
               >
                 {label}
+                {tab === "memory" ? <ReviewCount projectId={info.project_id} /> : null}
               </Link>
             </li>
           ))}
         </ul>
       </nav>
+      {appsSection ? <AppsSections projectId={info.project_id} /> : null}
       <ProjectContext.Provider value={project.data}>{children}</ProjectContext.Provider>
     </section>
+  );
+}
+
+/** P24.05 (X-05): Apps, Repositories and SKAN as the sections of Apps & code, each its own URL. */
+function AppsSections({ projectId }: { projectId: string }) {
+  return (
+    <nav aria-label="Apps & code sections">
+      <ul className="flex flex-wrap gap-1">
+        {APPS_SECTIONS.map(({ tab, label }) => (
+          <li key={tab}>
+            <Link
+              to={`/projects/$projectId/${tab}`}
+              params={{ projectId }}
+              activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+              className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+            >
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** P19.04: the Memory tab's count of what waits for review (held writes, unconfirmed and stale notes). */
+function ReviewCount({ projectId }: { projectId: string }) {
+  const count = toReview(useProjectMemory(projectId).data);
+  if (count === 0) return null;
+  return (
+    <>
+      <Badge variant="info" className="ml-1.5" aria-hidden="true">
+        {count}
+      </Badge>
+      <span className="sr-only">{`, ${String(count)} to review`}</span>
+    </>
+  );
+}
+
+/** P19.04: one line on the project Overview when the memory has something to review. */
+function MemoryReviewLine({ projectId }: { projectId: string }) {
+  const count = toReview(useProjectMemory(projectId).data);
+  if (count === 0) return null;
+  return (
+    <Link
+      to="/projects/$projectId/memory"
+      params={{ projectId }}
+      search={{ review: true }}
+      className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+    >
+      {`Memory: ${String(count)} to review`}
+    </Link>
   );
 }
 
@@ -137,6 +210,15 @@ export function ProjectOverviewTab() {
         );
   const waiting = connections.data === undefined ? [] : waitingSyncs(connections.data, projectId);
   const status = sources === undefined ? undefined : projectStatus(project, sources);
+  const repos = useProjectRepos(projectId);
+  const memory = useProjectMemory(projectId);
+  const ready = readyChecklist({
+    projectId,
+    apps: project.apps.length,
+    connections: connections.data,
+    repos: repos.data,
+    memory: memory.data?.usage,
+  });
   return (
     <div className="space-y-8">
       {project.description === null ? null : <p>{project.description}</p>}
@@ -158,7 +240,18 @@ export function ProjectOverviewTab() {
           ) : null}
         </div>
       )}
+      <OverviewTiles
+        tiles={overviewTiles({
+          projectId,
+          connections: connections.data,
+          repos: repos.data,
+          memory: memory.data?.usage,
+          pending,
+        })}
+      />
       {connections.data === undefined ? null : <AttentionList items={items} waiting={waiting} />}
+      <MemoryReviewLine projectId={projectId} />
+      {ready === null ? null : <ReadyList items={ready} />}
       <section className="space-y-3" aria-labelledby="overview-apps">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="overview-apps" className="text-lg font-semibold">
@@ -169,17 +262,18 @@ export function ProjectOverviewTab() {
           )}
         </div>
         {project.apps.length === 0 ? (
-          <Empty className="border border-dashed border-border md:p-6">
-            <EmptyHeader>
-              <EmptyTitle>No apps yet</EmptyTitle>
-              <EmptyDescription>
-                Add the iOS and Android apps of this project so its data can be matched to them.
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Add app</FixLink>
-            </EmptyContent>
-          </Empty>
+          <EmptyState
+            compact
+            title="No apps yet"
+            ask="Ask your agent to find this project's apps in your store accounts and add them."
+            steps={[
+              <FixLink key="add" target={{ to: "/projects/$projectId/apps", projectId }}>
+                Add app
+              </FixLink>,
+            ]}
+          >
+            Add the iOS and Android apps of this project so its data can be matched to them.
+          </EmptyState>
         ) : (
           <ul className="space-y-2" aria-label="Apps of this project">
             {project.apps.map((app) => (
@@ -205,19 +299,18 @@ export function ProjectOverviewTab() {
           )}
         </div>
         {sources === undefined ? null : sources.length === 0 ? (
-          <Empty className="border border-dashed border-border md:p-6">
-            <EmptyHeader>
-              <EmptyTitle>No source connected</EmptyTitle>
-              <EmptyDescription>
-                Connect a store, ad network or revenue source so your agent has data to read.
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <FixLink target={{ to: "/projects/$projectId/sources", projectId }}>
+          <EmptyState
+            compact
+            title="No source connected"
+            ask="Ask your agent to connect this project's sources; it sends you a page for each key."
+            steps={[
+              <FixLink key="connect" target={{ to: "/projects/$projectId/sources", projectId }}>
                 Connect a source
-              </FixLink>
-            </EmptyContent>
-          </Empty>
+              </FixLink>,
+            ]}
+          >
+            Connect a store, ad network or revenue source so your agent has data to read.
+          </EmptyState>
         ) : (
           <ul className="space-y-2" aria-label="Sources of this project">
             {sources.map((source) => (
@@ -228,6 +321,7 @@ export function ProjectOverviewTab() {
           </ul>
         )}
       </section>
+      <AskYourAgent questions={askQuestions(project.name)} />
     </div>
   );
 }
@@ -269,17 +363,26 @@ export function ProjectSkanTab() {
   return <CvSchemasEditor detail={useProjectDetail()} />;
 }
 
-/** Memory tab (P19.01): the project's memory index and the reader of the note in `?note=`. */
+/**
+ * Memory tab (P19.01): the project's memory index and the reader of the note in `?note=`; P24.05 adds the
+ * Brief, Runlog and History views (`?view=`).
+ */
 export function ProjectMemoryTab({
   note,
   edit = false,
   kind,
   history = false,
+  revision,
+  review = false,
+  view,
 }: {
   note: string | undefined;
   edit?: boolean;
   kind?: string | undefined;
   history?: boolean;
+  revision?: number | undefined;
+  review?: boolean;
+  view?: MemoryView | undefined;
 }) {
   const { project } = useProjectDetail();
   return (
@@ -289,6 +392,9 @@ export function ProjectMemoryTab({
       edit={edit}
       kind={kind}
       history={history}
+      revision={revision}
+      review={review}
+      view={view}
       key={project.project_id}
     />
   );
@@ -334,7 +440,7 @@ function DeleteProject({ detail }: { detail: ProjectDetail }) {
       setError(errorMessage(failure, "The project could not be deleted."));
       return;
     }
-    await navigate({ to: "/" });
+    await navigate({ to: "/projects" });
     queryClient.removeQueries({ queryKey: projectQueryKey(project.project_id) });
     void queryClient.invalidateQueries();
   }

@@ -41,16 +41,34 @@ EXPECTED_STATUS: dict[str, str] = {
     "Q-03": "unsupported",  # no ad sets, creatives or live state
     "Q-04": "partial",  # no store page views or analytics split
     "Q-05": "unsupported",  # no Apple Ads keyword data
-    "Q-06": "unsupported",  # no GA4 or Firebase events
-    "Q-07": "unsupported",  # no price/paywall/experiment history, no repo
+    # P22.03/P22.07: the recipe app answers Q-06 from GA4 events_daily and RevenueCat (no firebase events)
+    # and Q-07 partially (repository, builds and offerings; no hist.product_prices or hist.paywall_config):
+    # see expected_status; the other two demo projects have no GA4 property and no repository
+    "Q-06": "unsupported",
+    "Q-07": "unsupported",
     "Q-08": "partial",  # no cross-source identity links
 }
+
+
+def expected_status(question: str, project: str, truths: KnownTruths) -> str:
+    """The evaluator's expectation for one project: ``EXPECTED_STATUS``, except in the project whose GA4
+    ``events_daily`` the demo story seeds (P22.03): GA4 and RevenueCat events answer Q-06, and with the demo
+    repository (P22.05) Q-07 is partial (the evidence, never a forecast)."""
+    recipe = truths.stories.get("recipe") or {}
+    if question == "Q-06" and recipe.get("project_id") == project and "ga4" in recipe:
+        return "answered"
+    if question == "Q-07" and recipe.get("project_id") == project and "repository" in recipe:
+        return "partial"
+    return EXPECTED_STATUS[question]
+
+
 # A refusal must name at least these tables ...
 EXPECTED_MISSING: dict[str, set[str]] = {
     "Q-03": {"core.ad_sets"},
     "Q-05": {"core.asa_keywords", "core.asa_search_terms_daily"},
     "Q-06": {"core.ga4_report_rows", "core.firebase_events"},
-    "Q-07": {"hist.product_prices", "core.project_repos"},
+    # P22.02: the demo fills hist.offerings, so the price/paywall group is met and only the repo is named
+    "Q-07": {"core.project_repos"},
 }
 # ... and may only name tables the demo world never fills (a refusal over existing data is a failure).
 DEMO_FILLED: frozenset[str] = frozenset(
@@ -65,15 +83,32 @@ DEMO_FILLED: frozenset[str] = frozenset(
         "core.subscriptions",
         "core.customer_attributes",
         "core.products",
+        "hist.offerings",
+        "hist.app_builds",
+        "core.ga4_report_rows",
+        "core.project_repos",
         "link.attribution_claims",
         "link.campaign_app",
     }
 )
+STORY_ONLY: frozenset[str] = frozenset({"core.ga4_report_rows", "core.project_repos"})
+"""Tables the demo story fills in the recipe project only (P22.03 GA4, P22.05 repository, P22.07): a refusal
+in another demo project may name them."""
+
+
+def demo_filled(project: str, truths: KnownTruths) -> frozenset[str]:
+    """The tables the demo fills in ``project``: ``DEMO_FILLED``, without ``STORY_ONLY`` outside the story's
+    project."""
+    recipe = truths.stories.get("recipe") or {}
+    return DEMO_FILLED if recipe.get("project_id") == project else DEMO_FILLED - STORY_ONLY
+
+
 # Partial answers must state these unsupported parts (a fragment of the statement).
 EXPECTED_STATED: dict[str, tuple[str, ...]] = {
     "Q-01": ("core.ad_revenue_daily",),
     "Q-02": ("revenue per campaign",),
     "Q-04": ("core.store_engagement_daily",),
+    "Q-07": ("no forecast",),
     "Q-08": ("link.user_identity",),
 }
 # Tables a supported answer must cite in its provenance (U-03).
@@ -86,6 +121,8 @@ EXPECTED_PROVENANCE: dict[str, set[str]] = {
     },
     "Q-02": {"core.ad_perf_campaign_country_daily"},
     "Q-04": {"core.store_installs_daily", "core.revenue_events", "core.fx_rates"},
+    "Q-06": {"core.ga4_report_rows", "core.revenue_events"},
+    "Q-07": {"hist.offerings", "core.ga4_report_rows"},
     "Q-08": {"core.store_installs_daily", "link.attribution_claims", "core.revenue_events"},
 }
 
@@ -228,10 +265,9 @@ def _stated(answer: Answer, fragment: str) -> bool:
     return any(fragment in line for line in answer.unsupported + answer.notes)
 
 
-def _check_status(answer: Answer, out: list[str]) -> bool:
+def _check_status(answer: Answer, want: str, out: list[str], filled: frozenset[str] = DEMO_FILLED) -> bool:
     """Shape checks shared by every question; False when the numbers cannot be compared."""
     where = f"{answer.project} {answer.question}"
-    want = EXPECTED_STATUS[answer.question]
     if answer.status != want:
         out.append(f"{where}: status {answer.status}, expected {want}")
         return False
@@ -245,8 +281,8 @@ def _check_status(answer: Answer, out: list[str]) -> bool:
             out.append(
                 f"{where}: the refusal does not name {sorted(EXPECTED_MISSING[answer.question] - missing)}"
             )
-        if missing & DEMO_FILLED:
-            out.append(f"{where}: refused over data the demo has: {sorted(missing & DEMO_FILLED)}")
+        if missing & filled:
+            out.append(f"{where}: refused over data the demo has: {sorted(missing & filled)}")
         return False
     for fragment in EXPECTED_STATED.get(answer.question, ()):
         if not _stated(answer, fragment):
@@ -364,6 +400,39 @@ def _q08(a: Answer, e: Expected, out: list[str]) -> None:
         out.append(f"{where}: revenue events without a user key are not stated")
 
 
+def _q06(a: Answer, truths: KnownTruths, out: list[str]) -> None:
+    """P22.03: the GA4 steps and the RevenueCat trial events equal the counts the generator drew."""
+    where = f"{a.project} Q-06"
+    recipe = truths.stories["recipe"]
+    label = {"ios": "iOS", "android": "Android"}
+    want_users = {f"{label[t['platform']]}|{t['event']}": int(t["users"]) for t in recipe["ga4"]["totals"]}
+    want_events = {f"{label[t['platform']]}|{t['event']}": int(t["events"]) for t in recipe["ga4"]["totals"]}
+    for name, want in (("ga4_users", want_users), ("ga4_events", want_events)):
+        got = {k: int(v) for k, v in a.numbers[name].items()}
+        if got != want:
+            out.append(f"{where}: {name} {got}, truth {want}")
+    store = {"ios": "app_store", "android": "play_store"}
+    trials: dict[str, int] = defaultdict(int)
+    for row in recipe["daily"]:
+        trials[f"{store[row['platform']]}|trial_start"] += int(row["trial_starts"])
+        trials[f"{store[row['platform']]}|trial_convert"] += int(row["trial_converts"])
+    got_trials = {k: int(v) for k, v in a.numbers["trial_events"].items()}
+    if got_trials != {k: v for k, v in trials.items() if v}:
+        out.append(f"{where}: trial_events {got_trials}, truth {dict(trials)}")
+    if not _stated(a, "never joined per user"):
+        out.append(f"{where}: the aggregate-only comparison of GA4 and RevenueCat is not stated")
+
+
+def _q07(a: Answer, truths: KnownTruths, out: list[str]) -> None:
+    """P22.05: the recipe app's repository is the demo's own copy, bound as its app repository."""
+    want = [f"{truths.stories['recipe']['repository']['repo']}|app"]
+    if a.numbers.get("repos") != want:
+        out.append(f"{a.project} Q-07: repos {a.numbers.get('repos')}, truth {want}")
+    for name in ("offering_rows", "ga4_rows"):
+        if not a.numbers.get(name):
+            out.append(f"{a.project} Q-07: {name} is empty")
+
+
 _CHECKS = {"Q-01": _q01, "Q-02": _q02, "Q-04": _q04, "Q-08": _q08}
 
 
@@ -384,10 +453,16 @@ def evaluate(
         expected = expected_for(project, truths, identity, fx)
         for question in QUESTIONS:
             answer = per_question[question]
-            if _check_status(answer, out):
+            if _check_status(
+                answer, expected_status(question, project, truths), out, demo_filled(project, truths)
+            ):
                 check = _CHECKS.get(question)
                 if check is not None:
                     check(answer, expected, out)
+                elif question == "Q-06":
+                    _q06(answer, truths, out)
+                elif question == "Q-07":
+                    _q07(answer, truths, out)
     # the demo's traps must surface somewhere in the answers (docs/connectors/testing.md)
     q08 = [per_question["Q-08"] for per_question in answers.values() if "Q-08" in per_question]
     if q08 and not any(a.numbers.get("suppressed_claim_rows", {}).get("apple_ads") for a in q08):

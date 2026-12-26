@@ -3,9 +3,9 @@
 """The Settings page's shared logic (P2.09, P17.18, R-MCP): one code path for the panel and MCP.
 
 - ``settings_state`` is the body of ``GET /api/settings`` (``getSettings``) and of ``settings_get``: the
-  public URL, backups, retention, security (TOTP, the master key and the ``mia rotate-key`` command), the
-  update check and "about". No secret and no key material: only the key id, where the key comes from and the
-  rotation state (U-08, S-01).
+  public URL with the read-only local address (``MIA_LOCAL_URL``, P20.03), backups, retention, security
+  (TOTP, the master key and the ``mia rotate-key`` command), the update check and "about". No secret and no
+  key material: only the key id, where the key comes from and the rotation state (U-08, S-01).
 - ``public_url_settings``, ``backup_settings``, ``retention_settings`` and ``update_check_settings`` are the
   answers of the four ``PUT /api/settings/*`` routes after their change.
 - ``classify_change`` sorts a change ``settings_set`` was asked for: what it may apply at once (a higher
@@ -13,10 +13,14 @@
   Settings page (a public URL change: the OAuth audience, S-09; the update check on: an outbound call, U-05;
   a lower backup keep or a shorter retention: irreversible deletions; a compaction change: a lake rewrite).
 
-The models keep their names and fields: ``panel/openapi.json`` does not change.
+The models keep their names; P24.39 added the backups' ``schedule`` and ``next_after``. P24.41 added
+``outbound``: the hosts MIA may call, per source (the U-05 allowlist), with each source's newest finished pull
+and its connections whose newest egress refusal has no later done pull. Jobs are recorded, not requests: no
+call log and no count beyond the connections (U-01).
 """
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,14 +28,21 @@ from resource import RLIM_INFINITY
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, select
 
 from mia import __version__
-from mia.mcp.tokens import endpoint_url
+from mia.backup import DAILY_BACKUP_INTERVAL, local_backups
+from mia.connectors.base.errors import EGRESS
+from mia.connectors.base.releases import UPDATE_EGRESS
+from mia.connectors.base.spec import ConnectorSpec
+from mia.mcp.tokens import endpoint_url, local_origin
 from mia.runtime import open_file_limit
 from mia.state import SqliteRecordStore
+from mia.state.builtin import builtin_pulls_on
+from mia.state.demo import demo_connections
 from mia.state.generations import GenerationStore
 from mia.state.migrations import current_revision
+from mia.state.schema import connections, jobs
 from mia.state.settings import (
     LAST_UPGRADE_KEY,
     MAX_BACKUP_KEEP,
@@ -47,6 +58,7 @@ from mia.state.settings import (
     set_update_check_enabled,
     update_check_enabled,
 )
+from mia.state.setup import MODE_KEY
 from mia.upgrade import LAKE_FORMAT_VERSION, lake_format
 from mia.vault.master import LoadedMasterKey, MasterKeySource
 
@@ -56,8 +68,11 @@ __all__ = [
     "MAX_DEEP_MODE_MONTHS",
     "AboutInfo",
     "BackupFile",
+    "BackupSchedule",
     "BackupSettings",
     "MasterKeyInfo",
+    "OutboundRefusal",
+    "OutboundSource",
     "PublicUrlSettings",
     "RetentionSettings",
     "SecuritySettings",
@@ -68,6 +83,7 @@ __all__ = [
     "apply_safe",
     "backup_settings",
     "classify_change",
+    "outbound_sources",
     "public_url_settings",
     "retention_settings",
     "settings_state",
@@ -79,6 +95,7 @@ BACKUPS_DIR: Final = "backups"
 MAX_BACKUP_FILES: Final = 200
 MAX_DEEP_MODE_MONTHS: Final = 120
 RotationState = Literal["ready", "rotating", "restart_required", "environment"]
+BackupSchedule = Literal["daily", "off"]
 
 
 class _Body(BaseModel):
@@ -90,6 +107,9 @@ class PublicUrlSettings(_Body):
     """``https://host[:port]``; ``None``: local use only."""
     mcp_endpoint: str
     """The MCP address agents use: ``<public URL>/mcp``, else the loopback address."""
+    local_url: str
+    """The panel and ``/mcp`` on this server's loopback interface (``MIA_LOCAL_URL``, P20.03): set by the
+    environment, never writable in the panel or over MCP."""
 
 
 class BackupFile(_Body):
@@ -105,6 +125,14 @@ class BackupSettings(_Body):
     directory: str
     files: list[BackupFile]
     """The files in the backup folder, newest first."""
+    schedule: BackupSchedule
+    """``daily``: the service takes a local backup when it starts and then once the newest is a day old,
+    checked every hour (``daily_backup``, P10.05); ``off``: this process runs no scheduler
+    (``create_app(scheduler=False)``) and takes no automatic backup (P24.39)."""
+    next_after: str | None
+    """The newest local backup's time plus the daily interval (UTC ``Z``): the next automatic backup runs at
+    the first hourly check after it. ``None`` with no backup yet (the next check takes one) or with the
+    schedule off."""
 
 
 class RetentionSettings(_Body):
@@ -161,6 +189,45 @@ class AboutInfo(_Body):
     """Set when the hard ``nofile`` limit is below 65,536: a lake of many pull files may not open."""
 
 
+class OutboundRefusal(_Body):
+    connection_id: str
+    at: str
+    """When the refused pull ended (UTC ``Z``)."""
+
+
+OffReason = Literal["demo", "not_added", "no_active_connection", "no_source_yet", "switched_off"]
+"""Why an outbound row is off (P24.55). ``no_source_yet``: a built-in source waits for the install's first
+real source (P24.85); ``demo``: only the demo's data is here (a built-in source then waits too)."""
+
+
+class OutboundSource(_Body):
+    source: str
+    """The connector id; ``update_check`` for MIA's own release check."""
+    display_name: str
+    hosts: list[str]
+    """The source's egress allowlist, sorted: every call of the source goes to one of these hosts (U-05)."""
+    connections: int
+    """The source's connections (``0`` for the update check)."""
+    last_pull_finished_at: str | None
+    """The newest done pull, backfill or gap fill of any of its connections (UTC ``Z``); for the update
+    check the last check's time. ``None``: none yet. MIA records jobs, not single requests."""
+    on: bool
+    """At least one connection outside the demo set is active; for the update check, whether the check is
+    on. A demo connection never leaves the process, so a source with only demo connections is off."""
+    off_reason: OffReason | None = None
+    """Why the row is off (P24.55); ``None`` when on. ``demo``: demo data only (on a demo install the ECB
+    rates too: the demo uses sample rates); ``no_source_yet``: the built-in ECB pull waits until the
+    install's first real source is connected (P24.85); ``not_added``: the built-in ECB connection is not
+    added yet (the scheduler adds it at start); ``no_active_connection``: none of its connections is active;
+    ``switched_off``: the update check is off in Settings, General."""
+    refused: list[OutboundRefusal]
+    """Connections whose newest pull that failed because a host was not allowed (``error_kind`` ``egress``)
+    has no later done pull."""
+    host_reasons: dict[str, str] = {}
+    """Why each wildcard (``*.``) host is allowed (P24.62, U-05), from the connector's ``egress_reasons``
+    unchanged; an exact host has no entry. ``{}`` for the update check."""
+
+
 class SettingsState(_Body):
     public_url: PublicUrlSettings
     backups: BackupSettings
@@ -168,6 +235,7 @@ class SettingsState(_Body):
     security: SecuritySettings
     update_check: UpdateCheckSettings
     about: AboutInfo
+    outbound: list[OutboundSource]
 
 
 # --- reads -----------------------------------------------------------------------------------------------
@@ -227,16 +295,30 @@ def _master_key(engine: Engine, loaded: LoadedMasterKey, folder: Path) -> Master
 def public_url_settings(engine: Engine) -> PublicUrlSettings:
     """The answer of ``PUT /api/settings/public-url`` and the ``public_url`` part of the page."""
     configured = public_url(engine)
-    return PublicUrlSettings(public_url=configured, mcp_endpoint=endpoint_url(configured))
+    return PublicUrlSettings(
+        public_url=configured, mcp_endpoint=endpoint_url(configured), local_url=local_origin()
+    )
 
 
-def backup_settings(engine: Engine, folder: Path) -> BackupSettings:
-    """The answer of ``PUT /api/settings/backups`` and the ``backups`` part of the page."""
+def _next_after(folder: Path, schedule: BackupSchedule) -> str | None:
+    if schedule == "off":
+        return None
+    newest = local_backups(folder)
+    if not newest:
+        return None
+    return _iso(datetime.fromtimestamp(newest[0].stat().st_mtime, UTC) + DAILY_BACKUP_INTERVAL)
+
+
+def backup_settings(engine: Engine, folder: Path, *, schedule: BackupSchedule) -> BackupSettings:
+    """The answer of ``PUT /api/settings/backups`` and the ``backups`` part of the page; ``schedule`` is
+    whether this process runs the daily backup (``app.state.backup_schedule``)."""
     return BackupSettings(
         keep=backup_keep(engine),
         max_keep=MAX_BACKUP_KEEP,
         directory=str(folder / BACKUPS_DIR),
         files=_backups(folder),
+        schedule=schedule,
+        next_after=_next_after(folder, schedule),
     )
 
 
@@ -269,6 +351,118 @@ def update_check_settings(engine: Engine) -> UpdateCheckSettings:
     )
 
 
+BUILTIN_SOURCES: Final[dict[str, str]] = {"ecb_fx": "ECB exchange rates (built-in)"}
+"""Sources listed even without a connection, under the panel's name."""
+UPDATE_CHECK_SOURCE: Final = "update_check"
+PULL_KINDS: Final = ("pull", "backfill", "gap_fill")
+
+
+def _shipped_specs() -> Mapping[str, ConnectorSpec]:
+    from mia.connectors.registry import CONNECTORS  # the connectors load lazily
+
+    out: dict[str, ConnectorSpec] = {}
+    for factory in CONNECTORS:
+        spec = getattr(factory(), "spec", None)
+        if isinstance(spec, ConnectorSpec):
+            out[spec.id] = spec
+    return out
+
+
+def _job_time(value: str) -> str:
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value
+    return _iso(moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC))
+
+
+def outbound_sources(
+    engine: Engine, *, specs: Mapping[str, ConnectorSpec] | None = None
+) -> list[OutboundSource]:
+    """Every source that may call out, with its allowed hosts (P24.41, U-05): one row per shipped source with
+    at least one connection, the built-in ECB exchange rates and the update check, in the registry's order."""
+    shipped = _shipped_specs() if specs is None else specs
+    demo_install = get_setting(engine, MODE_KEY) == "demo"
+    demo = demo_connections(engine)
+    real_source = builtin_pulls_on(engine)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(connections.c.connection_id, connections.c.source, connections.c.status)
+        ).all()
+        last_done = {
+            r.source_id: r.finished
+            for r in conn.execute(
+                select(jobs.c.source_id, func.max(jobs.c.finished_at).label("finished"))
+                .where(jobs.c.status == "done", jobs.c.kind.in_(PULL_KINDS), jobs.c.finished_at.is_not(None))
+                .group_by(jobs.c.source_id)
+            ).all()
+        }
+        last_refused = {
+            r.source_id: r.finished
+            for r in conn.execute(
+                select(jobs.c.source_id, func.max(jobs.c.finished_at).label("finished"))
+                .where(
+                    jobs.c.status == "failed",
+                    jobs.c.error_kind == EGRESS,
+                    jobs.c.kind.in_(PULL_KINDS),
+                    jobs.c.finished_at.is_not(None),
+                )
+                .group_by(jobs.c.source_id)
+            ).all()
+        }
+    out: list[OutboundSource] = []
+    for source, spec in shipped.items():
+        mine = sorted(r.connection_id for r in rows if r.source == source)
+        if not mine and source not in BUILTIN_SOURCES:
+            continue
+        finished = [last_done[c] for c in mine if c in last_done]
+        refused = [
+            OutboundRefusal(connection_id=c, at=_job_time(last_refused[c]))
+            for c in mine
+            if c in last_refused and (c not in last_done or last_done[c] < last_refused[c])
+        ]
+        reason: OffReason | None = None
+        if source in BUILTIN_SOURCES and not real_source:
+            # P24.85: the built-in pull waits for the first real source, whether or not its connection exists
+            reason = "demo" if demo_install else "no_source_yet"
+        elif not mine:
+            reason = "demo" if demo_install else "not_added"  # only a built-in source has a row without one
+        elif all(c in demo for c in mine):
+            reason = "demo"  # demo connections never leave the process
+        elif not any(
+            r.status == "active" and r.connection_id not in demo for r in rows if r.source == source
+        ):
+            reason = "no_active_connection"
+        out.append(
+            OutboundSource(
+                source=source,
+                display_name=BUILTIN_SOURCES.get(source, spec.display_name),
+                hosts=sorted(spec.egress_domains),
+                connections=len(mine),
+                last_pull_finished_at=_job_time(max(finished)) if finished else None,
+                on=reason is None,
+                off_reason=reason,
+                refused=refused,
+                host_reasons=dict(spec.egress_reasons),
+            )
+        )
+    check = update_check_settings(engine)
+    out.append(
+        OutboundSource(
+            source=UPDATE_CHECK_SOURCE,
+            display_name="Update check",
+            hosts=sorted(UPDATE_EGRESS),
+            connections=0,
+            last_pull_finished_at=check.checked_at,
+            on=check.enabled,
+            off_reason=None if check.enabled else "switched_off",
+            refused=[],
+            host_reasons={},
+        )
+    )
+    return out
+
+
 def _last_upgrade(engine: Engine) -> str | None:
     last = get_setting(engine, LAST_UPGRADE_KEY)
     if not isinstance(last, dict):
@@ -278,14 +472,19 @@ def _last_upgrade(engine: Engine) -> str | None:
 
 
 def settings_state(
-    engine: Engine, folder: Path, *, totp_enabled: bool, loaded: LoadedMasterKey
+    engine: Engine,
+    folder: Path,
+    *,
+    totp_enabled: bool,
+    loaded: LoadedMasterKey,
+    backup_schedule: BackupSchedule,
 ) -> SettingsState:
     """``GET /api/settings`` (``getSettings``) and ``settings_get``: every setting, no key material."""
     generation = GenerationStore(engine).current()
     nofile = open_file_limit()
     return SettingsState(
         public_url=public_url_settings(engine),
-        backups=backup_settings(engine, folder),
+        backups=backup_settings(engine, folder, schedule=backup_schedule),
         retention=retention_settings(engine),
         security=SecuritySettings(totp_enabled=totp_enabled, master_key=_master_key(engine, loaded, folder)),
         update_check=update_check_settings(engine),
@@ -302,6 +501,7 @@ def settings_state(
             open_file_limit=None if nofile.soft == RLIM_INFINITY else nofile.soft,
             open_file_warning=nofile.warning,
         ),
+        outbound=outbound_sources(engine),
     )
 
 

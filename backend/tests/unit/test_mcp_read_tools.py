@@ -42,6 +42,14 @@ from mcp.types import CallToolResult, TextContent
 from mia.app import create_app
 from mia.build import build_id
 from mia.demo.generator import write_demo
+from mia.demo.identity import (
+    ADS_PROJECT_ID,
+    PROJECT_NAMES,
+    REFUND_PROJECT_ID,
+    STORY_PROJECT_ID,
+    project_slug,
+    reverse_domain,
+)
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.budget import DEFAULT_BUDGET, tokens
 from mia.mcp.memory_write_tools import MEMORY_WRITE_TOOLS
@@ -50,7 +58,7 @@ from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, containe
 from mia.mcp.repo_tools import REPO_TOOLS
 from mia.mcp.sandbox.runner import Worker
 from mia.mcp.server import MCP_PATH
-from mia.mcp.tokens import TokenStore
+from mia.mcp.tokens import SCOPES, TokenStore
 from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
@@ -59,8 +67,20 @@ from mia.supervisor import QueryError, QueryResult, QueryTimeout
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
-PUZZLE = "prj-puzzle-pals"
-HABIT = "prj-habit-harbor"
+PUZZLE = ADS_PROJECT_ID
+HABIT = REFUND_PROJECT_ID
+PUZZLE_NAME = PROJECT_NAMES[0]
+PUZZLE_SLUG = project_slug(PUZZLE_NAME)
+_first, _second = PROJECT_NAMES[0].split()
+PUZZLE_PART = f"{_first} {_second[:3]}"
+"""The puzzle game's name with its second word cut to three letters, as an agent might type it."""
+
+
+def _typo(name: str) -> str:
+    """The name with the third letter of each word doubled, a misspelling the fuzzy match still finds."""
+    return " ".join(w[:3] + w[2] + w[3:] for w in name.split())
+
+
 DATA_TOOLS = ("project_overview", "sql_query", "sql_page", "sync_status", "entity_history")
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
@@ -80,7 +100,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     engine = open_state(state_path(folder))
     try:
         store = ProjectStore(engine)
-        write_demo(folder, store, start=date(2025, 10, 1), months=2)
+        write_demo(folder, store, end=date(2025, 11, 30), months=2)
         target = folder / "mia.duckdb"
         rebuild_warehouse(
             folder / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), store.snapshot()
@@ -92,6 +112,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         tokens = TokenStore(engine)
         issued = {
             "all": tokens.create("all").token,
+            "every": tokens.create("every", scopes=list(SCOPES)).token,  # P25.22: lists the whole registry
             "puzzle": tokens.create("puzzle", projects=[PUZZLE]).token,
             "habit": tokens.create("habit", projects=[HABIT]).token,
             "propose": tokens.create("propose", scopes=["propose"]).token,
@@ -146,7 +167,7 @@ def error(result: CallToolResult) -> str:
 
 
 async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(site: dict[str, str]) -> None:
-    http = create_mcp_http_client(headers={"Authorization": f"Bearer {site['all']}"})
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {site['every']}"})
     async with http, Client(streamable_http_client(site["url"], http_client=http)) as client:
         tools = (await client.list_tools()).tools
     names = [t.name for t in tools]
@@ -163,7 +184,9 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_credential_link",
             "setup_status",
             "setup_step",
+            "setup_admin_link",
             "human_step_link",
+            "human_requests_list",  # P24.10
             "sources_catalog",
             "connections_list",
             "connection_get",
@@ -196,8 +219,10 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "settings_set",
             "logs_get",
             "mcp_calls_list",
+            "activity_list",  # P24.03
             "tokens_list",
             "token_revoke",
+            "mcp_token_create",  # P17.21
             "mcp_bundle_get",
             "oauth_clients_list",
             "oauth_client_create",
@@ -233,6 +258,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_test",
             "connection_credential_link",
             "setup_step",
+            "setup_admin_link",
             "connection_create",
             "connection_update",
             "stream_set",
@@ -256,6 +282,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "unassigned_assign",  # P17.17
             "settings_set",  # P17.18
             "token_revoke",  # P17.20
+            "mcp_token_create",  # P17.21: stores a single-use reveal link
             "oauth_client_create",  # P17.22
             "oauth_client_revoke",  # P17.22
             "oauth_grant_revoke",  # P17.22
@@ -263,6 +290,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "guardrails_set",  # P17.24
             "actions_undo_propose",  # P17.26
             "action_verify_manual",  # P17.26
+            "actions_review_link",  # P17.27: stores a single-use review link
             "backup_create",  # P17.28
             "warehouse_rebuild",  # P17.29
             "lake_compact",  # P17.29
@@ -328,8 +356,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
 
 def test_match_score_prefers_word_prefixes() -> None:
     assert match_score("twitter video download", "Twitter Video Downloader") >= 0.9
-    assert match_score("puzzlepals", "com.demostudio.puzzlepals") >= 0.75
-    assert match_score("bravo", "Puzzle Pals") < 0.3
+    assert match_score(PUZZLE_SLUG.replace("-", ""), reverse_domain(PUZZLE_SLUG)) >= 0.75
+    assert match_score("bravo", PROJECT_NAMES[0]) < 0.3
 
 
 def test_contained_score_finds_a_field_inside_longer_text() -> None:
@@ -337,11 +365,11 @@ def test_contained_score_finds_a_field_inside_longer_text() -> None:
     assert contained_score(text, "com.xxx.vpnatlantica") == 1.0
     assert contained_score(text, "1234567890") == 1.0
     assert contained_score(text, "VPN Atlantica") == 0.95
-    assert contained_score("puzzle pal app", "Puzzle Pals") == 0.9
+    assert contained_score(f"{PUZZLE_PART.lower()} app", PROJECT_NAMES[0]) == 0.9
     assert contained_score("vpn", "vpn") == 0.0  # under four characters
     assert contained_score("12345678901", "1234567890") == 0.0  # a number is matched whole, never a prefix
     assert contained_score("id 1234", "1234567890") == 0.0
-    assert contained_score("", "Puzzle Pals") == contained_score("puzzle", "") == 0.0
+    assert contained_score("", PROJECT_NAMES[0]) == contained_score("puzzle", "") == 0.0
 
 
 @pytest.mark.parametrize(
@@ -353,7 +381,7 @@ def test_contained_score_finds_a_field_inside_longer_text() -> None:
         ("all apps revenue last week", "Allspark"),
         ("which game earns most", "Gamebox"),
         ("vpn china revenue", "VPN Atlantica"),
-        ("the puzzle app", "Puzzle Pals"),
+        ("the puzzle app", PROJECT_NAMES[0]),
         ("pro plan churn", "Pro"),
         ("app installs", "app"),
         ("vpn revenue", "vpn"),
@@ -369,11 +397,11 @@ async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, st
         site,
         "all",
         [
-            ("project_resolve", {"text": "puzzle pal"}),
-            ("project_resolve", {"text": "Habbit Harbour"}),
+            ("project_resolve", {"text": PUZZLE_PART.lower()}),
+            ("project_resolve", {"text": _typo(PROJECT_NAMES[1])}),
             ("project_resolve", {"text": "com.demostudio"}),
             ("project_resolve", {"text": "zzzz qqqq"}),
-            ("project_resolve", {"text": "snap"}),
+            ("project_resolve", {"text": PROJECT_NAMES[2].split()[0].lower()}),
         ],
     )
     got = ok(clear)
@@ -387,8 +415,8 @@ async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, st
     assert len(amb["candidates"]) == 3
     assert all(0 < c["confidence"] <= 1 for c in amb["candidates"])
     assert ok(nothing)["status"] == "no_match"
-    assert ok(partial)["project_id"] == "prj-snap-recipes"
-    restricted = ok(await call(site, "puzzle", "project_resolve", text="habit harbor"))
+    assert ok(partial)["project_id"] == STORY_PROJECT_ID
+    restricted = ok(await call(site, "puzzle", "project_resolve", text=PROJECT_NAMES[1].lower()))
     assert restricted["project_id"] is None
     assert all(c["project_id"] == PUZZLE for c in restricted["candidates"])
 
@@ -403,8 +431,8 @@ async def test_project_resolve_text_naming_several_identifiers(site: dict[str, s
         site,
         "all",
         [
-            ("project_resolve", {"text": f"Puzzle Pal (iOS {adam}, Android {package})"}),
-            ("project_resolve", {"text": "puzzle pal app"}),
+            ("project_resolve", {"text": f"{PUZZLE_PART} (iOS {adam}, Android {package})"}),
+            ("project_resolve", {"text": f"{PUZZLE_PART.lower()} app"}),
             ("project_resolve", {"text": "com.demostudio"}),
             ("project_resolve", {"text": "zzzz qqqq"}),
         ],
@@ -419,7 +447,7 @@ async def test_project_resolve_text_naming_several_identifiers(site: dict[str, s
     assert (amb["status"], amb["project_id"], len(amb["candidates"])) == ("ambiguous", None, 3)
     assert ok(nothing)["status"] == "no_match"
     # a text naming two projects stays ambiguous
-    two = ok(await call(site, "all", "project_resolve", text="Puzzle Pals or Habit Harbor"))
+    two = ok(await call(site, "all", "project_resolve", text=f"{PROJECT_NAMES[0]} or {PROJECT_NAMES[1]}"))
     assert (two["status"], two["project_id"]) == ("ambiguous", None)
     assert {c["project_id"] for c in two["candidates"]} >= {PUZZLE, HABIT}
 
@@ -431,7 +459,7 @@ async def test_project_resolve_never_shows_a_project_outside_the_token(site: dic
     adam = next(a["app"] for a in apps if a["app"].isdigit())
     package = next(a["app"] for a in apps if "." in a["app"])
     got = ok(
-        await call(site, "habit", "project_resolve", text=f"Puzzle Pals (iOS {adam}, Android {package})")
+        await call(site, "habit", "project_resolve", text=f"{PUZZLE_NAME} (iOS {adam}, Android {package})")
     )
     assert (got["status"], got["project_id"]) != ("resolved", PUZZLE)
     assert got["project_id"] is None
@@ -460,7 +488,7 @@ async def test_project_resolve_does_not_resolve_a_generic_question(site: dict[st
 
 async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]) -> None:
     listing = ok(await call(site, "all", "projects_list"))
-    assert {p["project_id"] for p in listing["projects"]} == {PUZZLE, HABIT, "prj-snap-recipes"}
+    assert {p["project_id"] for p in listing["projects"]} == {PUZZLE, HABIT, STORY_PROJECT_ID}
     assert listing["portfolio_access"] is True
     assert all(p["apps"] and p["sources"] for p in listing["projects"])
     mine = ok(await call(site, "puzzle", "projects_list"))
@@ -494,8 +522,8 @@ EMPTY_MEMORY = (
 
 async def test_project_overview_carries_memory_brief(site: dict[str, str]) -> None:
     """P18.14: an agent that follows the instructions has the project's brief after ``project_overview``
-    without asking. The demo seeds Puzzle Pals with the overview and ads hubs, one topic and a runlog of
-    three entries (all system writes, so the three non-runlog notes are unconfirmed); Habit Harbor has no
+    without asking. The demo seeds the puzzle game with the overview and ads hubs, one topic and a runlog of
+    three entries (all system writes, so the three non-runlog notes are unconfirmed); the habit tracker has no
     memory and gets the empty-memory sentence instead of a brief. The brief is the generated one (ADR-0054,
     at most 8,500 B), escaped onto one line and listed in ``untrusted`` (S-08)."""
     from mia.mcp.untrusted import escape
@@ -509,11 +537,11 @@ async def test_project_overview_carries_memory_brief(site: dict[str, str]) -> No
     try:
         store = MemoryStore(engine)
         notes = store.list(PUZZLE)
-        expected = brief_for(store, PUZZLE, "Puzzle Pals", today=datetime.now(UTC).date())
+        expected = brief_for(store, PUZZLE, PROJECT_NAMES[0], today=datetime.now(UTC).date())
     finally:
         engine.dispose()
     assert size(expected) <= MAX_BRIEF_BYTES
-    assert expected.startswith("project memory of Puzzle Pals: 4 notes, ")
+    assert expected.startswith(f"project memory of {PROJECT_NAMES[0]}: 4 notes, ")
     assert memory["brief"] == escape(expected)
     assert "\n" not in memory["brief"]
     assert "[[campaign-naming]]" in memory["brief"]
@@ -850,9 +878,16 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     from mia.connectors.ecb_fx import EcbFxConnector
     from mia.connectors.ecb_fx.fake import FakeEcbApi
     from mia.lake.writer import LakeWriter
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state.builtin import BUILTIN_ECB_FX
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
 
     for who in ("solo", "all"):
-        assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+        # P24.85: no real source yet, so the built-in pull waits and the warning says so
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+        assert "off until the first real source is connected" in warning
+        assert "demo" not in warning  # a connect-mode install
     assert _ecb_warnings(ok(await call(ecb_site, "solo", "project_overview", project=SOLO)))
     for who, project in (("solo", SOLO), ("all", "portfolio")):
         status = ok(await call(ecb_site, who, "sync_status", project=project))
@@ -862,17 +897,63 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
 
     today = datetime.now(UTC).date()
     connector = EcbFxConnector()
-    await connector.pull_to_lake(
-        make_client(connector.egress_domains, FakeEcbApi()),
-        LakeWriter(ecb_site["folder"] / "lake"),
-        today - timedelta(days=6),
-        today,
-    )
+
+    def finished_job(engine: Any, day: date) -> None:
+        queue, at = JobQueue(engine), datetime(day.year, day.month, day.day, tzinfo=UTC)
+        job = queue.enqueue(JobKind.PULL, BUILTIN_ECB_FX, "daily_rates", priority=Priority.PULL, now=at)
+        assert job is not None
+        assert queue.claim(job, at)
+        queue.complete(job, at)
+
+    async def pull_and_publish(n: int, start: int, end: int, *, real_source: bool = False) -> None:
+        await connector.pull_to_lake(
+            make_client(connector.egress_domains, FakeEcbApi()),
+            LakeWriter(ecb_site["folder"] / "lake"),
+            today - timedelta(days=start),
+            today - timedelta(days=end),
+        )
+        engine = open_state(state_path(ecb_site["folder"]))
+        try:
+            finished_job(engine, today - timedelta(days=end))
+            if real_source:
+                ProjectStore(engine).add_connection(
+                    "conn-real",
+                    source="revenuecat",
+                    level="project",
+                    display_name="Real",
+                    owner_project_id=SOLO,
+                )
+            _publish(engine, ecb_site["folder"], n)
+        finally:
+            engine.dispose()
+
+    # P24.85 pre-merge review: pulls of an earlier version, old by now, and still no real source: the pull is
+    # off on purpose, so the warning says that and not that the rates are stale
+    await pull_and_publish(2, 46, 40)
+    for who in ("solo", "all"):
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+        assert "off until the first real source is connected" in warning
+        assert f"; 1 earlier pull stays in the lake (last {today - timedelta(days=40)}" in warning
+        assert "older than the last fixing day" not in warning
+        assert "demo" not in warning
+    (warning,) = _ecb_warnings(ok(await call(ecb_site, "solo", "sync_status", project=SOLO)))
+    assert "1 earlier pull stays in the lake" in warning
     engine = open_state(state_path(ecb_site["folder"]))
-    try:
-        _publish(engine, ecb_site["folder"], 2)
+    try:  # the same install in demo mode: the sample rates are named
+        set_setting(engine, MODE_KEY, "demo")
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, "all", "mia_overview")))
+        assert "core.fx_rates holds the demo's sample rates" in warning
+        assert "1 earlier pull stays in the lake" in warning
+        assert "and replaces the sample rates on overlapping days" in warning
+        finished_job(engine, today - timedelta(days=39))
+        (warning,) = _ecb_warnings(ok(await call(ecb_site, "all", "mia_overview")))
+        assert f"; 2 earlier pulls stay in the lake (last {today - timedelta(days=39)}" in warning
+        assert "and replace the sample rates on overlapping days" in warning
+        set_setting(engine, MODE_KEY, "connect")
     finally:
         engine.dispose()
+
+    await pull_and_publish(3, 6, 0, real_source=True)
     for who in ("solo", "all"):
         assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview"))) == []
     status = ok(await call(ecb_site, "solo", "sync_status", project=SOLO))

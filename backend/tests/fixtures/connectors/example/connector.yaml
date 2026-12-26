@@ -19,6 +19,8 @@ auth:
 egress_domains:
   - api.example.com
   - "*.reports.example.com"
+egress_reasons:
+  "*.reports.example.com": pre-signed report downloads, read only
 rate_limit:
   requests_per_second: 2
   requests_per_hour: 300

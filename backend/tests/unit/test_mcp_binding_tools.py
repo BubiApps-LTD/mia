@@ -35,6 +35,7 @@ from mia.state.connections import credential_record_id
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
 from mia.vault import Secret, Vault
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -87,7 +88,12 @@ def site(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
     connector = _FakeAds()
     app.state.source_connectors = {connector.spec.id: connector}
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine: Engine = app.state.state_engine
         store = ProjectStore(engine)
         store.create_project("Alpha", project_id=PROJECT_A)

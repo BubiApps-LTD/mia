@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { EllipsisIcon } from "lucide-react";
+import { EllipsisIcon, LogInIcon } from "lucide-react";
 import { useState } from "react";
 
 import type { BindingCreate, ConnectionSummary, ProjectDetail } from "@/api/client";
@@ -34,8 +34,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HealthBadge, KindBadge, SyncLine, SyncNowButton } from "@/connections/parts";
+import { useSignIn } from "@/connections/sign-in";
+import { signInProvider } from "@/connections/state";
 import { projectConnections } from "@/projects/overview-state";
-import { assignedParts, useProjectUpdate } from "@/projects/shared";
+import { assignedParts, partsSummary, useProjectUpdate } from "@/projects/shared";
 import { ProviderDialog } from "@/sources/provider-dialog";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -147,6 +149,7 @@ function SourceRow({
 }) {
   const shared = c.level === "account";
   const parts = assignedParts(bindings);
+  const summary = partsSummary(parts);
   return (
     <div
       className="flex items-start gap-3 rounded-lg border border-border p-3"
@@ -160,12 +163,31 @@ function SourceRow({
           <HealthBadge connection={c} />
         </div>
         <SyncLine connection={c} className="block text-sm text-muted-foreground" />
-        <p className="text-sm" data-assigned="">
-          {parts.length === 0
-            ? "Everything this key reads belongs to this project."
-            : parts.map((part, index) => (
-                <span key={`${part.words}/${part.id}`}>
-                  {index === 0 ? null : " · "}
+        {summary === null ? (
+          <p className="text-sm" data-assigned="">
+            {parts.length === 0
+              ? "Everything this key reads belongs to this project."
+              : parts.map((part, index) => (
+                  <span key={`${part.words}/${part.id}`}>
+                    {index === 0 ? null : " · "}
+                    {part.words}{" "}
+                    {part.name === null ? (
+                      <span className="font-mono text-muted-foreground">{part.id}</span>
+                    ) : (
+                      <>
+                        {part.name} <span className="text-muted-foreground">({part.id})</span>
+                      </>
+                    )}
+                  </span>
+                ))}
+          </p>
+        ) : (
+          // P24.05 (X-06): many parts read as a count; their names and IDs wait in the disclosure
+          <details className="text-sm" data-assigned="">
+            <summary className="cursor-pointer">{summary} assigned</summary>
+            <ul className="mt-1 space-y-0.5 pl-4">
+              {parts.map((part) => (
+                <li key={`${part.words}/${part.id}`}>
                   {part.words}{" "}
                   {part.name === null ? (
                     <span className="font-mono text-muted-foreground">{part.id}</span>
@@ -174,12 +196,17 @@ function SourceRow({
                       {part.name} <span className="text-muted-foreground">({part.id})</span>
                     </>
                   )}
-                </span>
+                </li>
               ))}
-        </p>
+            </ul>
+          </details>
+        )}
       </div>
-      {/* R-06: Sync now on each row, so a first sync never waits on a trip to the connection page */}
-      {c.sync.can_sync_now || c.sync.activity !== "idle" ? (
+      {/* R-06: Sync now on each row, so a first sync never waits on a trip to the connection page;
+          P24.58 (INDIE-03): a source that waits for its sign-in has the sign-in in that slot instead */}
+      {c.needs_sign_in ? (
+        <SignInButton connection={c} />
+      ) : c.sync.can_sync_now || c.sync.activity !== "idle" ? (
         <SyncNowButton connection={c} size="sm" label={c.display_name} />
       ) : null}
       <DropdownMenu>
@@ -205,6 +232,20 @@ function SourceRow({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
+    </div>
+  );
+}
+
+/** The card's primary action while the source waits for its browser sign-in: nothing syncs before it. */
+function SignInButton({ connection: c }: { connection: ConnectionSummary }) {
+  const { error, start } = useSignIn(c.connection_id);
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button size="sm" onClick={() => void start()}>
+        <LogInIcon aria-hidden="true" />
+        Sign in with {signInProvider(c.source)}
+      </Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
 }

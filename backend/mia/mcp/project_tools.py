@@ -78,7 +78,7 @@ from mia.manage.projects import (
     usable_connections,
 )
 from mia.mcp.elicit import confirmation, declares_form, need_confirm
-from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
+from mia.mcp.human_tools import STEP_PAGES, page_origin
 from mia.mcp.read_tools import BoundPart, UntrustedFields, UsableConnection
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.untrusted import escape, field_mark
@@ -92,7 +92,6 @@ from mia.state.projects import (
     ProjectSnapshot,
     ProjectStore,
 )
-from mia.state.settings import public_url
 
 __all__ = [
     "APP_TOOLS",
@@ -664,7 +663,6 @@ class ProjectToolService:
             tokens: tuple[str, ...] = (),
             page: str | None = None,
         ) -> ProjectDeleteResult:
-            base = public_url(engine)
             return ProjectDeleteResult(
                 provenance=(
                     f"provenance: MIA's own project record (the panel's Project Settings), read by MIA "
@@ -682,7 +680,7 @@ class ProjectToolService:
                 outcome=outcome,
                 deleted_connections=list(connections),
                 revoked_tokens=list(tokens),
-                url=None if page is None else f"{(base or LOOPBACK_ORIGIN).rstrip('/')}{page}",
+                url=None if page is None else f"{page_origin(engine)}{page}",
                 panel_page=page,
             )
 

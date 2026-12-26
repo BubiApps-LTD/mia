@@ -11,22 +11,43 @@ import type {
   MemorySearchHit,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { memoryQueryKey, useMemoryNote, useMemorySearch, useProjectMemory } from "@/api/queries";
+import {
+  memoryQueryKey,
+  useActivity,
+  useMemoryNote,
+  useMemorySearch,
+  useProjectMemory,
+} from "@/api/queries";
 import { ErrorText } from "@/components/form";
 import { ListSearch, NoMatches } from "@/components/list-search";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { utcText } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { renderMarkdown } from "@/projects/memory/markdown";
 import { NoteEditor } from "@/projects/memory/memory-editor";
 import { DeleteArchivedNote, HistoryDrawer } from "@/projects/memory/memory-history";
 import { MemoryImport } from "@/projects/memory/memory-import";
+import { MemoryReview } from "@/projects/memory/memory-review";
 
 // P19.01 (docs/panel/panel.md#memory-tab): the project's Memory tab. At a glance: what the memory holds
 // (the index grouped by kind), who wrote each note, what needs the owner's attention (badges) and how
 // full it is (the usage line); the reader shows one note, `?note=<slug>` in the URL. The editor
-// (P19.02, `?edit=true`), history (P19.03, `?history=true`), confirm and the review queue (P19.04) add their actions here.
+// (P19.02, `?edit=true`), history (P19.03, `?history=true`), confirm and the review queue (P19.04,
+// `?review=true`, memory-review.tsx) add their actions here. P24.05 splits the tab into four views
+// (`?view=`): Notes (the index and reader), Brief (what an agent gets first), Runlog (its own pages) and
+// History (the project's memory changes across notes from the Activity stream, ux-audit X-10).
+
+/** The views of the Memory tab; Notes has no `view` in the URL. */
+export type MemoryView = "brief" | "runlog" | "history";
+
+const VIEWS: readonly { view: MemoryView | undefined; label: string }[] = [
+  { view: undefined, label: "Notes" },
+  { view: "brief", label: "Brief" },
+  { view: "runlog", label: "Runlog" },
+  { view: "history", label: "History" },
+];
 
 /** The eight hubs in their fixed order, with what each one holds (the backend's templates). */
 const HUBS = [
@@ -43,6 +64,9 @@ const HUBS = [
   { kind: "glossary", label: "Glossary", holds: "Terms, campaign codes and event names" },
   { kind: "conventions", label: "Conventions", holds: "Your own rules for agents on this project" },
 ] as const;
+
+const PROSE =
+  "memory-prose max-w-prose space-y-3 text-sm leading-6 [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:font-semibold [&_h5]:font-medium [&_h6]:font-medium [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5";
 
 const HUB_ORDER: readonly string[] = HUBS.map((h) => h.kind);
 const WARN_RATIO = 0.8;
@@ -117,12 +141,19 @@ export function MemoryTab({
   edit = false,
   kind,
   history = false,
+  revision,
+  review = false,
+  view,
 }: {
   projectId: string;
   note: string | undefined;
   edit?: boolean;
   kind?: string | undefined;
   history?: boolean;
+  /** P24.19: the revision the history drawer opens on. */
+  revision?: number | undefined;
+  review?: boolean;
+  view?: MemoryView | undefined;
 }) {
   const memory = useProjectMemory(projectId);
   const [query, setQuery] = useState("");
@@ -130,7 +161,11 @@ export function MemoryTab({
   const deferred = useDeferredValue(query);
   if (memory.data === undefined) return <QueryFallback query={memory} label="the memory" />;
   const overview = memory.data;
-  const empty = overview.notes.length === 0 && overview.archived.length === 0;
+  // the editor and the review queue belong to Notes, whatever `view` says
+  const current = edit || review ? undefined : view;
+  // a held first write counts too: the owner reviews it here before any note is saved (P19 review r1)
+  const empty =
+    overview.notes.length === 0 && overview.archived.length === 0 && overview.usage.to_review === 0;
   const editor = edit ? (
     <NoteEditor
       projectId={projectId}
@@ -142,9 +177,23 @@ export function MemoryTab({
   ) : null;
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <Usage usage={overview.usage} />
+      <div className="flex flex-wrap items-end justify-end gap-4">
         <div className="flex flex-wrap gap-2">
+          {empty ? null : (
+            // P19.04: the review queue (held agent writes, unconfirmed and stale notes)
+            <Link
+              to="/projects/$projectId/memory"
+              params={{ projectId }}
+              search={{ review: true }}
+              activeOptions={{ exact: true, includeSearch: true }}
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "aria-[current=page]:bg-accent",
+              )}
+            >
+              {`Review (${String(overview.usage.to_review)})`}
+            </Link>
+          )}
           {importing ? null : (
             // P19.07: bring in Markdown or an Obsidian vault (the same import as memory_import)
             <Button
@@ -187,57 +236,269 @@ export function MemoryTab({
           }}
         />
       ) : null}
-      {empty && editor === null ? (
-        <StartCards projectId={projectId} />
+      <MemoryViews projectId={projectId} current={current} />
+      {current === "brief" ? (
+        <Brief brief={overview.brief} />
+      ) : current === "runlog" ? (
+        <Runlog projectId={projectId} overview={overview} note={note} />
+      ) : current === "history" ? (
+        <Changes projectId={projectId} />
       ) : (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-          <div className="space-y-4">
-            <ListSearch query={query} onChange={setQuery} label="Search notes" />
-            {deferred.trim() === "" ? (
-              <NoteIndex projectId={projectId} overview={overview} />
-            ) : (
-              <SearchResults projectId={projectId} query={deferred} />
-            )}
-          </div>
-          {editor ??
-            (note === undefined ? (
-              <p className="text-sm text-muted-foreground">
-                Choose a note to read it. Agents get the overview, this index and the latest runlog
-                lines at the start of every conversation; the rest they read when they need it.
-              </p>
-            ) : (
-              <Reader projectId={projectId} slug={note} history={history} key={note} />
-            ))}
-        </div>
+        <>
+          {empty && editor === null ? (
+            <StartCards projectId={projectId} />
+          ) : (
+            <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+              <div className="space-y-4">
+                <ListSearch query={query} onChange={setQuery} label="Search notes" />
+                {deferred.trim() === "" ? (
+                  <NoteIndex projectId={projectId} overview={overview} />
+                ) : (
+                  <SearchResults projectId={projectId} query={deferred} />
+                )}
+              </div>
+              {editor ??
+                (review ? (
+                  <MemoryReview projectId={projectId} overview={overview} />
+                ) : note === undefined ? (
+                  <p className="text-sm text-muted-foreground">
+                    Choose a note to read it. Agents get the overview, this index and the latest
+                    runlog lines at the start of every conversation; the rest they read when they
+                    need it.
+                  </p>
+                ) : (
+                  <Reader
+                    projectId={projectId}
+                    slug={note}
+                    history={history}
+                    revision={revision}
+                    key={note}
+                  />
+                ))}
+            </div>
+          )}
+        </>
       )}
+      <Usage usage={overview.usage} notes={overview.notes} />
     </div>
   );
 }
 
-function Usage({ usage }: { usage: MemoryOverview["usage"] }) {
+function MemoryViews({
+  projectId,
+  current,
+}: {
+  projectId: string;
+  current: MemoryView | undefined;
+}) {
+  return (
+    <nav aria-label="Memory views">
+      <ul className="flex flex-wrap gap-1">
+        {VIEWS.map(({ view, label }) => (
+          <li key={label}>
+            <Link
+              to="/projects/$projectId/memory"
+              params={{ projectId }}
+              search={view === undefined ? {} : { view }}
+              activeOptions={{ exact: true, includeSearch: true }}
+              activeProps={{}}
+              aria-current={view === current ? "page" : undefined}
+              className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+            >
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** What an agent gets at the start of every conversation (`memory_brief`), rendered as the reader does. */
+function Brief({ brief }: { brief: string }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="min-w-0 space-y-3">
+      <h2 id={id} className="text-lg font-semibold">
+        Brief
+      </h2>
+      <p className="max-w-prose text-sm text-muted-foreground">
+        Agents get this brief at the start of every conversation: the overview, the index of notes
+        and the latest runlog lines. It is built from the notes, so edit a note to change it.
+      </p>
+      <div className={PROSE}>{renderMarkdown(brief, { wikilink: plainLink })}</div>
+    </section>
+  );
+}
+
+function plainLink(_slug: string, label: string): ReactNode {
+  return <span className="text-primary">{label}</span>;
+}
+
+/** The runlog pages (the current one and the archived months) and the reader of the chosen one. */
+function Runlog({
+  projectId,
+  overview,
+  note,
+}: {
+  projectId: string;
+  overview: MemoryOverview;
+  note: string | undefined;
+}) {
+  const pages = [...overview.notes, ...overview.archived].filter((n) => n.kind === "runlog");
+  const open = note ?? pages[0]?.slug;
+  if (pages.length === 0 || open === undefined)
+    return (
+      <p className="text-sm text-muted-foreground">
+        No runlog yet. Agents append a dated line here at the end of each conversation.
+      </p>
+    );
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <ul aria-label="Runlog pages" className="space-y-0.5">
+        {pages.map((row) => (
+          <li key={row.slug}>
+            <Link
+              to="/projects/$projectId/memory"
+              params={{ projectId }}
+              search={{ view: "runlog", note: row.slug }}
+              activeOptions={{ exact: true, includeSearch: true }}
+              activeProps={{}}
+              aria-current={row.slug === open ? "page" : undefined}
+              className={ROW_CLASS}
+            >
+              <span className="block font-medium">{row.title}</span>
+              <span className="block text-xs text-muted-foreground">Updated {row.updated}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <Reader projectId={projectId} slug={open} history={false} key={open} />
+    </div>
+  );
+}
+
+/** A memory revision's summary ("edited ads (revision 3)", P24.33) names the note and revision it
+ * wrote; "View diff" opens that revision (P24.19). */
+const REVISION =
+  /^(?:created|edited|archived|restored|reverted|deleted|confirmed|changed) ([a-z0-9][a-z0-9-]*) \(revision ([1-9]\d{0,8})\)$/;
+
+/**
+ * P24.05 (ux-audit X-10): what changed in this project's memory, newest first, across notes: one row per
+ * revision with who wrote it, when, and a link to its diff; a held write links to Approvals. Read from the
+ * Activity stream (`activity_list`, kind memory), so the agent sees the same list.
+ */
+function Changes({ projectId }: { projectId: string }) {
+  const activity = useActivity({ project: projectId, kind: "memory" });
+  const id = useId();
+  const events = activity.data?.pages.flatMap((p) => p.events);
+  return (
+    <section aria-labelledby={id} className="space-y-3">
+      <h2 id={id} className="text-lg font-semibold">
+        History
+      </h2>
+      {events === undefined ? (
+        <QueryFallback query={activity} label="the memory changes" />
+      ) : events.length === 0 ? (
+        <EmptyState
+          compact
+          title="No memory changes in this project yet"
+          ask="Ask your agent to write down what it learned about this project in its memory."
+          steps={["Notes you write or edit on the Notes view show up here too."]}
+        />
+      ) : (
+        <>
+          <ul aria-label="Memory changes" className="divide-y divide-border">
+            {events.map((e) => {
+              const match = REVISION.exec(e.summary);
+              const slug = match?.[1];
+              const revision = Number(match?.[2]);
+              return (
+                <li key={e.event_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
+                  <span className="min-w-0 flex-1 text-sm break-words">
+                    <span className="font-medium">{e.actor}</span> {e.summary}
+                  </span>
+                  <span className="text-xs text-muted-foreground">{utcText(e.at)}</span>
+                  {slug !== undefined ? (
+                    <Link
+                      to="/projects/$projectId/memory"
+                      params={{ projectId }}
+                      search={{ note: slug, history: true, revision }}
+                      aria-label={`View diff of ${slug}`}
+                      className="text-sm text-primary underline-offset-4 hover:underline"
+                    >
+                      View diff
+                    </Link>
+                  ) : e.event_id.startsWith("memory_held:") ? (
+                    <Link
+                      to="/actions"
+                      className="text-sm text-primary underline-offset-4 hover:underline"
+                    >
+                      Review in Approvals
+                    </Link>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {activity.hasNextPage ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={activity.isFetchingNextPage}
+              onClick={() => void activity.fetchNextPage()}
+            >
+              {activity.isFetchingNextPage ? "Loading older changes…" : "Show older changes"}
+            </Button>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The byte and note budget in the tab footer (P24.05, ux-audit X-13): an operational limit, useful only
+ * near the cap, so the bar and a warning appear only past `WARN_RATIO`.
+ */
+function Usage({
+  usage,
+  notes,
+}: {
+  usage: MemoryOverview["usage"];
+  notes: MemoryOverview["notes"];
+}) {
+  // P24.69: the note count includes the runlog, which the index lists apart; say so. A count of MIA's own
+  // items, not a metric (U-01).
+  const runlog = notes.some((n) => n.kind === "runlog" && n.status === "active");
   const ratio = Math.max(
     usage.bytes_limit > 0 ? usage.bytes_used / usage.bytes_limit : 0,
     usage.note_limit > 0 ? usage.notes / usage.note_limit : 0,
   );
-  const level = ratio > WARN_RATIO ? "warning" : "normal";
+  const near = ratio > WARN_RATIO;
   const fmt = (n: number) => n.toLocaleString("en-US");
   return (
-    <div className="max-w-md space-y-1.5">
+    <section aria-label="Memory usage" className="max-w-md space-y-1.5 border-t border-border pt-3">
+      {near ? (
+        <p role="status" className="text-sm font-medium">
+          The memory is almost full. Archive notes you no longer need, or ask your agent to shorten
+          them.
+        </p>
+      ) : null}
       <p className="text-sm text-muted-foreground">
-        {`${fmt(usage.bytes_used)} of ${fmt(usage.bytes_limit)} bytes · ${fmt(usage.notes)} of ${fmt(usage.note_limit)} notes`}
+        {`${fmt(usage.bytes_used)} of ${fmt(usage.bytes_limit)} bytes · ${fmt(usage.notes)} of ${fmt(usage.note_limit)} notes${runlog ? ", the runlog included" : ""}`}
       </p>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <div
-          data-testid="memory-usage-bar"
-          data-level={level}
-          className={cn(
-            "h-full rounded-full",
-            level === "warning" ? "bg-warning" : "bg-muted-foreground/40",
-          )}
-          style={{ width: `${String(Math.min(100, Math.round(ratio * 100)))}%` }}
-        />
-      </div>
-    </div>
+      {near ? (
+        <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <div
+            data-testid="memory-usage-bar"
+            data-level="warning"
+            className="h-full rounded-full bg-warning"
+            style={{ width: `${String(Math.min(100, Math.round(ratio * 100)))}%` }}
+          />
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -303,8 +564,8 @@ function NoteIndex({ projectId, overview }: { projectId: string; overview: Memor
   const groups = [
     { label: "Hubs", rows: hubs },
     { label: "Topics", rows: overview.notes.filter((n) => n.kind === "topic") },
-    { label: "Runlog", rows: overview.notes.filter((n) => n.kind === "runlog") },
-    { label: "Archived", rows: overview.archived },
+    // P24.05: the runlog pages live in the Runlog view
+    { label: "Archived", rows: overview.archived.filter((n) => n.kind !== "runlog") },
   ].filter((g) => g.rows.length > 0);
   return (
     <nav aria-label="Memory notes" className="space-y-4">
@@ -352,10 +613,11 @@ function provenance(note: MemoryNoteView): string {
     `Revision r${String(note.revision)}`,
     `updated ${note.updated_at.slice(0, 10)}`,
     `by ${authorMark(note)}`,
-    note.confirmed ? "confirmed" : "not confirmed",
   ];
   if (note.as_of !== null) parts.push(`facts as of ${note.as_of}`);
-  if (note.verified_at !== null) parts.push(`verified ${note.verified_at.slice(0, 10)}`);
+  // P24.69: 'facts checked' (was 'verified'), apart from the owner's confirmation, which goes last
+  if (note.verified_at !== null) parts.push(`facts checked ${note.verified_at.slice(0, 10)}`);
+  parts.push(note.confirmed ? "confirmed" : "not confirmed by you");
   return parts.join(" · ");
 }
 
@@ -363,10 +625,12 @@ function Reader({
   projectId,
   slug,
   history,
+  revision,
 }: {
   projectId: string;
   slug: string;
   history: boolean;
+  revision?: number | undefined;
 }) {
   const read = useMemoryNote(projectId, slug);
   const titleId = useId();
@@ -389,11 +653,9 @@ function Reader({
         <p className="text-xs text-muted-foreground">{provenance(note)}</p>
         <Badges flags={note.flags} />
         <NoteActions projectId={projectId} note={note} />
-        <HistoryDrawer projectId={projectId} note={note} open={history} />
+        <HistoryDrawer projectId={projectId} note={note} open={history} revision={revision} />
       </header>
-      <div className="memory-prose max-w-prose space-y-3 text-sm leading-6 [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:font-semibold [&_h5]:font-medium [&_h6]:font-medium [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5">
-        {renderMarkdown(note.body, { wikilink })}
-      </div>
+      <div className={PROSE}>{renderMarkdown(note.body, { wikilink })}</div>
       {note.backlinks.length === 0 ? null : (
         <footer className="space-y-1 border-t pt-3">
           <h3 className="text-sm font-semibold">Linked from</h3>
@@ -409,8 +671,8 @@ function Reader({
 }
 
 /**
- * Edit, History (P19.03), archive or restore (both reversible, so no confirm step) and, for an archived
- * note, Delete after its slug is typed; confirm comes in P19.04.
+ * Edit, History (P19.03), Confirm (P19.04: an active note no person confirmed at this revision), archive or
+ * restore (both reversible, so no confirm step) and, for an archived note, Delete after its slug is typed.
  */
 function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteView }) {
   const client = useApi();
@@ -418,6 +680,25 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const action = note.status === "active" ? "archive" : "restore";
+  const confirmable = note.status === "active" && note.kind !== "runlog" && !note.confirmed;
+
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    const { data, error: failure } = await client.POST(
+      "/api/projects/{project_id}/memory/notes/{slug}/confirm",
+      {
+        params: { path: { project_id: projectId, slug: note.slug } },
+        body: { base_revision: note.revision },
+      },
+    );
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(failure, "The note was not confirmed."));
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: memoryQueryKey(projectId) });
+  }
 
   async function run() {
     setBusy(true);
@@ -445,6 +726,18 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Note actions" className="flex flex-wrap gap-2">
+        {/* P24.69: Confirm first, then Edit, History, Archive or Restore and Delete */}
+        {confirmable ? (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              void confirm();
+            }}
+          >
+            Confirm
+          </Button>
+        ) : null}
         {note.status === "active" && note.kind !== "runlog" ? (
           <Link
             to="/projects/$projectId/memory"

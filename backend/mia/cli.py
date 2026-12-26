@@ -23,7 +23,12 @@ DIR`` an incremental lake copy plus an archive in that folder; ``restore`` check
 rebuilding the warehouse when the generation is unusable (``mia.backup``). ``compact`` (P1.15) merges the
 files of closed lake months into one file per month; ``--versions`` also drops never-visible versions.
 ``mcp-token create|list|revoke`` (P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints
-the token and the client snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP
+the token and the client snippets once, only the hash is stored; ``--expires-in-days 7|30|90|365`` gives it an
+end (P24.42, default never). ``setup-token`` (P16.14) prints the one live
+setup token on stdout only. ``agent-header`` (P21.03, ADR-0058) is the client's header helper
+(``docker exec mia agent-header``): one JSON object ``{"Authorization": "Bearer <token>"}`` with a new
+12-hour token on stdout, errors only on stderr (exit 1: setup complete and no agent approved; exit 2: no data
+folder yet). ``mcp-calls`` (P3.12) prints the recent MCP
 calls of the audit (``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio
 bridge to the MCP endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and
 ``mcp-bundle`` writes the ``.mcpb`` package for Claude Desktop. ``purge --user-key`` (P7.09) erases one
@@ -44,10 +49,11 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Final
 
 from sqlalchemy import Engine, select
 
-from mia import sitegen
+from mia import agent_header, sitegen
 from mia.backup import BackupError, check_backup, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.readonly import skipped_streams
@@ -64,8 +70,10 @@ from mia.connectors.livecheck import (
 )
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
-from mia.demo.generator import write_demo
-from mia.demo.identity import DEFAULT_SEED
+from mia.demo.generator import DemoConflictError, DemoResult, write_demo
+from mia.demo.identity import DEFAULT_SEED, STORY_PROJECT_ID
+from mia.demo.questions import starter_questions
+from mia.demo.window import DemoWindowError, parse_end
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
 from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError, building, offline
@@ -73,11 +81,21 @@ from mia.lake.compaction import release_replaced
 from mia.lake.erasure import purge_user
 from mia.manage.ops import compact_lake
 from mia.manage.ops import version_rules as version_rules  # re-exported: `mia compact` and tests use it
+from mia.manage.setup import fix_demo_seed, fix_demo_window
+from mia.manage.tokens import EXPIRY_DAYS, expiry_ttl
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
-from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
+from mia.mcp.tokens import (
+    TOKEN_PRESETS,
+    SetupTokenStore,
+    TokenError,
+    TokenStore,
+    client_snippets,
+    endpoint_url,
+    preset_scopes,
+)
 from mia.memory.export import vault, vault_zip
 from mia.memory.store import MemoryStore
 from mia.panel_api.security import AuthError, reset_admin_password
@@ -88,6 +106,7 @@ from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.schema import panel_admin
 from mia.state.settings import backup_keep, public_url
+from mia.state.setup import mark_master_key_generated
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
@@ -110,6 +129,12 @@ def _folder(args: argparse.Namespace) -> Path:
     return Path(args.data_dir) if args.data_dir else data_dir()
 
 
+KEY_FILE_HELP = (
+    "master key file (default: $MIA_MASTER_KEY_PATH, else /run/secrets/mia_master_key when present, "
+    "else /keys/mia_master_key)"
+)
+
+
 def _key_path(args: argparse.Namespace) -> Path:
     return Path(args.key_file) if args.key_file else master_key_path()
 
@@ -120,7 +145,7 @@ def _init(args: argparse.Namespace) -> int:
     print(f"folders created: {', '.join(result.created) if result.created else 'none (already present)'}")
     master = result.master_key
     where = master.path if master.path is not None else "MIA_MASTER_KEY environment variable"
-    print(f"master key: {master.key.key_id} ({master.source.value}, {where})")
+    print(f"master key: {master.key.key_id} ({master.source.value}, {master.location.value} {where})")
     if master.generated:
         print("a new master key was generated: back up the key file now, it is needed to open any backup")
     print(f"state.sqlite: revision {result.state_revision}")
@@ -140,19 +165,79 @@ def _not_built(command: str) -> int:
     return EXIT_NOT_BUILT
 
 
+def _utcnow() -> datetime:
+    """The CLI's clock (tests replace it)."""
+    return datetime.now(UTC)
+
+
 def _demo(args: argparse.Namespace) -> int:
+    now = _utcnow()
+    try:
+        end = None if args.end is None else parse_end(args.end, now.date())
+    except DemoWindowError as exc:
+        print(f"mia demo: {exc}", file=sys.stderr)
+        return 2
     folder = _folder(args)
     engine = open_state(state_path(folder))
     try:
-        result = write_demo(folder, ProjectStore(engine), seed=args.seed)
+        try:
+            _, last = fix_demo_window(engine, end, now, folder)
+            seed = fix_demo_seed(engine, args.seed, folder)  # P22 review r1: kept for the panel and sandbox
+        except DemoWindowError as exc:
+            print(f"mia demo: {exc}", file=sys.stderr)
+            return 2
+        try:
+            result = write_demo(folder, ProjectStore(engine), seed=seed, end=last, clock=lambda: now)
+        except DemoConflictError as exc:
+            print(f"mia demo: {exc}", file=sys.stderr)
+            return 2
     finally:
         engine.dispose()
-    print(f"demo seed: {result.seed}")
-    print(f"projects created: {result.projects_created}")
-    print(f"pulls written: {len(result.written)}, already in the lake: {result.skipped}")
-    print(f"known truths (seeded, never computed by MIA): {result.truths_path}")
-    print("next: mia rebuild-warehouse")
+    for line in demo_report(result):
+        print(line)
     return 0
+
+
+_NEEDS: Final = {"all_projects": "all-projects token", "project": "project token"}
+
+
+def demo_report(result: DemoResult) -> list[str]:
+    """What ``mia demo`` prints (P22.08, demo-story §4): what was loaded, the window and what to ask."""
+    lines = [
+        f"MIA demo: synthetic data for {len(result.projects)} apps (iOS + Android), {result.window_start} to "
+        f"{result.window_end} (UTC), seed {result.seed}"
+    ]
+    width = max((len(p.name) for p in result.projects), default=0) + 2
+    repo = result.repository
+    local_copy = repo is not None and repo.status in ("written", "unchanged")
+    for project in result.projects:
+        head = f"  {project.name.ljust(width)}{project.currency}  "
+        sources = ", ".join(project.sources)
+        if local_copy and repo is not None and project.project_id == STORY_PROJECT_ID:
+            lines.append(f"{head}{sources},")
+            lines.append(" " * len(head) + f"repository {repo.repo} (local copy)")
+        else:
+            lines.append(head + sources)
+    if repo is not None and not local_copy and repo.status != "no_story":
+        lines.append(repo.message)
+    lines.append(f"projects created: {result.projects_created}")
+    lines.append(f"pulls written: {len(result.written)}, already in the lake: {result.skipped}")
+    if result.memory:
+        notes = ", ".join(f"{name} {n} note{'s' if n != 1 else ''}" for name, n in result.memory)
+        lines.append(f"project memory: {notes}")
+    else:
+        lines.append("project memory: nothing added (every demo project already has notes)")
+    lines.append(f"known truths (seeded, never computed by MIA): {result.truths_path}")
+    # P22.06 (D-13): only the panel's or setup_step's demo load holds the master key and seals the sandbox
+    # write records of the demo ad connections; a shell load leaves ad writes not enabled
+    lines.append(
+        "demo ad writes: not enabled (load the demo from the panel or setup_step to try the approval loop)"
+    )
+    lines += ["", "next: mia rebuild-warehouse, then ask your agent:"]
+    lines += [
+        f"  {q.text}  ({_NEEDS[q.needs]})" for q in starter_questions(result.window_start, result.window_end)
+    ]
+    return lines
 
 
 def _rebuild_warehouse(args: argparse.Namespace) -> int:
@@ -332,6 +417,10 @@ def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
     key_path = Path(args.key_file) if args.key_file else master_key_path()
     staged = Path(args.new_key_file) if args.new_key_file else None
     result = rotate_key(key_path, store, keep_old=args.keep_old_key, new_key_path=staged)
+    if isinstance(store, SqliteRecordStore):
+        # P24 review r1: MIA made the new key and no copy of it is off this server yet; the backup state
+        # (System & security, setup checklist) says "not backed up" until the owner confirms a copy
+        mark_master_key_generated(store.engine, result.new_key_id)
     print(f"master key rotated: {result.old_key_id} -> {result.new_key_id} ({result.new_key_path})")
     print(f"data keys re-wrapped: {result.rewrapped}, already under the new key: {result.already_current}")
     if result.retired_key_path is not None:
@@ -391,10 +480,11 @@ def _mcp_token(args: argparse.Namespace) -> int:
         if args.subcommand == "create":
             issued = store.create(
                 args.name,
-                scopes=args.scope or ["read"],
+                scopes=preset_scopes(args.preset) if args.preset else (args.scope or ["read"]),
                 projects=args.project or None,
                 tables=args.table or None,
                 user_level_tables=not args.no_user_level_tables,
+                ttl=expiry_ttl(args.expires_in_days),
             )
             info = issued.info
             print(f"token id: {info.token_id} ({info.name})")
@@ -402,6 +492,7 @@ def _mcp_token(args: argparse.Namespace) -> int:
             print(f"projects: {', '.join(info.projects) if info.projects else 'all (portfolio included)'}")
             print(f"tables: {', '.join(info.tables) if info.tables else 'all'}")
             print(f"user-level tables: {'allowed' if info.user_level_tables else 'disabled'}")
+            print(f"expires: {info.expires_at or 'never'}")
             print("token (shown once, only its hash is stored):")
             print(issued.token)
             configured = public_url(engine)
@@ -430,6 +521,47 @@ def _mcp_token(args: argparse.Namespace) -> int:
         return 0
     finally:
         engine.dispose()
+
+
+def _setup_token(args: argparse.Namespace) -> int:
+    """Print a new setup token on stdout only (P16.14, ADR-0045 M33 option 2); the previous one stops working.
+
+    The token is never logged and never written anywhere else: only its SHA-256 is stored."""
+    path = state_path(_folder(args))
+    if not path.exists():
+        raise TokenError(f"no state.sqlite in {path.parent}: run mia init first")
+    engine = open_state(path)
+    try:
+        issued = SetupTokenStore(engine).issue()
+        url = endpoint_url(public_url(engine))
+    finally:
+        engine.dispose()
+    until = issued.expires_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    print(f"MIA setup token: {issued.token}")
+    print(
+        f"valid until {until} or until setup completes; it reaches only the setup tools, and printing a new "
+        "one revokes this one. Give it to your agent as its bearer token; never paste it into a chat log."
+    )
+    for client, snippet in setup_client_snippets(url, issued.token).items():
+        print(f"\n[{client}]\n{snippet}")
+    print(
+        "\nClaude Code and Codex need no token: use the docker exec mia agent-header line instead. When "
+        "setup completes this token stops; MIA's token page then shows the line with your agent's own token."
+    )
+    return 0
+
+
+def setup_client_snippets(url: str, token: str) -> dict[str, str]:
+    """The lines ``mia setup-token`` prints (P25.11): Cursor, Gemini CLI and VS Code's ``code --add-mcp``,
+    exactly as the token reveal page shows them (``client_snippets``) once the agent has its own token."""
+    shared = client_snippets(url, token)
+    return {key: shared[key] for key in ("cursor", "gemini_cli", "vscode")}
+
+
+def _agent_header(args: argparse.Namespace) -> int:
+    """The client's header helper (P21.03, J-33, ADR-0058): ``mia.agent_header.run``, the light entry point
+    the image's ``agent-header`` shim runs directly (P24.95); one JSON object on stdout, nothing else."""
+    return agent_header.run(_folder(args))
 
 
 def _mcp_calls(args: argparse.Namespace) -> int:
@@ -555,7 +687,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mia", description="MIA maintenance commands.")
     commands = parser.add_subparsers(dest="command", required=True)
     data_help = "data folder (default: $MIA_DATA_DIR or /data)"
-    key_help = "master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
+    key_help = KEY_FILE_HELP
     init = commands.add_parser(
         "init", help="create the data folder layout, the master key and state.sqlite (idempotent)"
     )
@@ -569,7 +701,17 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true", help="print the report as JSON")
     demo = commands.add_parser("demo", help="write the synthetic demo data set into the lake")
     demo.add_argument("--data-dir", help=data_help)
-    demo.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"world seed (default: {DEFAULT_SEED})")
+    demo.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help=f"world seed (default: {DEFAULT_SEED}, or the seed a folder with demo data already has)",
+    )
+    demo.add_argument(
+        "--end",
+        help="last day of the demo window, YYYY-MM-DD, before today (UTC); default: yesterday, or the window "
+        "a folder with demo data already has",
+    )
     rebuild = commands.add_parser(
         "rebuild-warehouse", help="rebuild mia.duckdb from the raw lake (after a restore or corruption)"
     )
@@ -615,9 +757,7 @@ def _parser() -> argparse.ArgumentParser:
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
-    rotate.add_argument(
-        "--key-file", help="master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
-    )
+    rotate.add_argument("--key-file", help=KEY_FILE_HELP)
     rotate.add_argument(
         "--keep-old-key",
         action="store_true",
@@ -642,8 +782,15 @@ def _parser() -> argparse.ArgumentParser:
         "create", help="issue a token; it is printed once with client snippets"
     )
     create.add_argument("--name", required=True, help="label shown in the token list")
-    create.add_argument(
+    granted = create.add_mutually_exclusive_group()
+    granted.add_argument(
         "--scope", action="append", choices=list(TOKEN_SCOPES), help="scope (repeatable, default: read)"
+    )
+    granted.add_argument(
+        "--preset",
+        choices=[p.preset_id for p in TOKEN_PRESETS],
+        help="a named scope set instead of --scope (P20.04): "
+        + "; ".join(f"{p.preset_id} = {', '.join(p.scopes)}" for p in TOKEN_PRESETS),
     )
     create.add_argument(
         "--project",
@@ -662,12 +809,30 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="refuse the user-level tables (tables with personal-data columns, and raw pulls) (S-10)",
     )
+    create.add_argument(
+        "--expires-in-days",
+        type=int,
+        choices=list(EXPIRY_DAYS),
+        help="the token stops working this many days after it is made (default: never expires) (P24.42)",
+    )
     create.add_argument("--data-dir", help=data_help)
     listing = token_commands.add_parser("list", help="list tokens (never the token or its hash)")
     listing.add_argument("--data-dir", help=data_help)
     revoke = token_commands.add_parser("revoke", help="revoke a token; the next request with it gets 401")
     revoke.add_argument("token_id")
     revoke.add_argument("--data-dir", help=data_help)
+    setup_token = commands.add_parser(
+        "setup-token",
+        help="print a one-time setup token (60 minutes, setup tools only) for an agent to set MIA up; "
+        "printing a new one revokes the old one",
+    )
+    setup_token.add_argument("--data-dir", help=data_help)
+    agent_header = commands.add_parser(
+        "agent-header",
+        help="print the MCP auth header for a local agent's header helper (Claude Code headersHelper, Codex "
+        "http_headers_helper): a new 12-hour token as one JSON object; no token to copy",
+    )
+    agent_header.add_argument("--data-dir", help=data_help)
     calls = commands.add_parser("mcp-calls", help="show the recent MCP calls of the audit, newest first")
     calls.add_argument(
         "--limit",
@@ -793,11 +958,12 @@ def _dev_instructions(args: argparse.Namespace) -> int:
 def _dev_mcp_docs(args: argparse.Namespace) -> int:
     from mia.mcp import docgen
 
-    text = docgen.render(docgen.list_tools())
+    tools = docgen.list_tools()
+    text = docgen.render(tools)
     target = Path(args.out) if args.out else docgen.TOOL_SCHEMAS_DOC
-    if args.check:
+    if args.check:  # P21.06: the committed size line keeps its measured date; a changed size still differs
         current = target.read_text(encoding="utf-8") if target.is_file() else None
-        if current != text:
+        if current is None or current != docgen.render(tools, docgen.measured_on(current)):
             print(
                 f"mcp-docs: {target} is out of date; run `uv run mia dev mcp-docs --write`", file=sys.stderr
             )
@@ -874,6 +1040,10 @@ def main(
             return _reset_password(args)
         if args.command == "mcp-token":
             return _mcp_token(args)
+        if args.command == "setup-token":
+            return _setup_token(args)
+        if args.command == "agent-header":
+            return _agent_header(args)
         if args.command == "mcp-calls":
             return _mcp_calls(args)
         if args.command == "memory" and args.memory_command == "export":

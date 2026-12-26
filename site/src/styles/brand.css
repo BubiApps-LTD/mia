@@ -1,30 +1,78 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* MIA brand tokens (P12.06, docs/product/launch.md#brand). The one source for color and typography: the site
-   loads a byte-identical copy (site/src/styles/brand.css, checked by site:check) and the README SVGs use these
-   hex values. Fonts are system stacks: nothing is downloaded (no third-party font, U-05). */
+/* MIA brand tokens (P12.06, P23.02; docs/product/launch.md#brand, ADR-0057). It mirrors the one token set,
+   docs/assets/brand/tokens.json: primitives, then the light and dark semantic roles. The site loads a
+   byte-identical copy (site/src/styles/brand.css, checked by site:check), the panel's theme tokens are the
+   oklch forms of the same hexes and the README SVGs use these hex values (infra/scripts/test_brand.py).
+   Brass is a signal, never a state; warning is orange-red. Fonts are system stacks: nothing is downloaded
+   (no third-party font, U-05). */
 :root {
-  /* Neutrals: ink is the dark ground and light-ground text, paper the light ground and dark-ground text. */
-  --mia-ink: #0f172a;
-  --mia-ink-raised: #1e293b;
-  --mia-muted: #64748b;
-  --mia-muted-light: #94a3b8;
-  --mia-mist: #e2e8f0;
-  --mia-paper: #f8fafc;
-
-  /* Accent (violet): 500 fills the mark, 600 is text/links on light, 300 is text/links on dark. */
-  --mia-accent-100: #e6e3ff;
-  --mia-accent-300: #b4abff;
-  --mia-accent-500: #6d5efc;
-  --mia-accent-600: #4c3fe0;
-  --mia-accent-900: #241a7a;
-  --mia-accent-950: #1c1650;
-
-  /* Signals: state only (terminal dots, ok/failed), never decoration. */
-  --mia-signal-red: #ef4444;
-  --mia-signal-amber: #f59e0b;
-  --mia-signal-green: #22c55e;
+  --mia-ink: #0b1220;
+  --mia-ink-raised: #18233a;
+  --mia-ink-deep: #070c16;
+  --mia-ink-rule: #283450;
+  --mia-slate: #5a6578;
+  --mia-slate-light: #97a2b4;
+  --mia-paper: #f6f5f0;
+  --mia-paper-raised: #fffefb;
+  --mia-bone: #dcd9cf;
+  --mia-brass: #d2aa55;
+  --mia-brass-deep: #7f5c12;
+  --mia-brass-text: #7f5c12;
+  --mia-brass-wash-light: #f3ebd8;
+  --mia-brass-wash-dark: #241e12;
+  --mia-brass-pulse: #ecd9a8;
 
   /* Typography. */
   --mia-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mia-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* Light roles: paper ground, ink text and action, brass-text for links and lines, ink sidebar. */
+:root,
+:root[data-theme="light"] {
+  --mia-ground: #f6f5f0;
+  --mia-raised: #fffefb;
+  --mia-sidebar: #0b1220;
+  --mia-text: #0b1220;
+  --mia-muted: #5a6578;
+  --mia-rule: #dcd9cf;
+  --mia-control: #5a6578;
+  --mia-signal: #d2aa55;
+  --mia-signal-line: #7f5c12;
+  --mia-signal-text: #7f5c12;
+  --mia-signal-wash: #f3ebd8;
+  --mia-action: #0b1220;
+  --mia-on-action: #f6f5f0;
+  --mia-success: #2f6b3e;
+  --mia-warning: #b23c0a;
+  --mia-danger: #a3262a;
+  --mia-info: #2d4670;
+  --mia-success-wash: #e6efe3;
+  --mia-warning-wash: #f8e4d8;
+  --mia-danger-wash: #f5e0dc;
+}
+
+/* Dark roles: ink ground, paper text, brass action and lines. */
+:root[data-theme="dark"] {
+  --mia-ground: #0b1220;
+  --mia-raised: #18233a;
+  --mia-sidebar: #070c16;
+  --mia-text: #f6f5f0;
+  --mia-text-soft: #dcd9cf;
+  --mia-muted: #97a2b4;
+  --mia-rule: #283450;
+  --mia-control: #7d889b;
+  --mia-signal: #d2aa55;
+  --mia-signal-line: #d2aa55;
+  --mia-signal-text: #d2aa55;
+  --mia-signal-wash: #241e12;
+  --mia-action: #d2aa55;
+  --mia-on-action: #0b1220;
+  --mia-success: #5bc58f;
+  --mia-warning: #f2793a;
+  --mia-danger: #f47171;
+  --mia-info: #9db4dc;
+  --mia-success-wash: #10241a;
+  --mia-warning-wash: #2a160c;
+  --mia-danger-wash: #2c1416;
 }

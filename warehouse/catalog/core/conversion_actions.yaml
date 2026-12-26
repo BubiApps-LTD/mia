@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.conversion_actions
+title: Ad account conversion actions
 description: >-
   Conversion actions of the ad accounts and their settings as the network reports them (C-08 Google Ads
   ConversionAction: category, counting, lookback windows, attribution model, value settings, primary for

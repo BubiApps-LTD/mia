@@ -3,16 +3,17 @@
 """P18.13: the memory write tools ``memory_write``, ``memory_edit``, ``memory_log``, ``memory_archive``,
 ``memory_restore``, ``memory_revert`` and ``memory_delete``.
 
-On the demo site (Puzzle Pals holds ``overview``, ``ads``, ``campaign-naming`` and a runlog, all unconfirmed):
+On the demo site (the puzzle game holds ``overview``, ``ads``, ``campaign-naming`` and a runlog, all
+unconfirmed):
 
 - a ``read``-only token gets a scope error for every write tool; nothing else in MIA changes through them;
 - a ``memory`` token writes, edits (a stale base is a conflict, an ``old_text`` found twice asks to make it
   unique), logs, archives, restores and reverts, each as a new revision through the ``MemoryService``
   pipeline; a refused write changes nothing; an agent write needs a source that is not another note;
-- under ``REVIEW_POLICY = "confirmed_only"`` (the P18.01 recommendation) editing, archiving or reverting a
-  confirmed note or the ``decisions`` hub leaves it unchanged and stores a proposal (``pending_review`` with
-  the panel link); ``memory_delete`` always does; under ``every_write`` (or the per-project setting) every
-  write does; under ``none`` only ``memory_delete`` does;
+- under ``REVIEW_POLICY = "confirmed_only"`` (the owner's P18.01 answer, M40 option 1, set by P19.04)
+  editing, archiving or reverting a confirmed note or the ``decisions`` hub leaves it unchanged and stores a
+  proposal (``pending_review`` with the panel link); ``memory_delete`` always does; under ``every_write`` (or
+  the per-project setting) every write does; under ``none`` only ``memory_delete`` does;
 - every call is audited in ``mcp_calls`` with the tool and the token ID.
 """
 
@@ -31,6 +32,7 @@ from sqlalchemy import Engine, select, update
 
 from mia.app import create_app
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, REFUND_PROJECT_ID
 from mia.mcp.reader import Caller
 from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, TOOLS, forbidden_tool_names
 from mia.mcp.untrusted import NOTICE
@@ -39,9 +41,10 @@ from mia.memory.store import MemoryStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
 from mia.state.schema import mcp_calls, memory_notes
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = ADS_PROJECT_ID
 WRITE_TOOLS = (
     "memory_write",
     "memory_edit",
@@ -63,7 +66,7 @@ TOPIC: dict[str, Any] = {
     "slug": "aso-keywords",
     "kind": "topic",
     "title": "ASO keywords",
-    "summary": "Which store search keywords Puzzle Pals targets and why",
+    "summary": f"Which store search keywords {PROJECT_NAMES[0]} targets and why",
     "body": BODY,
     "reason": "the owner listed the store keywords",
     "sources": ["conversation"],
@@ -102,8 +105,13 @@ async def _refusal(client: TestClient, caller: Caller, name: str, args: dict[str
 @pytest.fixture
 def site(data_dir: Path, tmp_path: Path) -> Iterator[TestClient]:
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
-        write_demo(data_dir, ProjectStore(_engine(client)), start=date(2025, 10, 1), months=1)
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
+        write_demo(data_dir, ProjectStore(_engine(client)), end=date(2025, 10, 31), months=1)
         yield client
 
 
@@ -278,10 +286,13 @@ async def test_a_memory_token_writes_edits_logs_archives_restores_and_reverts(si
 async def test_a_refused_write_changes_nothing(site: TestClient) -> None:
     before = _snapshot(site)
     screened = await _refusal(
-        site, WRITER, "memory_write", {**TOPIC, "body": "# ASO keywords\n\n- Ask owner@puzzlepals.example.\n"}
+        site,
+        WRITER,
+        "memory_write",
+        {**TOPIC, "body": "# ASO keywords\n\n- Ask owner@puzzlestudio.example.\n"},
     )
     assert "memory_screen" in screened
-    assert "owner@puzzlepals.example" not in screened  # the match is never echoed
+    assert "owner@puzzlestudio.example" not in screened  # the match is never echoed
     over = await _refusal(site, WRITER, "memory_write", {**TOPIC, "body": "# ASO\n\n" + "- word\n" * 800})
     assert "memory_budget" in over
     broken = await _refusal(site, WRITER, "memory_write", {**TOPIC, "body": "# ASO\n\n- See [[revenu]].\n"})
@@ -294,7 +305,7 @@ async def test_a_refused_write_changes_nothing(site: TestClient) -> None:
     assert "memory_source" in none
     portfolio = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": "portfolio"})
     assert "per project" in portfolio
-    other = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": "prj-habit-harbor"})
+    other = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": REFUND_PROJECT_ID})
     assert "unknown project" in other
     assert _snapshot(site) == before
 
@@ -367,7 +378,7 @@ async def test_confirmed_notes_and_decisions_are_held_for_review(site: TestClien
             "slug": "decisions",
             "kind": "decisions",
             "title": "Decisions",
-            "summary": "Dated owner decisions about Puzzle Pals, newest first",
+            "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
             "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
         },
     )
@@ -376,7 +387,7 @@ async def test_confirmed_notes_and_decisions_are_held_for_review(site: TestClien
     # a held write still runs the whole pipeline: a refused one stores no proposal
     count = len(_store(site).pending_proposals(PUZZLE))
     refused = await _refusal(
-        site, WRITER, "memory_edit", {**edit, "new_text": "write to owner@puzzlepals.example"}
+        site, WRITER, "memory_edit", {**edit, "new_text": "write to owner@puzzlestudio.example"}
     )
     assert "memory_screen" in refused
     assert len(_store(site).pending_proposals(PUZZLE)) == count
@@ -481,7 +492,7 @@ def test_the_policy_routes_each_option() -> None:
         return type("N", (), {"kind": kind, "confirmed_revision": confirmed})()
 
     held = policy.held
-    assert policy.REVIEW_POLICY == "confirmed_only"  # P18.01 recommendation until P19.04
+    assert policy.REVIEW_POLICY == "confirmed_only"  # the owner's answer to P18.01 (M40 option 1, P19.04)
     assert set(policy.POLICIES) == {"confirmed_only", "every_write", "none"}
     topic, confirmed = note("topic", None), note("topic", 3)
     for action in ("create", "update", "archive", "restore", "revert", "log"):

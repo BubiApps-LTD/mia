@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.datadir import WAREHOUSE_FILE
+from mia.demo.identity import ADS_PROJECT_ID, STORY_PROJECT_ID
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.setup import load_demo
 from mia.state.generations import GenerationStore
@@ -26,10 +27,11 @@ from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import load_models, models_dir
 from mia.warehouse.raw import rebuild_warehouse
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
-RECIPES = "prj-snap-recipes"
+PUZZLE = ADS_PROJECT_ID
+RECIPES = STORY_PROJECT_ID
 
 
 def _csrf(client: TestClient) -> dict[str, str]:
@@ -67,7 +69,9 @@ def _projects(client: TestClient, table: str, column: str, value: str) -> set[st
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
@@ -81,7 +85,9 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
     with TestClient(create_app()) as c:
         assert c.get("/api/unassigned").status_code == 401
         assert c.post("/api/unassigned/assign", json={}).status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         body = {"kind": "campaign", "connection_id": "c", "value": "1", "project_id": "p"}
         assert c.post("/api/unassigned/assign", json=body).status_code == 403
 

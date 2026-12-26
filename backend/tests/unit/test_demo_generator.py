@@ -10,10 +10,11 @@ that every deliberate trap of docs/connectors/testing.md is present. Rebuilds ar
 demo`` writes nothing, and an incremental run equals a rebuild over the same demo pulls.
 """
 
+import time
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -26,12 +27,14 @@ from mia.demo.generator import (
     PHANTOM_COUNTRY,
     SUPPRESSED_COUNTRY,
     TRUTHS_FILE,
+    _months,
     build_world,
     register_projects,
     write_pulls,
 )
-from mia.demo.identity import AD_NETWORKS, DemoApp, DemoIdentity, build_identity
+from mia.demo.identity import AD_NETWORKS, PROJECT_NAMES, DemoApp, DemoIdentity, build_identity, project_slug
 from mia.demo.truths import KnownTruths, loads_known_truths
+from mia.demo.window import default_end, window_start
 from mia.lake import LakeWriter
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
@@ -71,7 +74,7 @@ class Demo:
 @pytest.fixture(scope="module")
 def demo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Demo]:
     folder = tmp_path_factory.mktemp("demo-data")
-    assert cli.main(["demo", "--data-dir", str(folder)]) == 0
+    assert cli.main(["demo", "--data-dir", str(folder), "--end", "2026-09-30"]) == 0
     assert cli.main(["rebuild-warehouse", "--data-dir", str(folder)]) == 0
     identity = build_identity()
     truths = loads_known_truths((folder / TRUTHS_FILE).read_text(encoding="utf-8"), identity)
@@ -236,8 +239,18 @@ def test_network_claims_overlap_and_stay_below_true_installs(demo: Demo) -> None
         if c.promoted_key is not None
     }
     truth = {(t.app_id, t.install_date, t.country): t.count for t in demo.truths.installs}
+    # P22.04: the S2 and S5 campaigns over-claim on purpose (view-through, modelled installs; demo-story §2)
+    ads = demo.truths.stories["ads"]
+    over = {
+        (ads[k]["source"], ads[k]["campaign_id"]): (
+            date.fromisoformat(ads[k]["from_date"]),
+            date.fromisoformat(ads[k].get("to_date", ads["periods"]["s2"]["to_date"])),
+        )
+        for k in ("s2", "s5")
+    }
     claimed: dict[tuple[str, date, str], int] = defaultdict(int)
     suppressed = 0
+    over_claims = 0
     for platform, campaign, day, country, claim in demo.rows(
         "SELECT platform, campaign_id, source_date, country, installs_reported"
         " FROM core.ad_perf_campaign_country_daily"
@@ -249,9 +262,15 @@ def test_network_claims_overlap_and_stay_below_true_installs(demo: Demo) -> None
             suppressed += 1
             assert platform == "apple_ads"
             continue
-        assert claim <= truth[(app, day, country)]  # consistent: one claim never exceeds the real installs
+        span = over.get((platform, campaign))
+        if span is not None and span[0] <= day <= span[1]:
+            over_claims += claim > truth[(app, day, country)]
+        else:
+            # consistent: one claim never exceeds the real installs
+            assert claim <= truth[(app, day, country)]
         claimed[(app, day, country)] += claim
     assert suppressed > 0
+    assert over_claims > 0
     assert any(n > truth[k] for k, n in claimed.items())  # claims of several networks overlap
     products = demo.rows(
         "SELECT platform, measurement_product, sum(value_count) FROM core.ad_conversions_daily GROUP BY ALL"
@@ -313,10 +332,13 @@ def test_cohort_revenue_matches_truth_with_late_refunds(demo: Demo) -> None:
     assert missing_ids > 0
     assert any(c.amount < 0 for c in demo.truths.cohort_revenue)
     assert {c.currency for c in demo.truths.cohort_revenue} == {"USD", "EUR", "TRY", "BRL", "JPY"}
+    # late refunds of monthly plans; the habit app's annual plan is refunded within days on purpose (P22.02,
+    # story S4), so this trap is checked on the monthly products
     refund_gap = demo.rows(
         "SELECT min(r.occurred_at - p.first_seen_at) FROM core.revenue_events AS r"
-        " JOIN core.revenue_events AS p USING (provider, account_id)"
+        " JOIN core.revenue_events AS p USING (provider, account_id, product_id)"
         " WHERE r.event_type = 'refund' AND p.event_type = 'initial_purchase'"
+        " AND r.product_id LIKE '%monthly%'"
         " AND p.first_seen_at = r.first_seen_at"
         " AND p.store_app_ref = r.store_app_ref AND p.store = r.store"
     )[0][0]
@@ -354,7 +376,7 @@ def test_demo_connections_have_readable_names(demo: Demo) -> None:
     assert names["conn-app_store_connect"] == "Demo Studio · App Store Connect"
     assert names["conn-google_play"] == "Demo Studio · Google Play"
     assert names["conn-meta_ads"] == "Demo Studio · Meta Ads"
-    assert names["conn-revenuecat-habit-harbor"] == "RevenueCat · Habit Harbor"
+    assert names[f"conn-revenuecat-{project_slug(PROJECT_NAMES[1])}"] == f"RevenueCat · {PROJECT_NAMES[1]}"
     for c in connections:
         assert c.source not in c.display_name, c.display_name
         assert "prj-" not in c.display_name, c.display_name
@@ -448,3 +470,77 @@ def test_incremental_run_over_demo_pulls_equals_a_rebuild(tmp_path: Path) -> Non
     full = rebuild_warehouse(lake, tmp_path / "full.duckdb", graph, None, snapshot)
     with duckdb.connect(str(tmp_path / "incremental.duckdb"), read_only=True) as conn:
         assert _differences(conn, full.path, graph.order) == dict.fromkeys(graph.order, 0)
+
+
+# --- P20.06: the window ends yesterday, `end` pins it -------------------------------------------------------
+
+
+def test_window_ends_on_end_and_no_pull_lies_after_the_next_midnight() -> None:
+    end = date(2026, 12, 20)
+    world = build_world(end=end)
+    assert (world.start, world.end) == (date(2025, 12, 21), end)
+    days = {d for p in world.pulls for r in p.rows if isinstance(d := r.get("source_date"), date)}
+    assert (min(days), max(days)) == (date(2025, 12, 21), end)
+    ceiling = datetime(2026, 12, 21, tzinfo=UTC)
+    assert max(p.pulled_at for p in world.pulls) == ceiling
+    assert all(p.pulled_at <= ceiling for p in world.pulls)
+    # the moved pulls keep the generator's order: a restatement and a re-pull still come after the first pull
+    order = [(p.pulled_at, p.pull_id) for p in world.pulls]
+    assert order == sorted(order)
+    assert len(set(order)) == len(order)
+    assert world.truths.window == (date(2025, 12, 21), end)
+    again = build_world(end=end)
+    assert [(p.pull_id, p.pulled_at, p.meta, p.rows) for p in world.pulls] == [
+        (p.pull_id, p.pulled_at, p.meta, p.rows) for p in again.pulls
+    ]
+
+
+@pytest.mark.parametrize(
+    ("end", "start", "last_month"),
+    [
+        (date(2026, 12, 20), date(2025, 12, 21), (date(2026, 12, 1), date(2026, 12, 20))),
+        (date(2026, 3, 1), date(2025, 3, 2), (date(2026, 3, 1), date(2026, 3, 1))),  # one-day last month
+        (date(2028, 2, 29), date(2027, 3, 1), (date(2028, 2, 1), date(2028, 2, 29))),  # leap day
+        (date(2027, 1, 1), date(2026, 1, 2), (date(2027, 1, 1), date(2027, 1, 1))),  # year turn
+        (date(2026, 3, 31), date(2025, 4, 1), (date(2026, 3, 1), date(2026, 3, 31))),  # clamped day of month
+    ],
+)
+def test_window_boundaries(end: date, start: date, last_month: tuple[date, date]) -> None:
+    assert window_start(end, 12) == start
+    months = _months(start, end)
+    assert months[0][0] == start
+    assert months[-1] == last_month
+    covered = sum((b - a).days + 1 for a, b in months)
+    assert covered == (end - start).days + 1  # no gap, no overlap
+
+
+@pytest.mark.parametrize(
+    ("now", "end"),
+    [
+        (datetime(2026, 12, 21, 0, 0, 30, tzinfo=UTC), date(2026, 12, 20)),
+        (datetime(2026, 12, 20, 23, 59, 59, tzinfo=UTC), date(2026, 12, 19)),
+        # a local clock past midnight is still the previous UTC day
+        (datetime(2026, 12, 21, 1, 30, tzinfo=timezone(timedelta(hours=3))), date(2026, 12, 19)),
+    ],
+)
+def test_default_end_is_yesterday_in_utc(now: datetime, end: date) -> None:
+    assert default_end(now) == end
+    assert build_world(months=1, clock=lambda: now).end == end
+
+
+# --- P22.02: budgets ----------------------------------------------------------------------------------------
+
+
+def test_build_world_stays_within_its_budgets() -> None:
+    """public-readiness-demo-brand-tasks.md#story-dates: <= 5 s, <= 450 pulls, <= 250,000 rows.
+
+    Here the 5 s is the generator's own CPU time (process time): in the parallel K1/K2 lanes the wall clock
+    measured other processes (P24 review r1: 5.86 s and 7.99 s wall for about 3.5 s of CPU). The spec's 5 s
+    wall-clock limit is held by tests/perf/test_demo_generator_budget.py, which K2 runs alone (P24.77)."""
+    started = time.process_time()
+    world = build_world(end=date(2026, 9, 30))
+    elapsed = time.process_time() - started
+    assert elapsed <= 5.0, elapsed
+    assert len(world.pulls) <= 450
+    assert sum(len(p.rows) for p in world.pulls) <= 250_000
+    assert world.truths.stories  # the reference window holds the story

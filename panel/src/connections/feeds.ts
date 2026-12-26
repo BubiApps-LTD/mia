@@ -2,6 +2,7 @@
 
 import type { ConnectionSummary, HistoryCounts, StreamInfo } from "@/api/client";
 import { signInProvider } from "@/connections/state";
+import { zoneText } from "@/lib/time";
 
 /**
  * How the connection page names and describes a data feed (P13.19, V-03): human words, never the
@@ -114,35 +115,17 @@ export function syncEveryHours(every: string): number | null {
   return seconds === null || seconds % 3600 !== 0 ? null : seconds / 3600;
 }
 
-/** "3h" → "3 hours", "1h" → "1 hour", "1d" → "24 hours": "Sync every" in a sentence. */
-export function hoursText(every: string): string {
-  const hours = syncEveryHours(every);
-  if (hours === null) return scheduleText(every).toLowerCase();
-  return hours === 1 ? "1 hour" : `${String(hours)} hours`;
-}
-
-/** "America/Los_Angeles" → "PST" (or "PDT"), the short name the browser knows; the zone id otherwise. */
-export function zoneText(zone: string, now: Date = new Date()): string {
-  try {
-    const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" })
-      .formatToParts(now)
-      .find((p) => p.type === "timeZoneName");
-    return part?.value ?? zone;
-  } catch {
-    return zone;
-  }
-}
-
 /**
  * A feed's effective schedule and why (P11.57, ADR-0038): "Every 3 hours" following "Sync every", longer
  * because of the feed's freshness floor, its own setting, or once a day after the source publishes it.
+ * P24.57: the reason names the feed's own cap once ("At most daily for this feed"); the Sync every help
+ * line states the rule, so no row repeats the connection's interval.
  */
 export function intervalText(
   stream: Pick<
     StreamInfo,
     "effective_every" | "interval_reason" | "min_every" | "publication_time" | "publication_tz"
   >,
-  syncEvery: string,
   now: Date = new Date(),
 ): { schedule: string; reason: string } {
   const time = stream.publication_time ?? null;
@@ -155,12 +138,12 @@ export function intervalText(
     case "publication":
       return {
         schedule,
-        reason: `Sync every is ${hoursText(syncEvery)}, but the source publishes this feed once a day`,
+        reason: "The source publishes it once a day",
       };
     case "freshness_floor":
       return {
         schedule,
-        reason: `Sync every is ${hoursText(syncEvery)}, but MIA pulls this feed at most ${scheduleText(stream.min_every).toLowerCase()}`,
+        reason: `At most ${scheduleText(stream.min_every).toLowerCase()} for this feed`,
       };
     case "sync_every":
       return { schedule, reason: "Follows Sync every" };
@@ -190,25 +173,56 @@ export function refreshText(stream: StreamInfo): string | null {
  */
 export type FeedRow = StreamInfo & { reason?: string | null; hint?: string | null };
 
+/** What a demo connection's feeds and sync read (P24.32): sample data, never a sync. */
+export const DEMO_FEED_TEXT = "Sample data, never syncs";
+
+/** Why a demo connection's sync settings are off (P24.32). */
+export const DEMO_SETTINGS_TEXT = "Sample data never syncs, so these settings do nothing.";
+
 /**
  * A feed's state in the table (P13.25, R-05; P11.54): the same words and the same rule as the header,
  * per feed. Off, waits for the sign-in, needs attention (with the reason), failed or retrying (from the
  * feed's `health`: its newest scheduled or manual pull, never a backfill part and never a window of
  * recent errors), syncing now, not scheduled (P11.52), importing its history, queued, waiting for its
- * first sync, or synced; plus "History import: N parts failed" when history parts failed.
+ * first sync, or synced (a demo feed: "Sample data, never syncs", P24.32); plus "History import: N parts failed" when history parts failed, and the
+ * feed's open sync errors (P24.31).
  */
 export function feedStatus(
   stream: FeedRow,
-  connection?: Pick<ConnectionSummary, "needs_sign_in" | "source">,
+  connection?: Pick<ConnectionSummary, "needs_sign_in" | "source"> &
+    Partial<Pick<ConnectionSummary, "demo">>,
   history?: HistoryCounts,
+  errors?: readonly FeedError[],
 ): string {
   if (!stream.enabled) return "Off";
+  // P24.32: a demo feed runs on sample data and never syncs
+  if (connection?.demo === true) return DEMO_FEED_TEXT;
   if (connection?.needs_sign_in === true)
     return `Waits for ${signInProvider(connection.source)} sign-in`;
-  const state = feedState(stream);
+  const parts = [feedState(stream)];
   const failed = history?.failed ?? 0;
-  if (failed <= 0) return state;
-  return `${state} · History import: ${String(failed)} ${failed === 1 ? "part" : "parts"} failed`;
+  if (failed > 0) {
+    parts.push(`History import: ${String(failed)} ${failed === 1 ? "part" : "parts"} failed`);
+  }
+  const open = openErrorsText(errors ?? []);
+  if (open !== null) parts.push(open);
+  return parts.join(" · ");
+}
+
+/** The part of a feed's sync error the status needs: its kind of pull and whether it is resolved. */
+export type FeedError = { kind: string; resolved_at: string | null };
+
+/**
+ * P24.31 (INDIE-10): the feed's open sync errors after its state, "1 open sync error (Missing-day
+ * refill)" or "2 open sync errors". The state itself stays the feed's own newest pull, so a synced feed
+ * never reads "Failed" because a refill or history part failed.
+ */
+function openErrorsText(errors: readonly FeedError[]): string | null {
+  const open = errors.filter((e) => e.resolved_at === null);
+  const [first] = open;
+  if (first === undefined) return null;
+  if (open.length === 1) return `1 open sync error (${pullKindText(first.kind)})`;
+  return `${String(open.length)} open sync errors`;
 }
 
 function feedState(stream: FeedRow): string {

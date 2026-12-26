@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.play_stats_daily
+title: Google Play console statistics by day
 description: >-
   Google Play console statistics exactly as the report bucket's statistics files state them (C-05, P14.20):
   installs (user and device installs, uninstalls, upgrades, install events, active device installs), Google's

@@ -42,6 +42,7 @@ from mia.state.connections import credential_record_id, write_credential_record_
 from mia.state.projects import ProjectStore
 from mia.state.settings import set_public_url
 from mia.vault import Secret, Vault
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 READ_KEY = "fake_meta_read_token_5d1c"  # fake credential values that must never be served
@@ -110,7 +111,12 @@ def _lake(data_dir: Path) -> dict[str, str]:
 @pytest.fixture
 def site(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine: Engine = client.app.state.state_engine  # type: ignore[attr-defined]
         store = ProjectStore(engine)
         store.create_project("Alpha", project_id=PROJECT_A)

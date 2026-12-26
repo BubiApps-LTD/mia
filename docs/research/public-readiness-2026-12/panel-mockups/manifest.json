@@ -1,0 +1,134 @@
+[
+ {
+  "id": "01-home",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "01e-home-empty",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "01l-home-loading",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "02a-first-run",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "02b-first-run-demo",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "03-project-overview",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "04-data-explorer",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "05a-connections",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "05b-connection-failing",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "06a-memory",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "06b-memory-held-edit",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "07a-approvals-pending",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "07b-approval-blocked",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "07c-approval-expired",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "07d-approval-applied",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "07e-approval-rejected",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "07x-approvals-empty",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "07l-approvals-loading",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "08-agents-access",
+  "w": 1440,
+  "h": 900,
+  "full": false
+ },
+ {
+  "id": "09-phone-approval",
+  "w": 390,
+  "h": 844,
+  "full": true
+ },
+ {
+  "id": "10-activity",
+  "w": 1440,
+  "h": 900,
+  "full": true
+ },
+ {
+  "id": "zz-status-set",
+  "w": 1000,
+  "h": 200,
+  "full": false
+ }
+]

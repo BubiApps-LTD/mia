@@ -69,6 +69,7 @@ class _SetValue:
 
     source = SOURCE
     action_type = "set_status"
+    params = frozenset({"value"})
 
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         return Change((FIELD,), {FIELD: str(params["value"])}, "set_status", {"value": live.fields[FIELD]})

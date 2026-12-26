@@ -40,6 +40,7 @@ from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import open_state, state_path
 from mia.state.project_deletion import delete_project
 from mia.state.projects import CvEntry, ProjectConflictError, ProjectNotFoundError, ProjectStore
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 NOW = "2026-11-08T10:00:00Z"
@@ -468,14 +469,18 @@ def _headers(client: TestClient) -> dict[str, str]:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
 def test_the_route_needs_a_session_and_csrf(data_dir: Path) -> None:
     with TestClient(create_app()) as c:
         assert c.delete("/api/projects/p-gone").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.delete("/api/projects/p-gone").status_code == 403
 
 

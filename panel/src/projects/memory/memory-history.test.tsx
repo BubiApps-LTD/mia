@@ -49,6 +49,7 @@ function note(slug: string, extra: Partial<MemoryNoteView> = {}): MemoryNoteView
     confirmed_revision: 1,
     confirmed: true,
     updated_at: "2026-12-10T09:00:00Z",
+    created_at: "2026-12-01T09:00:00+00:00",
     author_kind: "owner",
     client_name: null,
     stale: false,
@@ -103,6 +104,8 @@ class FakeMemory {
         body_bytes: 60,
         author_kind: "agent",
         client_name: "Claude Code",
+        revision: 3,
+        confirmed_revision: null,
       },
     ],
     archived: [
@@ -117,9 +120,18 @@ class FakeMemory {
         body_bytes: 40,
         author_kind: "owner",
         client_name: null,
+        revision: 1,
+        confirmed_revision: null,
       },
     ],
-    usage: { notes: 1, note_limit: 30, bytes_used: 60, bytes_limit: 80_000, pending_review: 0 },
+    usage: {
+      notes: 1,
+      note_limit: 30,
+      bytes_used: 60,
+      bytes_limit: 80_000,
+      pending_review: 0,
+      to_review: 0,
+    },
   };
   notes: Record<string, MemoryNoteView> = {
     ads: note("ads", {
@@ -159,7 +171,7 @@ class FakeMemory {
       actor: "tok_7",
       client_name: "Claude Code",
       reason: "TikTok account closed",
-      sources: ["sql:q_81f2", "repo:acme/snap:docs/ads.md", "TikTok UI"],
+      sources: ["sql:q_81f2", "repo:acme/snap:docs/ads.md", "TikTok UI", "conversation"],
     }),
     revision(2, R2, { reason: "Google Ads added" }),
     revision(1, R1),
@@ -306,6 +318,34 @@ describe("Memory tab: history drawer", () => {
     });
   });
 
+  it("opens on the revision the URL names, so a History row's View diff shows that revision (P24.19)", async () => {
+    const router = renderAt(
+      new FakeMemory(),
+      "/projects/p-1/memory?note=ads&history=true&revision=2",
+    );
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(await within(drawer).findByRole("heading", { name: "Revision r2" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "r2 · update" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(drawer).getByRole("list", { name: "Changes from r1 to r2" })).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ note: "ads", history: true, revision: 2 });
+    // another choice in the drawer still works
+    fireEvent.click(within(drawer).getByRole("button", { name: "r3 · update" }));
+    expect(await within(drawer).findByRole("heading", { name: "Revision r3" })).toBeInTheDocument();
+  });
+
+  it("opens on the current revision when the URL's revision is malformed or not kept", async () => {
+    renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads&history=true&revision=9");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(await within(drawer).findByRole("heading", { name: "Revision r3" })).toBeInTheDocument();
+    cleanup();
+    renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads&history=true&revision=x");
+    const again = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(await within(again).findByRole("heading", { name: "Revision r3" })).toBeInTheDocument();
+  });
+
   it("lists the revisions newest first and diffs two revisions side by side", async () => {
     renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads&history=true");
     const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
@@ -340,7 +380,22 @@ describe("Memory tab: history drawer", () => {
     expect(repoHref.searchParams.get("path")).toBe("docs/ads.md");
     expect(within(sources).queryByRole("link", { name: "TikTok UI" })).toBeNull();
     expect(within(sources).getByText("TikTok UI")).toBeInTheDocument();
+    // P24.69: the default source reads in words; a source the agent typed stays verbatim
+    expect(within(sources).getByText("the conversation with the agent")).toBeInTheDocument();
+    expect(within(sources).queryByText("conversation")).toBeNull();
 
+    // P24.05 (X-11): the diff is inline by default; side by side is an option
+    const inline = within(drawer).getByRole("list", { name: "Changes from r2 to r3" });
+    expect(
+      Array.from(inline.querySelectorAll("[data-op='-'], [data-op='+']")).map(
+        (l) => l.lastElementChild?.textContent,
+      ),
+    ).toEqual(["Removed: TikTok paused in November.", "Added: TikTok stopped for good."]);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Side by side" }));
+    expect(within(drawer).getByRole("button", { name: "Side by side" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     // the current revision is chosen first: r2 on the left, r3 on the right
     const table = within(drawer).getByRole("table", { name: "Changes from r2 to r3" });
     const changed = Array.from(table.querySelectorAll("tbody tr[data-change='changed']"));
@@ -367,6 +422,41 @@ describe("Memory tab: history drawer", () => {
       within(drawer).getByRole("table", { name: "Revision r1, the first one" }),
     ).toBeInTheDocument();
     await expectAccessible(document.body);
+  });
+
+  it("renders an inline diff of non-Latin text with the client that wrote it (P24.05)", async () => {
+    const fake = new FakeMemory();
+    fake.revisions = [
+      revision(2, "# Ads\n\n\u0412\u044b\u0440\u0443\u0447\u043a\u0430 \u2014 \u6771\u4eac\n", {
+        author_kind: "agent",
+        client_name: "Claude Desktop",
+      }),
+      revision(1, "# Ads\n\n\u6771\u4eac\n"),
+    ];
+    renderAt(fake, "/projects/p-1/memory?note=ads&history=true");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    const inline = await within(drawer).findByRole("list", { name: "Changes from r1 to r2" });
+    const added = inline.querySelector("[data-op='+']");
+    expect(added).toHaveTextContent(
+      "Added: \u0412\u044b\u0440\u0443\u0447\u043a\u0430 \u2014 \u6771\u4eac",
+    );
+    expect(inline.querySelector("[data-op='-']")).toHaveTextContent("Removed: \u6771\u4eac");
+    const list = within(drawer).getByRole("list", { name: "Revisions" });
+    expect(list).toHaveTextContent("by Claude Desktop");
+    await expectAccessible(document.body);
+  });
+
+  it("says what history means when a note has no revision kept yet", async () => {
+    const fake = new FakeMemory();
+    fake.revisions = [];
+    renderAt(fake, "/projects/p-1/memory?note=ads&history=true");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(
+      await within(drawer).findByText(
+        "No revisions kept yet. Every later change by you or an agent is kept here as a revision.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(drawer).queryByRole("list", { name: "Revisions" })).toBeNull();
   });
 
   it("restores a version only with a reason and sends the chosen revision and the current base", async () => {
