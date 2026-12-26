@@ -213,8 +213,29 @@ def attach_lake(
     published one serves only the published pulls' rows (``pull_id``, KARAR review r2). A view named in
     ``app_keys`` (default: ``raw_app_keys()``) gets ``store_item_ref`` (P14.02). Every view with a declared
     replacement rule (``replacements``, default: ``raw_replacements()``) also gets its ``__current`` view
-    (``mia.warehouse.raw_current``, P14.18; not in the returned names).
+    (``mia.warehouse.raw_current``, P14.18; not in the returned names). The hundreds of views are created in
+    one transaction, not committed (and synced to disk) one by one; the schema is committed first, so the
+    WAL file that tells lake maintenance a rebuild is writing (``lake_files_in_use``) exists from the start.
     """
+    conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        names = _attach_lake(conn, lake, declared, deleted, app_keys, replacements)
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+    return names
+
+
+def _attach_lake(
+    conn: duckdb.DuckDBPyConnection,
+    lake: Path,
+    declared: Mapping[str, pa.Schema] | None,
+    deleted: Sequence[DeletedAccount],
+    app_keys: Mapping[str, Sequence[str]] | None,
+    replacements: "Mapping[str, ReplacementSpec] | None",
+) -> tuple[str, ...]:
     if app_keys is None:
         from mia.connectors.registry import raw_app_keys  # connectors load lazily
 
@@ -236,7 +257,6 @@ def attach_lake(
         for c in index.live_compactions()
         if holders & set(c.pull_ids) and not set(c.pull_ids) <= holders
     }
-    conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
     conn.execute(_PUBLISHED_PULLS_DDL)
     apps = default_pull_apps()
     if published:

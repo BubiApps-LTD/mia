@@ -26,6 +26,7 @@ the glossary do not cover fails ``publish_catalog`` (``mia.warehouse.catalog.und
 Everything here is documentation; nothing computes a value (U-01).
 """
 
+import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -175,28 +176,40 @@ def load_glossary(root: Path) -> dict[str, dict[str, CatalogColumn]]:
     out: dict[str, dict[str, CatalogColumn]] = {}
     problems: list[str] = []
     for path in sorted(folder.glob("*.y*ml")) if folder.is_dir() else []:
-        where = path.relative_to(root).as_posix()
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        except yaml.YAMLError as exc:
-            problems.append(f"{where}: invalid YAML ({exc.__class__.__name__})")
-            continue
-        columns = data.get("columns") if isinstance(data, Mapping) else None
-        if not isinstance(columns, Mapping) or set(data) - {"columns"}:
-            problems.append(f"{where}: a glossary file holds one `columns:` mapping")
-            continue
-        entries: dict[str, CatalogColumn] = {}
-        for key, value in columns.items():
-            name = str(key).strip().lower()
-            stream, _, column = name.rpartition(".")
-            spec: Mapping[str, Any] = value if isinstance(value, Mapping) else {"description": value}
-            parsed = column_from_mapping(where, {**spec, "name": column}, problems, table=stream or "raw")
-            if parsed is not None:
-                entries[name] = parsed
-        out[path.stem] = entries
+            out[path.stem] = dict(
+                _parse_glossary(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
+            )
+        except CatalogError as exc:
+            problems.extend(exc.problems)
     if problems:
         raise CatalogError(problems)
     return out
+
+
+@functools.lru_cache(maxsize=256)
+def _parse_glossary(where: str, text: str) -> tuple[tuple[str, CatalogColumn], ...]:
+    """The entries of a glossary file with this content; parsed again only when the text changes (a failure
+    is never kept)."""
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise CatalogError([f"{where}: invalid YAML ({exc.__class__.__name__})"]) from exc
+    columns = data.get("columns") if isinstance(data, Mapping) else None
+    if not isinstance(columns, Mapping) or set(data) - {"columns"}:
+        raise CatalogError([f"{where}: a glossary file holds one `columns:` mapping"])
+    problems: list[str] = []
+    entries: dict[str, CatalogColumn] = {}
+    for key, value in columns.items():
+        name = str(key).strip().lower()
+        stream, _, column = name.rpartition(".")
+        spec: Mapping[str, Any] = value if isinstance(value, Mapping) else {"description": value}
+        parsed = column_from_mapping(where, {**spec, "name": column}, problems, table=stream or "raw")
+        if parsed is not None:
+            entries[name] = parsed
+    if problems:
+        raise CatalogError(problems)
+    return tuple(entries.items())
 
 
 def _glossary_column(docs: RawDocs, source: str, stream: str, name: str) -> CatalogColumn | None:
