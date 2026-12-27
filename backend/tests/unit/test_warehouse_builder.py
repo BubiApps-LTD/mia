@@ -16,6 +16,7 @@ import sys
 import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pyarrow as pa
@@ -338,6 +339,51 @@ def test_raw_views_hold_published_pulls_only(tmp_path: Path) -> None:
         (D1, "c1", "10", "r1")
     ]
     assert attach_lake(duckdb.connect(":memory:"), tmp_path / "empty") == ()
+
+
+def test_a_failed_attach_leaves_the_previous_raw_layer(tmp_path: Path) -> None:
+    """The raw layer is replaced as a whole: a view that cannot be made takes the others back with it."""
+    lake = tmp_path / "lake"
+    writer = LakeWriter(lake, clock=Clock())
+    pull(writer, [(D1, "c1", "10")], "r1")
+    conn = duckdb.connect(":memory:")
+    attach_lake(conn, lake)
+    views = "SELECT view_name, sql FROM duckdb_views() WHERE schema_name = 'raw' ORDER BY view_name"
+    before = conn.execute(views).fetchall()
+    pull(writer, [(D1, "c1", "11")], "r2")
+    [path] = [p for p in lake.rglob("*.parquet") if p.as_posix() not in str(before)]
+    content = path.read_bytes()
+    path.unlink()  # lake files are read-only
+    path.write_bytes(b"not parquet")
+    with pytest.raises(duckdb.Error):
+        attach_lake(conn, lake)
+    assert conn.execute(views).fetchall() == before
+    assert conn.execute("SELECT count(*) FROM raw.published_pulls").fetchall() == [(1,)]
+    path.write_bytes(content)
+    attach_lake(conn, lake)
+    assert conn.execute("SELECT count(*) FROM raw.published_pulls").fetchall() == [(2,)]
+
+
+def test_lake_maintenance_sees_a_rebuild_that_is_attaching_the_lake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing may be deleted while the raw views are being made: their files are not known yet (P11.30)."""
+    from mia.warehouse import raw
+
+    pull(LakeWriter(tmp_path / "lake", clock=Clock()), [(D1, "c1", "10")], "r1")
+    building = raw.rebuild_tmp(tmp_path / "mia.duckdb")
+    seen = set()
+    create = raw._create_view
+
+    def spy(*args: Any) -> None:
+        create(*args)
+        wal = building.with_name(building.name + ".wal").exists()
+        seen.add((wal, raw.lake_files_in_use(tmp_path)))
+
+    monkeypatch.setattr(raw, "_create_view", spy)
+    rebuild_warehouse(tmp_path / "lake", tmp_path / "mia.duckdb", build_graph([]))
+    assert seen == {(True, None)}
+    assert raw.lake_files_in_use(tmp_path) is not None
 
 
 def test_rebuild_warehouse_builds_from_the_lake(tmp_path: Path) -> None:
