@@ -70,12 +70,17 @@ def data_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monke
     return path
 
 
-@pytest.fixture(autouse=True)
-def no_app_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture(autouse=True, scope="session")
+def no_app_scheduler() -> Iterator[None]:
     """``create_app()`` runs no scheduler in tests (a bound repository would be fetched from github.com);
-    the wiring test passes ``scheduler=True``."""
-    monkeypatch.setattr("mia.app.RUN_SCHEDULER", False)
-    monkeypatch.setattr("mia.app.ADD_BUILTINS", False)  # P14.06: no built-in ECB pull from the network
+    the wiring test passes ``scheduler=True``.
+
+    Session-scoped: a module-scoped site is built before any function-scoped fixture runs, so its app would
+    run the scheduler, and lake maintenance would republish the warehouse over the rows a fixture planted."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("mia.app.RUN_SCHEDULER", False)
+        patch.setattr("mia.app.ADD_BUILTINS", False)  # P14.06: no built-in ECB pull from the network
+        yield
 
 
 @pytest.fixture(autouse=True)

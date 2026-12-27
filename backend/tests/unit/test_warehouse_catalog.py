@@ -10,6 +10,7 @@ end through ``rebuild_warehouse`` and ``mia rebuild-warehouse``, and the result 
 """
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from mia.warehouse import (
 from mia.warehouse import catalog as catalog_module
 from mia.warehouse.builder import WarehouseBuilder
 from mia.warehouse.graph import models_dir
+from mia.warehouse.raw_catalog import load_glossary
 from tests.unit.test_warehouse_builder import D1, D2, LAKE_MODEL, Clock, pull
 
 REPO = Path(__file__).resolve().parents[3]
@@ -341,7 +343,64 @@ def test_load_reports_every_problem_and_duplicates(tmp_path: Path) -> None:
     assert any("core/broken.yaml: invalid YAML" in p for p in problems), problems
 
 
+def test_a_changed_file_is_read_again_and_a_failure_is_not_kept(tmp_path: Path) -> None:
+    """Parsed entries are reused by content, never by path or file time: a rebuild sees every edit."""
+    root = write_catalog(
+        tmp_path, {"core/days.yaml": DAYS_CATALOG, "raw/_columns/common.yaml": "columns: {}\n"}
+    )
+    path, glossary = root / "core/days.yaml", root / "raw/_columns/common.yaml"
+    stat = path.stat()
+    first = load_catalog(root)
+    assert load_catalog(root)["core.days"] is first["core.days"]  # unchanged: not parsed again
+
+    def edit(file: Path, text: str) -> None:
+        file.write_text(text, encoding="utf-8")
+        os.utime(file, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # the same file time
+
+    edit(path, DAYS_CATALOG.replace("28 days.", "35 days."))  # the same size too
+    assert load_catalog(root)["core.days"].pitfalls == ("Days restate for 35 days.",)
+    edit(path, "table: [unclosed\n")
+    for _ in range(2):
+        with pytest.raises(CatalogError, match="invalid YAML"):
+            load_catalog(root)
+    edit(path, DAYS_CATALOG)
+    assert load_catalog(root) == first
+
+    assert load_glossary(root) == {"common": {}}
+    edit(glossary, "columns: {key: The key.}\n")
+    loaded = load_glossary(root)
+    assert loaded["common"]["key"].description == "The key."
+    loaded["common"].clear()  # a caller's change stays its own
+    assert load_glossary(root)["common"]["key"].description == "The key."
+    edit(glossary, "columns: [key]\n")
+    for _ in range(2):
+        with pytest.raises(CatalogError, match="one `columns:` mapping"):
+            load_glossary(root)
+
+
 # --- publishing -------------------------------------------------------------------------------------------
+
+
+def test_the_bulk_insert_stores_what_one_insert_per_row_stores() -> None:
+    conn = duckdb.connect(":memory:")
+    ddl = (
+        "(name VARCHAR NOT NULL, n INTEGER, ok BOOLEAN, unit VARCHAR, never VARCHAR, tags VARCHAR[] NOT NULL)"
+    )
+    conn.execute(f"CREATE TABLE bulk {ddl}")
+    conn.execute(f"CREATE TABLE single {ddl}")
+    values: list[tuple[Any, ...]] = [
+        ('it\'s "quoted"; --', 1, True, None, None, []),
+        ("", None, False, "", None, ["a", "b,c", "[d]"]),
+        ("\u015fu \u0131\u015f\n2", 2, None, "NULL", None, ["", "it's"]),
+        ("10", 3, True, "1.50", None, ["10"]),
+    ]
+    catalog_module._insert_rows(conn, "bulk", values)
+    conn.executemany("INSERT INTO single VALUES (?, ?, ?, ?, ?, ?)", values)
+    assert rows(conn, "SELECT * FROM bulk") == rows(conn, "SELECT * FROM single") == values
+    catalog_module._insert_rows(conn, "bulk", [])
+    with pytest.raises(duckdb.ConstraintException):
+        catalog_module._insert_rows(conn, "bulk", [("a", 1, True, None, None, None)])
+    assert rows(conn, "SELECT count(*) FROM bulk") == [(4,)]
 
 
 def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:

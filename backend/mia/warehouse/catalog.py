@@ -58,7 +58,7 @@ cannot query.
 
 import functools
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -506,6 +506,13 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
     )
 
 
+@functools.lru_cache(maxsize=1024)
+def _parse_file(rel: Path, text: str) -> Dataset:
+    """The entry of a catalog file with this content. Every rebuild loads the whole catalog, twice: a file is
+    parsed again only when its text changes (the key is the text itself; a failure is never kept)."""
+    return parse_dataset(rel, yaml.safe_load(text) or {})
+
+
 def load_catalog(root: Path) -> Catalog:
     """Every ``*.yaml``/``*.yml`` under ``root``; a missing folder is an empty catalog.
 
@@ -525,8 +532,7 @@ def load_catalog(root: Path) -> Catalog:
     for path in files:
         rel = path.relative_to(root)
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            dataset = parse_dataset(rel, data)
+            dataset = _parse_file(rel, path.read_text(encoding="utf-8"))
         except yaml.YAMLError as exc:
             problems.append(f"{rel.as_posix()}: invalid YAML ({exc.__class__.__name__})")
             continue
@@ -591,6 +597,21 @@ def undocumented(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> list[str]
     return problems
 
 
+def _insert_rows(conn: duckdb.DuckDBPyConnection, table: str, rows: Sequence[tuple[Any, ...]]) -> None:
+    """Insert ``rows`` (in order) with one statement, a list parameter per column cast to its column's type.
+
+    ``executemany`` runs one INSERT per row: the thousands of rows of ``meta.columns`` took most of a rebuild.
+    """
+    if not rows:
+        return
+    types = [str(r[1]) for r in conn.execute(f"DESCRIBE {table}").fetchall()]
+    values = ", ".join(f"unnest(${i}::{kind}[])" for i, kind in enumerate(types, start=1))
+    conn.execute(
+        f"INSERT INTO {table} SELECT {values}",
+        [list(column) for column in zip(*rows, strict=True)],
+    )
+
+
 NOT_BUILT: Final = "not built by this warehouse build"
 """The reason of a documented table the build neither created nor reported waiting."""
 
@@ -622,8 +643,9 @@ def publish_catalog(
         if problems:
             raise CatalogError(problems)
         types = _schema(conn)
-        conn.executemany(
-            "INSERT INTO meta.datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        _insert_rows(
+            conn,
+            "meta.datasets",
             [
                 (
                     d.name,
@@ -643,8 +665,9 @@ def publish_catalog(
                 for d in catalog.datasets.values()
             ],
         )
-        conn.executemany(
-            "INSERT INTO meta.columns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        _insert_rows(
+            conn,
+            "meta.columns",
             [
                 (
                     d.name,
