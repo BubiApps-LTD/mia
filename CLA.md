@@ -1,6 +1,6 @@
 # MIA Contributor License Agreement
 
-> Version 1.0 (draft of 2026-12-30; in force once the CLA bot shows it on a pull request)
+> Version 1.0 · 2026-12-30
 
 Thank you for contributing to MIA (Mobile Intelligence Agent), a project of BubiApps ("we", "us"). This agreement lets us use your contribution in MIA and also offer MIA under other licences. You keep the copyright in your work.
 
