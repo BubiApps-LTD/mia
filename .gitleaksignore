@@ -1,33 +1,33 @@
 # Reviewed false positives (fingerprints only). Each entry is a planted test canary, not a credential.
 # P1 review r1: scheduler error-redaction test canary in commit f762d2c (renamed in the working tree).
-f762d2cf6a104f33ede15c9f812fb1cc603c85b2:backend/tests/unit/test_scheduler.py:generic-api-key:288
+3e6889c312f9345b7eebd6359ca742ea00d58229:backend/tests/unit/test_scheduler.py:generic-api-key:288
 # P4 review r1: synthetic fixture values in P4 history (fake RevenueCat secret key, fake voided purchase tokens);
 # replaced in the working tree by values the rules do not match.
-2538e00fd6bfb6c71b7ff7db3aa6a605c5464c7c:backend/mia/connectors/google_play/fake.py:generic-api-key:259
-2538e00fd6bfb6c71b7ff7db3aa6a605c5464c7c:backend/mia/connectors/google_play/fake.py:generic-api-key:263
-d7ccd996974585620e9d163bf01a4664c9ac0fa6:backend/mia/connectors/revenuecat/fake.py:stripe-access-token:654
-ddf907388a535ad75759a1414ad80e1398cbee72:backend/tests/scenarios/test_scn_connect_source_fixture.py:stripe-access-token:145
-ddf907388a535ad75759a1414ad80e1398cbee72:backend/tests/unit/test_revenuecat.py:stripe-access-token:46
+c081ea13acd466b82cc1dc5f9efa327cfd2aa06a:backend/mia/connectors/google_play/fake.py:generic-api-key:259
+c081ea13acd466b82cc1dc5f9efa327cfd2aa06a:backend/mia/connectors/google_play/fake.py:generic-api-key:263
+31dfb0d6f45e2d3cad75b06c3784e7b11e6c47c4:backend/mia/connectors/revenuecat/fake.py:stripe-access-token:654
+6358eff5f098540a2cb8120429b351cb033a0916:backend/tests/scenarios/test_scn_connect_source_fixture.py:stripe-access-token:145
+6358eff5f098540a2cb8120429b351cb033a0916:backend/tests/unit/test_revenuecat.py:stripe-access-token:46
 # P6 review r1: placeholder Adjust app token in P6.06 fixtures and a Tenjin error message read as generic API keys;
 # replaced in the working tree by values the rules do not match.
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:20
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:33
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:46
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:59
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:72
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:85
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:98
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:4
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:23
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:42
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:61
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:80
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:99
-581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:118
-ad4e18d07fd4052a2cbff113241d6bde813b5dd4:backend/mia/connectors/tenjin/connector.py:generic-api-key:456
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:20
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:33
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:46
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:59
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:72
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:85
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:98
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:4
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:23
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:42
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:61
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:80
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:99
+b8f0a056db318fc9b2d156628751367d3bd2f4f0:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:118
+e6ec20926ce8cc09994278075c19f2817dd8b44e:backend/mia/connectors/tenjin/connector.py:generic-api-key:456
 # P12 review r2: synthetic PEM fixture for the live-check credential-file test in commit fc36539;
 # the working tree splits the header so the rule no longer matches.
-fc36539404220768d804a02c6868f357d76a61d2:infra/scripts/test_connector_health_routine.py:private-key:105
+83c84154ddda30c510b5595332674629d2a624cf:infra/scripts/test_connector_health_routine.py:private-key:105
 # P4 review r1 (K2): Play listing cursors (base64 object names under nextPageToken) in a P4.14 Google Play
 # account recording of commit f18a864. That recording is no longer in the branch history (real-account
 # recordings stay outside the repo), but T3's local checkpoint refs still hold the commit and gitleaks scans them.
@@ -39,14 +39,14 @@ f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/googl
 f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:1906
 # P14.29: the Play store performance column name 'Country/Region' in the P14.19 raw catalog read as a generic API
 # key; marked gitleaks:allow in the working tree.
-bf59ee8cb92973fb480cb9b963b1da54c4b614a3:warehouse/catalog/raw/google_play__stats_store_performance.yaml:generic-api-key:33
+320b1632a62abe9d61434799fdf1f1c8e6ff9d5f:warehouse/catalog/raw/google_play__stats_store_performance.yaml:generic-api-key:33
 # P17.17: the P17.15 read deny test added the pattern "Secrets.yaml" in commit 3411f45 (generic-api-key on a
 # file pattern, not a credential); the working tree now uses "Vault.yaml".
-3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:273
-3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:276
-3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:277
-3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:280
-3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297
+cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:273
+cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:276
+cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:277
+cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:280
+cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297
 # P17 review integration: the local backup tag faz-backup-before-restore-p17 holds a revert of P17.17 that brings
 # back the reviewed "Secrets.yaml" file pattern of 3411f45 (a file pattern, not a credential).
 5471b6ef9deb3198e53701f25188266fdc9e26ec:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:273
@@ -56,4 +56,4 @@ bf59ee8cb92973fb480cb9b963b1da54c4b614a3:warehouse/catalog/raw/google_play__stat
 5471b6ef9deb3198e53701f25188266fdc9e26ec:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297
 # P24.86 pre-merge review: a planted PEM canary in the argument-refusal test of commit 56cf5348 (the refusal
 # must never echo it); split in the working tree so the rule does not match.
-56cf5348a0991593e5f8aa16f33a0e3e413074e8:backend/tests/unit/test_mcp_arguments.py:private-key:21
+1662c9b2d5a981c5ee980d3b07891c35ef61b0ef:backend/tests/unit/test_mcp_arguments.py:private-key:21

@@ -10,7 +10,7 @@ The full list of invariants and the gate that enforces each one: [docs/architect
 
 ## Before you start
 
-- **CLA:** contributions are accepted under a Contributor License Agreement. The CLA Assistant bot asks you to sign it on your first pull request; an unsigned pull request is not merged.
+- **CLA:** contributions are accepted under a [Contributor License Agreement](CLA.md). The CLA Assistant bot asks you to sign it on your first pull request; an unsigned pull request is not merged.
 - **Code of Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **Security issues** never go into a public issue or pull request: [SECURITY.md](SECURITY.md).
 - **A larger change** (a new connector, a new MCP tool, a schema change) starts with an issue, so the design is agreed before the code.

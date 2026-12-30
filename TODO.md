@@ -25,7 +25,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) ([notes](docs/todo/status-notes.md#p9)) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24) ([notes](docs/todo/status-notes.md#p10)) |
 | P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28, P11.06 ⏸M26, P11.09 ⏸M11 ([notes](docs/todo/status-notes.md#p11)) |
-| P12 | BLOCKED | Open source launch preparation | P12.09 ⏸M20, P12.07 ⏸M12, P12.08 ⏸M02, P12.10 ⏸M07,M13,M14 ([notes](docs/todo/status-notes.md#p12)) |
+| P12 | BLOCKED | Open source launch preparation | P12.09 ⏸M20, P12.07 ⏸M12, P12.08 ⏸M02, P12.10 ⏸M07,M13 ([notes](docs/todo/status-notes.md#p12)) |
 | P13 | DONE | Panel UX round | — ([notes](docs/todo/status-notes.md#p13)) |
 | P14 | DONE | Real-data chat readiness | — ([notes](docs/todo/status-notes.md#p14)) |
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
@@ -198,7 +198,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⏸M12 **P12.07 — mcp_exposure defaults (S-10).** Apply the legal review outcome to exposure defaults and docs.
 - [ ] ⏸M02 ⛓P12.05,P25.08,P23.03 **P12.08 — Site deploy.** Deploy getmia.download with approved logos and the chosen analytics (never product telemetry, U-05).
 - [ ] ⏸M20 ⛓P12.01,P12.03,P25.06,P21.06 **P12.09 — Fresh-install run (K4).** A new person or a fresh agent completes J-01 from the README on a clean machine without help; MV row.
-- [ ] ⏸M07,M13,M14 ⛓P12.09,P25.06,P25.09,P25.10 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
+- [ ] ⏸M07,M13 ⛓P12.09,P25.06,P25.09,P25.10 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
 - [x] **P12.12 — Install the live-check routine (P12.02 follow-up).** After the P12.02 work is merged to `main` (the routine runs `run.sh` from `/home/mahir/Documents/mia`), run `infra/routines/mia-connector-health/install.sh`, `bin/routine-run mia-connector-health --dry-run`, `bin/routine-sync --only mia-connector-health` and commit it through the routines repo's PR flow; one scheduled run writes `~/.local/state/mia-connector-health/latest.md`. Live credentials stay empty until M04/M17. `test_connector_health_routine` checks the installed copy matches. Install, dry run, sync and routines PR #15 are done; open until the first scheduled run (M21) is confirmed.
 
 ### Kabul kriterleri
@@ -387,15 +387,15 @@ infra/scripts/gate docs:check
 | # | Task | Why | Blocks | Durum |
 |---|---|---|---|---|
 | M02 | Domain done 2026-12-30: the owner registered `getmia.download` at Cloudflare (`getmia.dev` was registered by someone else on 2026-12-27). Left: choose hosting (Cloudflare Pages / GitHub Pages) and site analytics (default: cookieless Cloudflare Web Analytics or none) | Landing and docs site; register early | P12.08 | OPEN |
-| M03 | Register the self-hosted runner on this Ubuntu machine with labels `self-hosted, linux, mia-ci`, as a service (location decided 2026-10-30) | Manual CI runs | P0.13 | OPEN |
+| M03 | Register the self-hosted runner on an isolated VM, never on the shared Ubuntu machine once the repo is public (M14), with labels `self-hosted, linux, mia-ci`, as a service (location decided 2026-10-30) | Manual CI runs | P0.13 | OPEN |
 | M05 | TikTok for Business developer registration and app approval (company email and site; 2–3 business days) | TikTok onboarding (SP-11) | P6.09 | CLOSED (not pursued 2026-11-04: no TikTok ads; docs-verified, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) |
-| M07 | Approve making the repo public. Before the switch: scan every ref GitHub holds (`git clone --mirror`, which includes `refs/pull/*`) with gitleaks and the owner's known credential values, and ask GitHub Support to purge unreachable objects (a deleted chain branch from 2026-11-04 still answers by SHA with an exact customer count; real-account recordings never reached GitHub); marks follow ADR-0057 (owner accepted vendor marks; no Apple artwork; flag `text` if a vendor objects), incl. the mark copies in `docs/research/public-readiness-2026-12/panel-mockups/` | Launch (D-15) | P12.10 | OPEN |
+| M07 | Approve making the repo public. Prepared 2026-12-30: the history is rewritten (names, pilot app and account identifiers, host names) in a new repository without the old pull request refs and unreachable objects; the old one stays a private archive; gitleaks and the name scan find nothing in any commit. Left: the owner says "make it public" | Launch (D-15) | P12.10 | OPEN |
 | M08 | Approve source logo usage for the landing page and the panel. Decided 2026-12-21: real vendor logos, unmodified, in official colours, static, in a "works with" context with a trademark footnote; the Apple logo is never used (Apple sources are a text tile in the same tile shape); one flag switches every surface to the permission-free text tiles ([ADR-0057](docs/architecture/adr/0057-brand-system-nameplate-and-source-marks.md), built in P23.03); permission requests are optional (M42) | Brand compliance; Apple, TikTok, Superwall and ECB forbid or restrict logo use without permission | P12.08, P12.10, P23.03 | DONE (2026-12-21) |
 | M09 | Trademark search for "MIA – Mobile Intelligence Agent" (TÜRKPATENT, EUIPO/WIPO) | "MIA" alone is weak (R-07) | — | OPEN |
 | M11 | GitHub fine-grained PAT for the pilot repos (Contents: read, Metadata: read) | Repo sync on real code | P11.09 | OPEN |
 | M12 | Legal review of platform data terms vs sending data to the user's LLM provider over MCP (D-23) | `mcp_exposure` defaults | P12.07 | OPEN |
-| M13 | Approve the CLA text and install CLA Assistant | No external PR without CLA (D-17) | P12.10 | OPEN |
-| M14 | Move the CI runner to an isolated VM before the repo goes public | Fork-safety (D-16) | P12.10 | OPEN |
+| M13 | Approve the drafted [CLA text](CLA.md) and install CLA Assistant | No external PR without CLA (D-17) | P12.10 | OPEN |
+| M14 | Move the CI runner to an isolated VM before the repo goes public | Fork-safety (D-16) | P12.10 | DONE (2026-12-30: no runner is registered for the repo, so nothing can run on a shared machine; M03 now asks for an isolated VM) |
 | M15 | Set the GitHub Actions budget to $0 with stop-at-limit; keep CodeQL default setup, Copilot code review and Pages "build with Actions" off | No hosted minutes | — | OPEN |
 | M16 | Launch posts and MCP directory listings, including the official MCP registry from `server.json` (P25.08): each row of the directory checklist, the About box and social preview, and each post written by the owner from the fact skeletons of [`docs/product/launch-kit.md`](docs/product/launch-kit.md) (P25.09) ([launch sequence](docs/product/launch.md#launch-sequence-undated)) | Public announcement | after P12 | OPEN |
 | M17 | Read access for the P6 account checks: Superwall org API key (`data:read`), Adapty export bucket, Adjust API token, Tenjin access token, AppsFlyer V2 token with SKAN access | Facts the official docs leave open in SP-14, SP-15, SP-17 | P6.10 | CLOSED (not pursued 2026-11-04: BubiApps uses none of these vendors; docs-verified, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) |
