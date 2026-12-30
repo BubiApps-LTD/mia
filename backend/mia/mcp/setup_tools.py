@@ -59,6 +59,7 @@ from mia.manage.setup import (
     SetupError,
     SetupState,
     admin_auth,
+    agent_allowed,
     choose_mode,
     complete_setup,
     create_first_project,
@@ -196,7 +197,7 @@ class AdminSetupLinkResult(BaseModel):
     message: str | None = Field(default=None, description="The sentence to show the human with the link.")
 
 
-def _steps(state: SetupState, password_set: bool) -> list[SetupStepInfo]:
+def _steps(state: SetupState, password_set: bool, agent_access: bool) -> list[SetupStepInfo]:
     key = state.master_key
     steps = [
         SetupStepInfo(
@@ -238,6 +239,16 @@ def _steps(state: SetupState, password_set: bool) -> list[SetupStepInfo]:
                 panel_page="/setup",
             )
         )
+    # P12.09: before complete, because the header helper's setup token stops working with setup
+    steps.append(
+        SetupStepInfo(
+            step="agent_access",
+            done=agent_access,
+            needs_human=True,
+            tool=None,
+            panel_page="/agents?section=tokens" if state.completed else "/setup",
+        )
+    )
     steps.append(
         SetupStepInfo(
             step="complete", done=state.completed, needs_human=False, tool=SETUP_STEP, panel_page="/setup"
@@ -323,7 +334,7 @@ class SetupToolService:
             state=state,
             auth=AuthState(password_set=auth.password_set, totp_enabled=auth.totp_enabled),
             untrusted=UntrustedFields(fields=["panel_url"]),
-            steps=_steps(state, auth.password_set),
+            steps=_steps(state, auth.password_set, agent_allowed(engine)),
             checklist=_checklist(engine, state),
             panel_url=escape(page_origin(engine)),
             demo_known_truths=_known_truths(state, loader),

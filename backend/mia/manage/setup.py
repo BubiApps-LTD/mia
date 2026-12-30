@@ -52,7 +52,7 @@ from mia.state.generations import GenerationStore
 from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.records import SqliteRecordStore, credential_record_id
-from mia.state.schema import panel_admin
+from mia.state.schema import oauth_grants, panel_admin
 from mia.state.setup import (
     demo_seed,
     demo_window,
@@ -509,6 +509,16 @@ KEY_SUPPLIED_LABEL: Final = "Keep a copy of your key file (you supplied it)"
 """The checklist's key item (P24.84): MIA cannot back up a key file the owner supplied, only remind them."""
 
 
+def agent_allowed(engine: Engine) -> bool:
+    """Whether an agent keeps its access once setup completes (P12.09): a token a person made, the local agent
+    grant or a live OAuth grant. The header helper's setup token is not one: it stops with setup."""
+    if any(t.active and t.kind != "helper" for t in TokenStore(engine).list()):
+        return True
+    with engine.connect() as conn:
+        live = select(oauth_grants.c.grant_id).where(oauth_grants.c.revoked_at.is_(None)).limit(1)
+        return conn.execute(live).first() is not None
+
+
 def finish_checklist(engine: Engine, state: SetupState) -> list[ChecklistItem]:
     """The panel's "Finish setting up" list from the same rule (``setupChecklist``).
 
@@ -542,5 +552,5 @@ def finish_checklist(engine: Engine, state: SetupState) -> list[ChecklistItem]:
         ChecklistItem("project", "Create project", bool(projects)),
         ChecklistItem("app", "Add app", bool(with_app & set(projects)), without_app),
         ChecklistItem("source", "Connect a source", any(has_source(p) for p in projects), without_source),
-        ChecklistItem("agent", "Connect your agent", any(t.active for t in TokenStore(engine).list())),
+        ChecklistItem("agent", "Connect your agent", agent_allowed(engine)),
     ]

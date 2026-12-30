@@ -71,7 +71,7 @@ class FakePanel {
   /** Every POST /api/setup/project, whatever its body. */
   projectPosts = 0;
   /** The MCP call log: empty until the agent's first call arrives. */
-  calls: { called_at: string; token_name: string }[] = [];
+  calls: { called_at: string; token_name: string; local?: boolean }[] = [];
   signOuts = 0;
   /** While set, GET /api/auth/status waits for this promise (a slow auth status refresh). */
   authHold: Promise<void> | null = null;
@@ -447,17 +447,25 @@ class FakePanel {
         );
       case "GET /api/mcp/calls":
         return json({
-          calls: this.calls.map((call, index) => ({
-            call_id: index + 1,
-            called_at: call.called_at,
-            token_id: "tok_1",
-            token_name: call.token_name,
-            tool: "projects_list",
-            arguments: "{}",
-            duration_ms: 10,
-            row_count: 1,
-            error: null,
-          })),
+          calls: this.calls
+            .filter(
+              (c) =>
+                !(
+                  c.local === true &&
+                  new URL(request.url).searchParams.get("without_local_agent") === "true"
+                ),
+            )
+            .map((call, index) => ({
+              call_id: index + 1,
+              called_at: call.called_at,
+              token_id: "tok_1",
+              token_name: call.token_name,
+              tool: "projects_list",
+              arguments: "{}",
+              duration_ms: 10,
+              row_count: 1,
+              error: null,
+            })),
           limit: 50,
         });
       // the Projects page, where "Finish later" leads (P11.18)
@@ -1600,6 +1608,21 @@ describe("setup wizard", () => {
     const checklist = screen.getByRole("region", { name: "Setup checklist" });
     expect(await within(checklist).findByText(/^Agent connected · last call/)).toBeInTheDocument();
     expect(within(checklist).queryByText(/waiting for your agent/)).toBeNull();
+  });
+
+  it("does not call the setup-time helper a connected agent before the human allowed it (P12.09)", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.completed = true;
+    panel.calls = [
+      { called_at: new Date().toISOString(), token_name: "agent-header", local: true },
+    ];
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    const checklist = screen.getByRole("region", { name: "Setup checklist" });
+    expect(await within(checklist).findByText("Agent: no token yet")).toBeInTheDocument();
+    expect(within(checklist).queryByText(/^Agent connected/)).toBeNull();
   });
 
   it("does not tick optional steps the owner skipped on the rail (V-06)", async () => {

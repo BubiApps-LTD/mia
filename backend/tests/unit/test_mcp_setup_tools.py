@@ -108,7 +108,21 @@ async def test_setup_steps_over_mcp_match_the_wizard(
     assert status["state"]["completed"] is False
     assert status["auth"] == {"password_set": True, "totp_enabled": False}
     steps = {s["step"]: s for s in status["steps"]}
-    assert list(steps) == ["admin_password", "encryption_key", "mode", "first_project", "complete"]
+    assert list(steps) == [
+        "admin_password",
+        "encryption_key",
+        "mode",
+        "first_project",
+        "agent_access",
+        "complete",
+    ]
+    assert steps["agent_access"] == {
+        "step": "agent_access",
+        "done": False,
+        "needs_human": True,
+        "tool": None,
+        "panel_page": "/setup",
+    }
     assert steps["admin_password"]["done"] is True
     assert steps["encryption_key"] == {
         "step": "encryption_key",

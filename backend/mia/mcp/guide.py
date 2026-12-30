@@ -104,6 +104,10 @@ STEP_TEXT: Final = {
         "check your answer."
     ),
     "first_project": "Create the first project (connect mode).",
+    "agent_access": (
+        "Allow this agent to keep working after setup: the human clicks 'Allow this agent' on MIA's page. "
+        "Without it the agent-header helper gets no token once setup is complete."
+    ),
     "complete": "Finish the wizard.",
 }
 """What each wizard step of ``setup_status`` is (``mia.mcp.setup_tools._steps`` names the steps)."""
@@ -114,6 +118,7 @@ GENERIC_STEPS: Final = (
     ("mode", SETUP_STEP, "/setup"),
     ("demo_load", SETUP_STEP, "/setup"),
     ("first_project", SETUP_STEP, "/setup"),
+    ("agent_access", None, "/setup"),
     ("complete", SETUP_STEP, "/setup"),
 )
 """The wizard map shown when the installation's state is not read for the token: (step, tool, page)."""

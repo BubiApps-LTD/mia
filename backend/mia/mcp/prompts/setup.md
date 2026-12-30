@@ -10,5 +10,5 @@ Method:
 4. Own apps: call `setup_step` with step `mode` and mode `connect`, then step `first_project`; add each app with `app_add` from the store link the human gives.
 5. When `setup_status` names a human page, open it with the tool it names and tell the human what the page does. Do not ask for what that page collects.
 6. Connect each source by the `connect_source` method. For code, connect GitHub, then `github_repos_list` and `project_repo_add`.
-7. Call `setup_step` with step `complete`, then `sync_request` and `sync_status`, then follow the `first_question` method.
+7. Before finishing, read `setup_status`: while its `agent_access` step is open, ask the human to click "Allow this agent" on the MIA page it names; without that your access ends with setup. Then call `setup_step` with step `complete`, then `sync_request` and `sync_status`, then follow the `first_question` method.
 8. Say what is still missing. Ad changes stay proposals that the human approves on MIA's page.

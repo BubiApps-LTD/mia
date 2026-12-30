@@ -91,6 +91,15 @@ async def test_the_human_allows_the_local_agent_and_can_narrow_and_revoke_it(
         ]
         assert project
 
+        def access_step() -> tuple[bool, bool]:
+            status = _ok(agent.call("setup_status", {}))
+            [step] = [s for s in status["steps"] if s["step"] == "agent_access"]
+            [item] = [c for c in status["checklist"] if c["id"] == "agent"]
+            assert step["needs_human"] is True
+            return step["done"], item["done"]
+
+        assert access_step() == (False, False)  # P12.09: the helper's own setup token is not an allowed agent
+
         # (1) the human allows the agent on the admin setup page, narrowed: no secrets, one project
         granted = ["read", "memory", "configure"]
         browser = HumanBrowser(
@@ -105,6 +114,7 @@ async def test_the_human_allows_the_local_agent_and_can_narrow_and_revoke_it(
         assert grant is not None
         assert grant.scopes == ("read", "memory", "configure")
         assert grant.projects == (project,)
+        assert access_step() == (True, True)
         [row] = _grant_rows(client)
         assert not re.fullmatch(r"[0-9a-f]{64}", row.token_hash)  # never a bearer's SHA-256
 
