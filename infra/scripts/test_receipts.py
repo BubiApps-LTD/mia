@@ -49,8 +49,8 @@ def test_summary_check_catches_a_checked_task_in_the_leading_open_list():
 
 
 # Rows with a missing cell stay (append-only) only by name and only while a correction row for them exists
-# P15.28: b517f119 left out the Risk/blocker cell, so the Handoff `P15.29` sits under Risk/blocker
-# P19, P16: the phase records 8a4f38f7 (P19) and 142aae4f (P16) of 2026-12-24 left out the Handoff cell
+# P15.28: 50caf0aa left out the Risk/blocker cell, so the Handoff `P15.29` sits under Risk/blocker
+# P19, P16: the phase records 901f0c30 (P19) and 020ca0ed (P16) of 2026-12-24 left out the Handoff cell
 SHORT_RUNLOG_ROWS = {('P15.28', '2026-12-13T02:16Z'), ('P19', '2026-12-24T06:20Z'), ('P16', '2026-12-24T06:29Z')}
 
 
@@ -269,7 +269,7 @@ def test_blocked_remainder_check_catches_a_split_task():
     assert checked_with_blocked_remainder(todo.replace('- [x] **P9.01', '- [ ] ⏸M01 **P9.01')) == []
 
 
-# Rows committed up to b414bf1 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
+# Rows committed up to 1b8ab32 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
 RUNLOG_STAMP_RATCHET = 1795815950
 # Later wrong rows stay too, but only by name and only while a correction row for them exists (see the test below)
 CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03T18:58Z'),
@@ -282,10 +282,10 @@ CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03
                          ('P16.16', '2026-12-10T10:05Z'),
                          ('P17.16', '2026-12-10T21:30Z'), ('P17.19', '2026-12-10T23:59Z'),
                          ('PLAN', '2026-12-21T12:00Z'),
-                         # P24 review r1: the P24.03 correction row said 01:25Z, its commit 6b5e9600 is 01:16:10Z
+                         # P24 review r1: the P24.03 correction row said 01:25Z, its commit 99bf97da is 01:16:10Z
                          ('P24.03', '2026-12-23T01:25Z'),
-                         # P24 review r1 (K2 r0): the P24.29 correction row said 09:00Z, its commit 6fd8faa3 is
-                         # 2026-12-23T21:46:54Z; the P24.41 review row said 01:05Z, its commit 1bfb9074 is 00:51:07Z
+                         # P24 review r1 (K2 r0): the P24.29 correction row said 09:00Z, its commit 1840388e is
+                         # 2026-12-23T21:46:54Z; the P24.41 review row said 01:05Z, its commit fdb1dc33 is 00:51:07Z
                          ('P24.29', '2026-12-24T09:00Z'), ('P24.41', '2026-12-24T01:05Z'),
                          # P24 review r1 (K2 r0 rerun): the P24.67 correction row said 17:05Z, its commit is 16:59Z
                          ('P24.67', '2026-12-24T17:05Z')}
@@ -339,7 +339,7 @@ def test_runlog_stamp_check_exempts_only_a_named_corrected_row():
         runlog_rows_stamped_after_commit(blame)
 
 
-# Rows committed after 83a598a (P15 phase record, 2026-12-10T06:30:11Z) are checked for append order too
+# Rows committed after 03ea571 (P15 phase record, 2026-12-10T06:30:11Z) are checked for append order too
 RUNLOG_ORDER_RATCHET = 1796884211
 # Rows stamped before the row above them stay (append-only) only by name and with a correction row
 # P17.01-P17.14 (P17.19 review): a placeholder 2026-12-09T23:59Z stamp under the FAZ P16 row of 2026-12-10T12:00Z
@@ -391,7 +391,7 @@ def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATC
 
 def test_runlog_rows_are_appended_in_time_order():
     # P16.04 review regression: the DONE row said 2026-12-09T07:10Z under the FAZ P15 row of 2026-12-10T06:30Z;
-    # its commit 15943d7 is 2026-12-10T06:48:35Z
+    # its commit df5f0e7 is 2026-12-10T06:48:35Z
     import subprocess
     try:
         out = subprocess.run(['git', '-C', ROOT, 'blame', '--line-porcelain', 'RUNLOG.md'],
@@ -414,7 +414,7 @@ def test_runlog_order_check_catches_a_row_dated_a_day_early():
 
 
 def test_runlog_order_check_skips_an_exempted_future_stamp():
-    # P16.09 review regression: the DONE row was stamped 2026-12-10T08:40Z although its commit 36643e3 is
+    # P16.09 review regression: the DONE row was stamped 2026-12-10T08:40Z although its commit 25361f1 is
     # 2026-12-10T08:28:57Z; the correction row written right after it (08:31Z) must not read as out of order
     blame = ('abc 1 1 1\ncommitter-time 1796891337\n\t| 2026-12-10T08:40Z | s | P16.09 | DONE |\n'
              'abd 2 2 1\ncommitter-time 1796891500\n\t| 2026-12-10T08:31Z | s | P16.09 | DONE |\n'
@@ -439,46 +439,46 @@ def uncorrected_exemptions(runlog, corrected=None):
 
 
 def test_every_exempted_runlog_row_has_a_correction_row():
-    # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit 7db6475 is 2026-11-27T22:27:38Z.
+    # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit fb9d1dc is 2026-11-27T22:27:38Z.
     # The rows are looked up in the whole history: rotation moves them to docs/run-log/ (P11 review r1)
     problems = uncorrected_exemptions(_runlog_history(ROOT),
                                       CORRECTED_RUNLOG_ROWS | OUT_OF_ORDER_RUNLOG_ROWS | SHORT_RUNLOG_ROWS)
     assert not problems, problems
 
 
-# Commits after 96b40f17 (P18.13, 2026-12-12T00:14:12Z) may only append RUNLOG rows (rotation moves rows verbatim)
+# Commits after 8cd2e051 (P18.13, 2026-12-12T00:14:12Z) may only append RUNLOG rows (rotation moves rows verbatim)
 RUNLOG_APPEND_RATCHET = 1797034452
 # Rows rewritten in place stay only by name, only for the one commit that rewrote them (P16 review r1: a name
 # alone let any later commit rewrite the row again unseen) and only while a correction row for them exists
-# P18.14: b4a099c7 shortened the row f4b0f52a added instead of appending a correction row
-# P19.05: fc6be528 shortened the row c31d2b0e added to the line budget (P19 review r1)
-# P17.41: 68633ba8 reworded the row 2d23d360 added (its `PASS|FAIL` text split it into 10 cells)
-# P16.10: 4158a06f (P16.14) shortened the row 5b41e19f added to the line budget instead of appending
-# P18.19: e4e21532 changed the test count of the row e6e8309d added (39 to 33) instead of appending
-# P21.07: 00cddc92 shortened the row 4d6372e1 added to the line budget instead of appending
-# P22.05: 6ad722a6 (P22.06 review) shortened the row 1d8cc452 added (2,418 bytes) to the line budget
-# P23.03: e7206ac9 (P23.04) shortened the row 15a998bb added (2,486 bytes) to the line budget
-# P24.01: 12607d12 (P24.12 review) shortened the row 873d0197 added (2,091 bytes) to the line budget
-# P24: a39d57ec (P24 phase record) replaced a stray " | " cell break of the PHASE row 6932f56e added with "; "
-# P24.63: 17ee8da4 (P24.64) shortened the row 1bb19f68 added (2,295 bytes) to the line budget instead of appending
-# P24.79: 30a227ab (P24.80) shortened the row c10f9cdc added (2,502 bytes) and 93b8b80b put it back; a tuple
+# P18.14: efa2ac95 shortened the row d7feae5f added instead of appending a correction row
+# P19.05: f1a5cf2b shortened the row 163c6211 added to the line budget (P19 review r1)
+# P17.41: d1d06e00 reworded the row 9c9d349a added (its `PASS|FAIL` text split it into 10 cells)
+# P16.10: db436b41 (P16.14) shortened the row 14fb2da0 added to the line budget instead of appending
+# P18.19: c2e272e3 changed the test count of the row d974d5e5 added (39 to 33) instead of appending
+# P21.07: 48e04efc shortened the row 8aff8455 added to the line budget instead of appending
+# P22.05: 6c05b672 (P22.06 review) shortened the row 7bdf8d03 added (2,418 bytes) to the line budget
+# P23.03: 716479bf (P23.04) shortened the row 233d65d1 added (2,486 bytes) to the line budget
+# P24.01: eec51beb (P24.12 review) shortened the row 999efa70 added (2,091 bytes) to the line budget
+# P24: 3d29177c (P24 phase record) replaced a stray " | " cell break of the PHASE row c3a27e40 added with "; "
+# P24.63: c1bc31ac (P24.64) shortened the row 99c46b4a added (2,295 bytes) to the line budget instead of appending
+# P24.79: 57cc420b (P24.80) shortened the row 51a3af19 added (2,502 bytes) and 99ea9770 put it back; a tuple
 # names each commit forgiven for one row
-# P24.80: 93b8b80b removed the second copy of the row e886157b added twice
-# P25.25: b4e30ec1 shortened the row 5c2b329a added (over 2,000 bytes) to the line budget instead of appending
-# P24.94: 5f9991a8 shortened the row b2f47277 added to the line budget; 1537c6db archived the full row
-REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
-                         ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f',
-                         ('P18.19', '2026-12-21T21:38Z'): 'e4e21532',
-                         ('P21.07', '2026-12-21T23:42Z'): '00cddc92',
-                         ('P22.05', '2026-12-22T15:47Z'): '6ad722a6',
-                         ('P23.03', '2026-12-22T22:01Z'): 'e7206ac9',
-                         ('P24.01', '2026-12-22T23:56Z'): '12607d12',
-                         ('P24', '2026-12-24T03:44Z'): 'a39d57ec',
-                         ('P24.63', '2026-12-24T13:29Z'): '17ee8da4',
-                         ('P24.79', '2026-12-25T00:11Z'): ('30a227ab', '93b8b80b'),
-                         ('P24.80', '2026-12-25T00:25Z'): '93b8b80b',
-                         ('P25.25', '2026-12-25T07:29Z'): 'b4e30ec1',
-                         ('P24.94', '2026-12-25T17:15Z'): '5f9991a8'}
+# P24.80: 99ea9770 removed the second copy of the row 93c01ff7 added twice
+# P25.25: f3b2fa6b shortened the row 2aa14860 added (over 2,000 bytes) to the line budget instead of appending
+# P24.94: 38ac8224 shortened the row 3a6f53ba added to the line budget; a1764991 archived the full row
+REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'efa2ac95', ('P19.05', '2026-12-12T05:10Z'): 'f1a5cf2b',
+                         ('P17.41', '2026-12-12T20:45Z'): 'd1d06e00', ('P16.10', '2026-12-21T12:20Z'): 'db436b41',
+                         ('P18.19', '2026-12-21T21:38Z'): 'c2e272e3',
+                         ('P21.07', '2026-12-21T23:42Z'): '48e04efc',
+                         ('P22.05', '2026-12-22T15:47Z'): '6c05b672',
+                         ('P23.03', '2026-12-22T22:01Z'): '716479bf',
+                         ('P24.01', '2026-12-22T23:56Z'): 'eec51beb',
+                         ('P24', '2026-12-24T03:44Z'): '3d29177c',
+                         ('P24.63', '2026-12-24T13:29Z'): 'c1bc31ac',
+                         ('P24.79', '2026-12-25T00:11Z'): ('57cc420b', '99ea9770'),
+                         ('P24.80', '2026-12-25T00:25Z'): '99ea9770',
+                         ('P25.25', '2026-12-25T07:29Z'): 'f3b2fa6b',
+                         ('P24.94', '2026-12-25T17:15Z'): '38ac8224'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
@@ -509,7 +509,7 @@ def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWR
 
 
 def test_runlog_rows_are_never_rewritten_in_place():
-    # P18.14 review regression: b4a099c7 shortened the P18.14 row in place to fit the row budget
+    # P18.14 review regression: efa2ac95 shortened the P18.14 row in place to fit the row budget
     import subprocess
     try:
         out = subprocess.run(['git', '-C', ROOT, 'log', '-p', '-U0', '--format=commit %H %ct',
@@ -536,9 +536,9 @@ def test_runlog_rewrite_check_catches_an_edited_row_and_skips_rotation():
 
 
 def test_a_rewrite_exemption_covers_only_the_named_commit():
-    # P16 review r1 (P16.14-C1): 4158a06f shortened the P16.10 row and was exempted by the row's name alone, so
+    # P16 review r1 (P16.14-C1): db436b41 shortened the P16.10 row and was exempted by the row's name alone, so
     # any later commit could rewrite that row again unseen; an exemption names the one commit it forgives
-    patch = ('commit 4158a06f6b7728494e08d733359d04914bc0f08d 1797859903\n'
+    patch = ('commit db436b4108652fccc8d227414162363d591db9b8 1797859903\n'
              '-| 2026-12-21T12:20Z | s | P16.10 | DONE | long |\n+| 2026-12-21T12:20Z | s | P16.10 | DONE | short |\n'
              'commit dddddddd 1797860000\n'
              '-| 2026-12-21T12:20Z | s | P16.10 | DONE | short |\n+| 2026-12-21T12:20Z | s | P16.10 | DONE | shorter |\n')
@@ -547,14 +547,14 @@ def test_a_rewrite_exemption_covers_only_the_named_commit():
 
 
 def test_a_rewrite_exemption_may_name_several_commits_and_no_other():
-    # P24.80 review regression: 30a227ab shortened the P24.79 row and 93b8b80b put it back; both are named
-    patch = ('commit 30a227ab 1798158600\n'
+    # P24.80 review regression: 57cc420b shortened the P24.79 row and 99ea9770 put it back; both are named
+    patch = ('commit 57cc420b 1798158600\n'
              '-| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n+| 2026-12-25T00:11Z | s | P24.79 | DONE | short |\n'
-             'commit 93b8b80b 1798158700\n'
+             'commit 99ea9770 1798158700\n'
              '-| 2026-12-25T00:11Z | s | P24.79 | DONE | short |\n+| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n'
              'commit eeeeeeee 1798158800\n'
              '-| 2026-12-25T00:11Z | s | P24.79 | DONE | long |\n')
-    rewritten = {('P24.79', '2026-12-25T00:11Z'): ('30a227ab', '93b8b80b')}
+    rewritten = {('P24.79', '2026-12-25T00:11Z'): ('57cc420b', '99ea9770')}
     assert runlog_rows_rewritten(patch, rewritten=rewritten) == [
         'eeeeeeee rewrote the P24.79 row stamped 2026-12-25T00:11Z'], runlog_rows_rewritten(patch, rewritten=rewritten)
 
