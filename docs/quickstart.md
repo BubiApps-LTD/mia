@@ -18,7 +18,7 @@ docker run -d --name mia --restart unless-stopped \
 docker logs mia
 ```
 
-`docker logs mia` prints the panel address and the lines for your agent; if they are not there yet, MIA is still starting, so run it again. Port `8790` taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`. The printed lines then name your port.
+`docker logs mia` prints the panel address and the lines for your agent; if they are not there yet, MIA is still starting, so run it again. Port `8790` taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`. The lines `docker logs mia` prints then name your port; use them instead of the ones below. A container with another name needs that name in every `docker exec` line.
 
 Back up the key apart from the data; without it, saved keys cannot be opened:
 
@@ -86,7 +86,7 @@ http_headers_helper = "docker exec mia agent-header"
 
 Cursor, Gemini CLI, VS Code: run `docker exec mia mia setup-token`. It prints a setup token (60 minutes, setup tools only) and, already filled in, the `.cursor/mcp.json` entry, the `.gemini/settings.json` entry and the `code --add-mcp` line. Paste the one for your client. When setup completes that token stops; MIA's token page then shows the same line with your agent's own token. These three lines are generated only: no model has called MIA's tools through Cursor, Gemini CLI or VS Code yet ([real clients](mcp/server.md#real-clients-p316-k4)).
 
-**Allow the agent before setup ends.** During setup the helper's token can only set MIA up. On the setup page, after the password and the key backup, click **Allow this agent**; otherwise the agent loses access when setup completes. Missed it? Open **Agents & access → Access tokens**, click **Allow the agent on this machine**, and reconnect. If you open `/setup` yourself instead of through your agent's link, it asks for a setup code: `docker exec mia mia setup-token` prints it.
+**Allow the agent before setup ends.** During setup the helper's token can only set MIA up. On the setup page, after the password and the key backup, click **Allow this agent**; otherwise the agent loses access when setup completes. Missed it? Open **Agents & access → Access tokens**, click **Allow the agent on this machine**, and reconnect. When the browser steps are done, go back to your agent and tell it to finish. If you open `/setup` yourself instead of through your agent's link, it asks for a setup code: `docker exec mia mia setup-token` prints it.
 
 **Trust boundary.** An agent whose shell can run `docker` on the MIA host is an administrator of MIA; the helper relies on that. With ad writes on, or MIA on another machine, do both: give the agent a scoped token, and keep its shell from reaching the Docker socket of the MIA host ([threat model](security/threat-model.md#trust-boundary)).
 
