@@ -1166,9 +1166,10 @@ function sourcesText(count: number, connections: readonly ConnectionSummary[]): 
  * The agent row of the Done checklist (P13.21, V-06): a token is not a connection. It reads "Token
  * created · waiting for your agent's first call" until the call log has a call.
  */
-function AgentChecklistItem({ tokens }: { tokens: number }) {
+function AgentChecklistItem({ tokens, allowed }: { tokens: number; allowed: boolean }) {
   // An OAuth agent (ChatGPT) has no panel token but its calls arrive all the same (P13 review r1)
-  const calls = useMcpCalls("", CALLS_POLL_MS);
+  // P12.09: the header helper's setup calls are no connection until the human allowed the local agent
+  const calls = useMcpCalls("", CALLS_POLL_MS, !allowed);
   const last = calls.data?.calls[0] ?? null;
   if (tokens === 0 && last === null) {
     return (
@@ -1208,7 +1209,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
   const appCount = detail?.project.apps.length ?? 0;
   const sourceCount = projectSourceCount(detail, connections.data);
   const repoCount = repos.data?.length ?? 0;
-  const tokens = tab.data?.tokens.filter((t) => t.active).length ?? 0;
+  const tokens = tab.data?.tokens.filter((t) => t.active && t.kind !== "helper").length ?? 0;
   const key = setup.master_key;
   const keySaved = !key.generated || key.downloaded_at !== null;
   const demo = setup.mode === "demo" && setup.demo.status === "done";
@@ -1278,7 +1279,12 @@ function DoneStep({ setup }: { setup: SetupState }) {
               </ChecklistItem>
             </>
           )}
-          {tab.data === undefined ? null : <AgentChecklistItem tokens={tokens} />}
+          {tab.data === undefined ? null : (
+            <AgentChecklistItem
+              tokens={tokens}
+              allowed={tab.data.tokens.some((t) => t.active && t.kind === "grant")}
+            />
+          )}
           {projectId === null ? null : (
             <ChecklistItem
               done={repoCount > 0}

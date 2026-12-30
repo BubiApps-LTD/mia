@@ -73,7 +73,7 @@ docker run -d --name mia --restart unless-stopped \
 docker logs mia
 ```
 
-`docker logs mia` prints the panel address and the lines for your agent. Port 8790 taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`.
+`docker logs mia` prints the panel address and the lines for your agent. Empty? Run it again. Port 8790 taken? Change both places in the `docker run` line: `-p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797`.
 
 Back up the key apart from the data (step 3's admin page also offers it as a download); without it, saved keys cannot be opened ([secrets](docs/security/secrets.md)):
 
@@ -134,7 +134,11 @@ Tested: Claude Code 2.1.354 ran every recorded session here through the helper; 
 
 ### 3. Ask
 
-Tell your agent *"Set up MIA with my apps."* It creates the project and apps, connects and tests each source, links your repositories and starts syncing. You do what an agent should not, each on MIA's own page: set the admin password (and save the key backup when MIA made the key), type each source key, and approve ad changes.
+Tell your agent *"Set up MIA with my apps."* It creates the project and apps, connects and tests each source, links your repositories and starts syncing. You do the rest on MIA's own pages:
+
+- set the admin password (and save the key backup when MIA made the key);
+- click **Allow this agent**, or its access ends with setup ([missed it?](docs/quickstart.md#connect-your-agent));
+- type each source key, and approve ad changes.
 
 **Try the demo first (works on today's build).** A throwaway container beside your install, on port 8791; Ctrl-C removes it and its data:
 

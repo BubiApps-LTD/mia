@@ -210,6 +210,7 @@ async def test_setup_prompt_is_method_only(app_client: TestClient) -> None:
         "connect",
         "mode",
         "first_project",
+        "agent_access",
         "complete",
     }
     assert named, text
