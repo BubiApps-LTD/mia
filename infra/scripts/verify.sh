@@ -126,6 +126,30 @@ panel_steps() {
   run "panel budget" bash -c "cd panel && $PNPM -s budget"
 }
 
+# K2 parts: CI runs each on a machine of its own (VERIFY_PART=<part>); without VERIFY_PART every step runs here.
+# A step no line names lands in gates-3, so a new step is never left out.
+VERIFY_PARTS="static gates-1 gates-2 gates-3 pytest-1 pytest-2 pytest-3 pytest-4 pytest-5 pytest-6 panel docker perf"
+PYTEST_SHARDS=6
+part_of() {
+  case $1 in
+    docs:check|blueprint:check|invariants:check|gates:test|catalog:check|instructions:lint|deprecations:check|\
+    media:check|readme:truth|ruff|mypy|import-linter|site:check) echo static ;;
+    oauth:test|warehouse:rebuild|repo:test|mcp:*) echo gates-1 ;;
+    egress:test|sandbox:test|erasure:test) echo gates-2 ;;
+    "pytest perf") echo perf ;; pytest) echo pytest ;;
+    "panel "*|deps:check) echo panel ;;
+    image:size|secrets:test) echo docker ;;
+    *) echo gates-3 ;;
+  esac
+}
+in_part() {
+  case ${VERIFY_PART:-} in
+    '') return 0 ;;
+    pytest-*) [ "$(part_of "$1")" = pytest ] ;;
+    *) [ "$(part_of "$1")" = "$VERIFY_PART" ] ;;
+  esac
+}
+
 case "$mode" in
   task)
     run() { local name=$1; shift; queue "$(lane_of "$name")" "$name" "$@"; }
@@ -238,8 +262,13 @@ case "$mode" in
     run_queue
     ;;
   batch)
-    run() { local name=$1; shift; queue "$(lane_of "$name")" "$name" "$@"; }
-    skip() { queue "$(lane_of "$1")" "$1"; }
+    if [ -n "${VERIFY_PART:-}" ]; then
+      case " $VERIFY_PARTS " in *" $VERIFY_PART "*) ;; *) echo "verify.sh: unknown VERIFY_PART" >&2; exit 2 ;; esac
+      # backend/tests/conftest.py keeps the files of one shard; tests/unit/test_xdist_groups.py checks the union
+      case $VERIFY_PART in pytest-*) export MIA_PYTEST_SHARD="${VERIFY_PART#pytest-}/$PYTEST_SHARDS" ;; esac
+    fi
+    run() { in_part "$1" || return 0; local name=$1; shift; queue "$(lane_of "$name")" "$name" "$@"; }
+    skip() { in_part "$1" || return 0; queue "$(lane_of "$1")" "$1"; }
     export MIA_PYTEST_PARALLEL=1  # steps run side by side: no hypothesis deadline (backend/tests/conftest.py)
     run "docs:check" $G docs:check
     run "blueprint:check" $G blueprint:check
@@ -277,7 +306,7 @@ case "$mode" in
     run "readme:truth" $G readme:truth
     run "deps:check" $G deps:check
     run_queue
-    if [ -f backend/pyproject.toml ]; then
+    if [ -f backend/pyproject.toml ] && in_part "pytest perf"; then
       run_now "pytest perf" env -u MIA_PYTEST_PARALLEL bash -c "cd backend && uv run pytest -q tests/perf"
     fi
     ;;

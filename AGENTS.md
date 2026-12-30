@@ -1,6 +1,6 @@
 # AGENTS.md — MIA binding working contract
 
-> System: blueprint-system v3 · Last updated: 2026-12-21 — P16.01 (U-02 wording, ADR-0044); 2026-12-10 — P16.18 (`mcp:parity`); 2026-12-09 — P16 plan (R-MCP parity rule); 2026-10-30 — P0.01
+> System: blueprint-system v3 · Last updated: 2026-12-31 — P12.10 (hosted CI, ADR-0066); 2026-12-21 — P16.01 (U-02 wording, ADR-0044); 2026-12-10 — P16.18 (`mcp:parity`); 2026-12-09 — P16 plan (R-MCP parity rule); 2026-10-30 — P0.01
 
 **Product in one sentence:** MIA is a self-hosted, open source data layer that pulls a mobile developer's ad, revenue, store, analytics and code data into one versioned DuckDB + Parquet store on their own server, serves it to any AI agent through one MCP server, and applies agent-proposed ad changes only after per-action human approval. **MIA does not compute metrics.**
 
@@ -34,7 +34,7 @@ Full text and enforcement: [docs/architecture/invariants.md](docs/architecture/i
 | S-05 | Writes pass guardrails, staleness check and read-back before "applied"; master switch off by default | `writes:guard`, `writes:recovery` | — |
 | S-08/S-10 | Source and repo free text is untrusted data; per-column `mcp_exposure` | `mcp:conformance`, `isolation:test` | [0023](docs/architecture/adr/0023-honest-privacy-promise.md) |
 | R-MCP | MCP ⇄ panel parity: a panel route, setup step or system change merges only with its MCP tool (or a documented human-page exception), [panel-parity](docs/mcp/panel-parity.md) row, MCP docs and instructions | `mcp:parity` | [0046](docs/architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md) |
-| D-16 | CI only on `[self-hosted, linux, mia-ci]`, triggers only `workflow_dispatch`/`workflow_call` | `ci:guard`, `invariants:check` | [0016](docs/architecture/adr/0016-self-hosted-ci-dispatch-only.md) |
+| D-16 | CI only on GitHub's free standard hosted runner (`ubuntu-24.04`, literal), actions pinned by SHA, triggers only `workflow_dispatch`/`workflow_call` | `ci:guard`, `invariants:check` | [0066](docs/architecture/adr/0066-github-hosted-runners-for-the-public-repo.md) |
 
 ## Critical paths
 A task touching these paths reads the rule file first and runs the area's extra gate in K1.
@@ -53,7 +53,7 @@ A task touching these paths reads the rule file first and runs the area's extra 
 ## Commands
 All through `infra/scripts/gate <command>` ([commands](docs/development/commands.md)): `next` · `next --list` · `verify:task [targets]` (K1) · `verify:batch` (K2) · `verify:smoke` (phase end) · `docs:check` · `blueprint:check` · `invariants:check`.
 
-CI runs only on the self-hosted runner `[self-hosted, linux, mia-ci]` and only by manual dispatch; the merge gate is local K2.
+CI runs only on GitHub's standard hosted runner (never a self-hosted one) and only by manual dispatch; the merge gate is local K2.
 
 ## Execution
 Session start: `/isler` (chain plan). Execution: `/faz zincir` or `/faz <P..>` — contract in [docs/development/workflow.md](docs/development/workflow.md). Verification layers: [verification.md](docs/development/verification.md).
@@ -68,7 +68,7 @@ The owner's explicit instruction > security (S), product (U) and data (V) invari
 ## Prohibitions (not machine-enforced)
 - A checkbox without evidence; a verification that could not run without `NOT RUN` + reason.
 - Skipping tests, lowering thresholds, deleting invariant tests.
-- Editing the frozen blueprint or its drafts (deviation = ADR); editing the vendored scripts `next_task.py`, `doc_budget.py`, `ci_guard.py` (re-copy from the skill instead).
+- Editing the frozen blueprint or its drafts (deviation = ADR); editing the vendored scripts `next_task.py`, `doc_budget.py` (re-copy from the skill instead).
 - Doing work that needs external authority (accounts, payments, domains, public posts, repo visibility, real ad-account writes) — add it to the manual table in `TODO.md`.
 - Adding metrics, dashboards, chat, notifications or an SDK "just this once" (U-01, D-07, D-20).
 - Using real credentials or customer data in fixtures, logs or commits; fixtures are redacted by `mia dev record`.

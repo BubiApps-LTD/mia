@@ -1,6 +1,6 @@
 # Verification layers
 
-> Last updated: 2026-12-25 — P24.76 (`verify:task panel`); 2026-12-22 — P21.07 (`verify:smoke` runs the pinned one-liner path and the throwaway demo line); 2026-12-21 — P17.32 (`scn_mcp_only_setup`); 2026-12-21 — P16.02 (M32 decided); 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
+> Last updated: 2026-12-31 — P12.10 (hosted CI); 2026-12-25 — P24.76 (`verify:task panel`); 2026-12-22 — P21.07 (`verify:smoke` runs the pinned one-liner path and the throwaway demo line); 2026-12-21 — P17.32 (`scn_mcp_only_setup`); 2026-12-21 — P16.02 (M32 decided); 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
 
 Every task closes with a real test; expensive checks run once per phase. Code leaves the machine only after the full set and a real run are green.
 
@@ -8,7 +8,7 @@ Every task closes with a real test; expensive checks run once per phase. Code le
 |---|---|---|---|---|
 | **K1 — task** | End of every task | Narrow tests of the touched unit (unit, contract, golden), lint of changed files, `docs:check` when docs changed, the area gate on a critical path: `gate verify:task [pytest targets]`; independent steps run in parallel lanes (`VERIFY_JOBS`), `perf:bench` is left to K2 ([commands](commands.md)) | Implementing agent | Checkbox + RUNLOG row + local commit |
 | **K2 — phase end** | Once, when the phase's tasks are done | `gate verify:batch` (all lint/type/test, every gate; parallel lanes like K1, `perf:bench` alone at the end) + `gate verify:smoke` | Test agent (does not fix code) | Review → bounded fix loop (one round for non-critical findings) → decision layer |
-| **K3 — CI** | Only by manual dispatch | The same set on the self-hosted runner ([ci](ci.md)) | Whoever wants a clean-environment run | Never a merge gate |
+| **K3 — CI** | Only by manual dispatch | The same set in parts on GitHub's hosted runner ([ci](ci.md)) | Whoever wants a clean-environment run | Never a merge gate |
 | **K4 — human** | When the owner is available | Pilot acceptance (P11), panel usability, real clients and real accounts | Product owner | Manual verification queue in `TODO.md` |
 
 ## K1 — the narrowest meaningful test

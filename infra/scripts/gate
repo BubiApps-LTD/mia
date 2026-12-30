@@ -64,7 +64,7 @@ case "$name" in
                     exec uv run pytest -q tests/gates/test_warehouse_rebuild.py "$@" ;;
   migrations:test)  cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_migrations.py "$@" ;;
-  ci:guard)         exec python3 infra/scripts/ci_guard.py "$@" ;;
+  ci:guard)         exec python3 infra/scripts/hosted_ci_guard.py "$@" ;;
   container:check)  exec python3 infra/scripts/container_check.py "$@" ;;
   image:size)       exec python3 infra/scripts/image_size.py "$@" ;;
   site:check)       exec python3 infra/scripts/site_check.py "$@" ;;

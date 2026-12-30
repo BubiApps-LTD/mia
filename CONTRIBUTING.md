@@ -68,4 +68,4 @@ Write actions (pause, budget, bid) are a separate, critical path with their own 
 - One topic per pull request; fill in the [template](.github/pull_request_template.md).
 - Commit titles in English: `<type>(<scope>): <summary>` (types: feat, fix, refactor, chore, docs, perf, test).
 - Update the docs your change touches in the same pull request ([doc protocol](docs/development/doc-protocol.md)) and add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for a user-visible change.
-- CI runs only on the maintainers' self-hosted runner and only by manual dispatch, so a maintainer starts it; run `verify:batch` locally first.
+- CI runs on GitHub's hosted runner, only by manual dispatch, so a maintainer starts it; run `verify:batch` locally first.

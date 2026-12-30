@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# CI (D-16, ADR-0016): manual dispatch or a call from another workflow of this repo only, never push/PR.
-# Runs only on the self-hosted runner [self-hosted, linux, mia-ci]; the toolchain (python3, uv, corepack,
-# docker) comes from the runner machine, nothing is downloaded by setup actions. The job runs the same K2
-# command as a local merge check: verify:batch, which skips components that do not exist yet with a SKIP
-# line. CI is never a merge gate; the merge gate is local K2 (docs/development/ci.md).
+# CI (D-16, ADR-0066): manual dispatch or a call from another workflow of this repo only, never push/PR. Runs on
+# GitHub's standard hosted Linux runner (free for a public repo). `verify` runs the same K2 steps as a local
+# merge check, split into the parts of infra/scripts/verify.sh (VERIFY_PART); test_ci_workflow.py checks that the
+# matrix names every part. `smoke` is verify:smoke. CI is never a merge gate; the merge gate is local K2.
 name: ci
 
 on:
@@ -18,13 +17,55 @@ permissions:
   contents: read
 
 jobs:
-  verify-batch:
-    runs-on: [self-hosted, linux, mia-ci]
+  verify:
+    name: verify (${{ matrix.part }})
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [static, gates-1, gates-2, gates-3, pytest-1, pytest-2, pytest-3, pytest-4, pytest-5, pytest-6, panel, docker, perf]
+    steps:
+      - name: Checkout (whole history, for gitleaks and the RUNLOG receipts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 24
+      - name: Script dependencies
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg python3-yaml
+          corepack enable
+      - name: verify:batch (K2), one part
+        env:
+          VERIFY_PART: ${{ matrix.part }}
+        run: infra/scripts/gate verify:batch
+
+  smoke:
+    name: verify:smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: verify:batch (K2)
-        run: infra/scripts/gate verify:batch
+      - name: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 24
+      - name: Script dependencies
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg python3-yaml
+          corepack enable
+      - name: Browser
+        run: cd panel && pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: verify:smoke
+        run: infra/scripts/gate verify:smoke

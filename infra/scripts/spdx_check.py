@@ -20,8 +20,8 @@ HEADER_LINES = 5
 SOURCE_EXT = {'.py', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.sh', '.bash', '.css', '.html', '.sql'}
 EXEMPT = [
     # vendored verbatim from the blueprint-system skill; upgraded by re-copying, never edited (ADR-0024)
-    'infra/scripts/next_task.py', 'infra/scripts/doc_budget.py', 'infra/scripts/ci_guard.py',
-    'infra/scripts/test_next_task.py', 'infra/scripts/test_doc_budget.py', 'infra/scripts/test_ci_guard.py',
+    'infra/scripts/next_task.py', 'infra/scripts/doc_budget.py',
+    'infra/scripts/test_next_task.py', 'infra/scripts/test_doc_budget.py',
 ]
 
 

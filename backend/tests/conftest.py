@@ -6,6 +6,7 @@ every test gets its own key file and data folder."""
 import logging
 import os
 import secrets
+import zlib
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -38,7 +39,19 @@ def xdist_group_of(module: str, scopes: Mapping[str, str]) -> str | None:
     return module if shared else None
 
 
+def in_shard(path: str, shard: str) -> bool:
+    """Whether the test file ``path`` belongs to ``shard`` (``"2/6"``): CI splits the suite over machines
+    by file (ADR-0066); a stable hash, so every file is in exactly one shard."""
+    index, count = map(int, shard.split("/"))
+    if not 1 <= index <= count:
+        message = f"MIA_PYTEST_SHARD {shard!r}: the index is 1 to the count"
+        raise ValueError(message)
+    return zlib.crc32(path.encode()) % count == index - 1
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if shard := os.environ.get("MIA_PYTEST_SHARD"):
+        items[:] = [i for i in items if in_shard(i.nodeid.split("::")[0], shard)]
     if not config.pluginmanager.hasplugin("xdist"):
         return
     for item in items:

@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-12-25 — P25.22 (ADR-0065: `tools/list` follows the token's scopes); 2026-12-23 — P24.22 (ADR-0064: panel times read as UTC from one helper); 2026-12-23 — P24.17 (ADR-0063: the panel budget measures the first load); 2026-12-22 — P21.09 (ADR-0062 rewritten: compose keeps the file secret); 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — P18.02 (ADR-0053 accepted, M41 option 1); 2026-12-21 — P18.01 (ADR-0052 accepted, M40 option 1); 2026-12-21 — P16.03 (ADR-0045 accepted, M33 option 2); 2026-12-21 — P16.02 (ADR-0043 accepted, M32 option 1); 2026-12-21 — P16.01 (ADR-0044 accepted, M31 option 1); 2026-12-21 — public-readiness plan (ADR-0057…0061; ADR-0036 superseded); 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-12-31 — ADR-0066; 2026-12-25 — P25.22 (ADR-0065: `tools/list` follows the token's scopes); 2026-12-23 — P24.22 (ADR-0064: panel times read as UTC from one helper); 2026-12-23 — P24.17 (ADR-0063: the panel budget measures the first load); 2026-12-22 — P21.09 (ADR-0062 rewritten: compose keeps the file secret); 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — P18.02 (ADR-0053 accepted, M41 option 1); 2026-12-21 — P18.01 (ADR-0052 accepted, M40 option 1); 2026-12-21 — P16.03 (ADR-0045 accepted, M33 option 2); 2026-12-21 — P16.02 (ADR-0043 accepted, M32 option 1); 2026-12-21 — P16.01 (ADR-0044 accepted, M31 option 1); 2026-12-21 — public-readiness plan (ADR-0057…0061; ADR-0036 superseded); 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -55,7 +55,7 @@
 | [0013](docs/architecture/adr/0013-separate-read-write-credentials.md) | Separate read and write credentials | D-13 |
 | [0014](docs/architecture/adr/0014-apple-ads-platform-api-only.md) | Apple Ads: Platform API 1.0 only | D-14 |
 | [0015](docs/architecture/adr/0015-private-first-public-after-pilot.md) | Private repo first; public after pilot acceptance | D-15 |
-| [0016](docs/architecture/adr/0016-self-hosted-ci-dispatch-only.md) | CI: self-hosted runners only, `workflow_dispatch` only | D-16 |
+| [0016](docs/architecture/adr/0016-self-hosted-ci-dispatch-only.md) | CI: self-hosted runners only (replaced by 0066), `workflow_dispatch` only | D-16 |
 | [0017](docs/architecture/adr/0017-agpl-plus-cla.md) | License AGPL-3.0-only + CLA | D-17 |
 | [0018](docs/architecture/adr/0018-mcp-auth-bearer-then-oauth.md) | MCP auth: bearer first, OAuth 2.1 + CIMD later (scopes: [0039](docs/architecture/adr/0039-mcp-sync-scope.md)) | D-18 |
 | [0019](docs/architecture/adr/0019-local-clone-and-ripgrep.md) | Repo reading through local shallow clones and ripgrep | D-19 |
@@ -104,6 +104,7 @@
 | [0063](docs/architecture/adr/0063-panel-budget-measures-the-first-load-pages-load-on-demand.md) | Pages outside the first screen load on demand, one chunk per area (loading state while it loads, error state with Reload when it fails); `pnpm budget` reads the build manifest: first load (entry + static imports) < 300 KB gzip, all chunks < 450 KB gzip | U-06 |
 | [0064](docs/architecture/adr/0064-panel-times-read-as-utc-from-one-helper.md) | Every panel time is UTC in one format from `panel/src/lib/time.ts` (`<UtcTime>`), the reader's time only as the hover title; supersedes U-55 (local time); a source's publication zone is the one exception (V-03) | P24.22 |
 | [0065](docs/architecture/adr/0065-tools-list-follows-the-token-scopes.md) | `tools/list` holds exactly the tools the token's scopes can call (`Caller.may_call`, the same decision as the call-time check); a call outside it answers the scope refusal; measured per token preset in `docs/mcp/tool-schemas.md` | P25.22 |
+| [0066](docs/architecture/adr/0066-github-hosted-runners-for-the-public-repo.md) | CI and releases run on GitHub's standard hosted runner `ubuntu-24.04`, in parts; actions pinned by SHA; dispatch-only triggers stay | D-16 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.
