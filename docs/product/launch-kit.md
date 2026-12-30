@@ -46,7 +46,7 @@ parquet
 Owner only, in the repository settings, when the repository goes public:
 
 - [ ] **Description:** the text above.
-- [ ] **Website:** `https://getmia.dev` only once it resolves (M02, P12.08); until then the docs map (`docs/README.md`) or empty.
+- [ ] **Website:** `https://getmia.download` only once it resolves (M02, P12.08); until then the docs map (`docs/README.md`) or empty.
 - [ ] **Topics:** the list above, in order.
 - [ ] **Releases and Packages** shown in the sidebar once the first tagged release and its ghcr image exist (M19).
 - [ ] **License** detected as AGPL-3.0; SECURITY, CONTRIBUTING and CODE_OF_CONDUCT present (they are).

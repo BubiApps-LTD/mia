@@ -131,8 +131,16 @@ def _call(c: CallRecord) -> McpCall:
 
 
 def mcp_call_list(
-    engine: Engine, *, limit: int, token_id: str | None = None, tool: str | None = None
+    engine: Engine,
+    *,
+    limit: int,
+    token_id: str | None = None,
+    tool: str | None = None,
+    without_local_agent: bool = False,
 ) -> McpCalls:
-    """The recent MCP tool calls, newest first, optionally of one token and of one tool."""
-    calls = AuditLog(engine).recent(limit, token_id=token_id, tool=tool)
+    """The recent MCP tool calls, newest first, optionally of one token, of one tool and without the local
+    agent's (P24.97)."""
+    calls = AuditLog(engine).recent(
+        limit, token_id=token_id, tool=tool, without_local_agent=without_local_agent
+    )
     return McpCalls(calls=[_call(c) for c in calls], limit=limit)

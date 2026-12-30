@@ -89,8 +89,8 @@ from mia.memory.screen import vault_matcher
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
+from mia.panel_api import key_mismatch_error, validation_error
 from mia.panel_api import router as panel_router
-from mia.panel_api import validation_error
 from mia.panel_api.admin_setup_page import shell_router as admin_setup_shell_router
 from mia.panel_api.confirm_page import shell_router as confirm_shell_router
 from mia.panel_api.connect_page import shell_router as connect_shell_router
@@ -121,6 +121,7 @@ from mia.upgrade import check_for_update, models_changed, prepare_startup
 from mia.vault import (
     MASTER_KEY_PATH_ENV,
     REDACTOR,
+    KeyMismatchError,
     Vault,
     install_log_redaction,
     load_master_key,
@@ -916,6 +917,7 @@ def create_app(
     app.state.backup_jobs = backup_jobs
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
+    app.add_exception_handler(KeyMismatchError, key_mismatch_error)  # P24.98
     # S-06/S-09: behind the TLS reverse proxy the login rate limit keys on the forwarded client address, and
     # only when the direct peer is a configured trusted proxy (P2.15).
     trust_proxies(app, proxies)

@@ -1,6 +1,6 @@
 # Owner decisions and how the blueprint was produced
 
-> Last updated: 2026-12-25 — approval point 2 (M43); 2026-12-23 — P23.04 (service initials removed, [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md)); 2026-12-21 — public-readiness plan (section "2026-12-21 — public-readiness round"); 2026-10-30 — P0.01 · Source: blueprint §0.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-30 — site domain getmia.download; 2026-12-25 — approval point 2 (M43); 2026-12-23 — P23.04 (service initials removed, [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md)); 2026-12-21 — public-readiness plan (section "2026-12-21 — public-readiness round"); 2026-10-30 — P0.01 · Source: blueprint §0.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The following were done, in order, in the conversation thread:
 
@@ -29,7 +29,7 @@ The product owner's decisions:
 | Project isolation | The main unit is the **project** (e.g. "Twitter Video Downloader"). Each project has its own apps (iOS/Android), data sources, repos and campaigns. The agent first finds the project, then works only with that project's data ([§3.4](project-isolation.md), U-09). |
 | Additional sources (v1) | AdMob, AppLovin MAX, AppsFlyer/Adjust/Tenjin, Adapty/Superwall |
 | Language | Everything in the repo is in English. This Turkish draft is translated after approval. |
-| Website | getmia.dev (landing and documentation) |
+| Website | getmia.download (landing and documentation) |
 
 ## 2026-12-21 — public-readiness round
 

@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces (the repository, its is
 
 ## Enforcement
 
-Report abusive, harassing or otherwise unacceptable behavior privately to the maintainers through the contact address on the [BubiApps-LTD GitHub organization profile](https://github.com/BubiApps-LTD). All complaints will be reviewed and investigated promptly and fairly. The maintainers are obligated to respect the privacy and security of the reporter of any incident.
+Report abusive, harassing or otherwise unacceptable behavior privately to the maintainers at <info@bubiapps.com>, the contact address on the [BubiApps-LTD GitHub organization profile](https://github.com/BubiApps-LTD). All complaints will be reviewed and investigated promptly and fairly. The maintainers are obligated to respect the privacy and security of the reporter of any incident.
 
 ## Enforcement guidelines
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Generated reference pages of the getmia.dev site (P12.05, docs/product/launch.md).
+"""Generated reference pages of the getmia.download site (P12.05, docs/product/launch.md).
 
 ``mia dev site-reference`` writes them into ``site/src/content/docs``; ``--check`` fails when a committed
 page differs from what the sources give, so the site never drifts from the code:

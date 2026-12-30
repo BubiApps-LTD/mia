@@ -13490,7 +13490,7 @@
     },
     "/api/mcp/calls": {
       "get": {
-        "description": "The recent MCP tool calls, newest first, optionally of one token.",
+        "description": "The recent MCP tool calls, newest first, optionally of one token or without the setup token's and the\nheader helper tokens' calls (P24.97: the Connect tab's check of another client).",
         "operationId": "listMcpCalls",
         "parameters": [
           {
@@ -13520,6 +13520,16 @@
                 }
               ],
               "title": "Token Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "without_local_agent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Without Local Agent",
+              "type": "boolean"
             }
           }
         ],

@@ -227,6 +227,21 @@ def test_recent_calls_newest_first_with_token_name_and_filter(client: TestClient
     assert '"sql": "SELECT x"' in newest["arguments"]
     assert calls["calls"][1]["row_count"] == 1
 
+    # P24.97: the local agent's calls (setup token, a live helper, a swept helper) never fill the page
+    helper = store.create("agent-header", kind="helper").info.token_id
+    for n, token_id in enumerate((None, "setup", helper, "hlp_0123456789abcdef")):
+        audit.record(
+            tool="setup_status",
+            arguments={},
+            token_id=token_id,
+            duration_ms=1,
+            called_at=start + timedelta(minutes=3 + n),
+        )
+    others = client.get("/api/mcp/calls", params={"limit": 2, "without_local_agent": True}).json()["calls"]
+    assert [c["token_id"] for c in others] == [None, laptop]
+    everyone = client.get("/api/mcp/calls").json()["calls"]
+    assert everyone[0]["token_id"].startswith("hlp_")  # unfiltered by default
+
     only_ci = client.get("/api/mcp/calls", params={"token_id": ci}).json()["calls"]
     assert [c["token_id"] for c in only_ci] == [ci]
     assert len(client.get("/api/mcp/calls", params={"limit": 1}).json()["calls"]) == 1

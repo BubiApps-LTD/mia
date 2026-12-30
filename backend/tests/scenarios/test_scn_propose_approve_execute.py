@@ -27,11 +27,11 @@ within 0.01-10.
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import pytest
@@ -58,7 +58,10 @@ from mia.mcp.tokens import TokenStore
 from mia.panel_api.security import CSRF_HEADER, totp_code
 from mia.state.action_log import applied_changes
 from mia.state.projects import ProjectStore
+from mia.state.records import SqliteRecordStore
 from mia.state.schema import action_approvals, action_events, proposal_actions
+from mia.vault import MasterKey
+from mia.vault.rotate import rotate_records
 from tests._admin_setup import setup_code
 from tests.scenarios._mcp_agent import HumanBrowser, McpAgent
 from tests.unit import test_apple_ads_writes as apple
@@ -684,6 +687,8 @@ class ReviewSite:
     engine: Engine
     platform: Platform
     token: str
+    app_key: Callable[[], bytes]
+    """The approval key the app reads from its vault (the fixture's service signs with a fixed one)."""
 
 
 @pytest.fixture
@@ -711,6 +716,7 @@ def review_site() -> Iterator[ReviewSite]:
         app.state.proposals = ProposalService(
             lambda: engine, platform.live_read, assignment, specs=ALL_SPECS, clock=clock
         )
+        app_key = app.state.approvals._key
         app.state.approvals = ApprovalService(
             lambda: engine, platform.live_read, assignment, platform.dispatch, lambda: KEY, specs=ALL_SPECS
         )
@@ -719,7 +725,7 @@ def review_site() -> Iterator[ReviewSite]:
         rules.set_enabled("meta_ads", "set_status", True, actor="test")
         rules.set_enabled("meta_ads", "set_daily_budget", True, actor="test")
         token = TokenStore(engine).create("agent", scopes=("read", "propose")).token
-        yield ReviewSite(client, engine, platform, token)
+        yield ReviewSite(client, engine, platform, token, app_key)
 
 
 def _approval_rows(engine: Engine) -> int:
@@ -926,6 +932,53 @@ def test_review_link_with_two_factor_on_needs_the_password_and_the_code(review_s
     assert done.status_code == 200, done.text
     assert done.json()["outcome"] == "approved_and_applied"
     assert len(site.platform.sent) == 1
+
+
+def test_after_a_key_rotation_an_approval_answers_503_and_keeps_the_review_link(
+    review_site: ReviewSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P24.98: between ``mia rotate-key`` and the restart MIA cannot open its approval key. The review page
+    and the Approvals page both say to restart; nothing is approved or sent and the link is not spent."""
+    site = review_site
+    monkeypatch.setattr(site.client._transport, "raise_server_exceptions", False)  # a 500, as in production
+    app = cast(Any, site.client.app)
+    app.state.approvals._key = site.app_key
+    assert len(site.app_key()) == 32  # made and sealed under the first master key
+    agent = McpAgent(site.client, site.token)
+    browser = HumanBrowser(site.client, {}, password=REVIEW_PASSWORD)
+    pause = {"source": "meta_ads", "entity": "campaign/c1", "action_type": "set_status",
+             "params": {"status": "paused"}}  # fmt: skip
+    [action_id] = _propose(agent, pause)
+    first, key, url = _ask(agent, action_id)
+    browser.page(url)  # signs in
+    auth = app.state.panel_auth
+    auth._vault.put(f"connection_write.{CONN}", "fake")  # the fixture seals it under a key of its own
+    old = auth._vault._master
+    rotate_records(SqliteRecordStore(site.engine), old, MasterKey.generate())
+
+    approve = {"decision": "approve", "password": REVIEW_PASSWORD}
+    refused = browser.submit(url, approve)
+    assert refused.status_code == 503, refused.text
+    assert "Restart MIA with the new master key" in refused.json()["detail"]
+    panel = browser._http.post(
+        f"/api/actions/{action_id}/approve",
+        json={"password": REVIEW_PASSWORD},
+        headers={CSRF_HEADER: browser._csrf()},
+    )
+    assert panel.status_code == 503, panel.text
+    for text in (refused.text, panel.text):
+        assert old.key_id not in text
+        assert "writes.approval_key" not in text
+    assert site.platform.sent == []
+    assert _approval_rows(site.engine) == 0
+    _, form = browser.page(url)
+    assert form.status_code == 200, form.text
+    assert _outcome(agent, action_id, first, key)["outcome"] == "pending"
+
+    app.state.approvals._key = lambda: KEY  # the restart: the key opens again
+    done = browser.submit(url, approve)
+    assert done.status_code == 200, done.text
+    assert done.json()["outcome"] == "approved_and_applied"
 
 
 def test_review_link_reports_applied_once_a_lost_response_is_reconciled(review_site: ReviewSite) -> None:

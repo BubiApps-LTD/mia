@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Acceptance test for P12.05: the getmia.dev site in site/ follows docs/product/launch.md.
+"""Acceptance test for P12.05: the getmia.download site in site/ follows docs/product/launch.md.
 
 Landing: the eight blocks in order (hero with one sentence, the self-hosted/open source/MCP badges and the
 install command; problem; how it works; talk to your agent; sources; security; three-step install; GitHub
@@ -72,7 +72,9 @@ def test_landing_has_the_launch_blocks_in_order():
     assert re.search(r'^  tagline: .+', front, flags=re.M), 'hero sentence missing'
     for badge in ('self-hosted', 'open source', 'MCP'):
         assert f'<Badge text="{badge}' in text, f'badge {badge} missing'
-    assert 'curl -fsSL https://getmia.download/install.sh | sh' in text, 'install command missing from the hero'
+    # until the first release publishes an image, the hero shows the README's build path; install.sh pulls an image
+    build = 'docker build -t mia:local .'
+    assert build in text.split('## The problem')[0] and build in read('README.md'), 'install command missing from the hero'
     positions = [text.find(h) for h in LANDING_BLOCKS]
     assert -1 not in positions, f'missing blocks: {[h for h, p in zip(LANDING_BLOCKS, positions) if p < 0]}'
     assert positions == sorted(positions), 'landing blocks out of order'
@@ -137,7 +139,7 @@ def test_build_setup():
     assert {'astro', '@astrojs/starlight', 'starlight-links-validator'} <= set(pkg['dependencies'])
     assert os.path.isfile(os.path.join(REPO, 'site/pnpm-lock.yaml')), 'pnpm-lock.yaml is not committed'
     config = read('site/astro.config.mjs')
-    assert 'site: "https://getmia.dev"' in config
+    assert 'site: "https://getmia.download"' in config
     assert 'starlightLinksValidator()' in config, 'internal links are not validated at build time'
     assert '../deploy/install.sh' in config, 'install.sh must come from deploy/, not a copy'
     ignore = read('site/.gitignore').split()
@@ -292,11 +294,11 @@ def test_llms_txt_equals_a_fresh_generation():
     guides = sorted(f[:-3] for f in os.listdir(os.path.join(REPO, DOCS, 'sources'))
                     if f.endswith('.md') and f != 'index.md')
     for g in guides:
-        assert f'(https://getmia.dev/sources/{g}/)' in text, f'llms.txt lacks the {g} guide'
-    assert re.search(r'\[App Store Connect\]\(https://getmia\.dev/sources/app-store-connect/\): .*real account', text)
-    assert re.search(r'\[AdMob\]\(https://getmia\.dev/sources/admob/\): .*documentation', text)
-    for link in re.findall(r'\]\((https://getmia\.dev/[^)]*)\)', text):
-        page = link[len('https://getmia.dev/'):].strip('/')
+        assert f'(https://getmia.download/sources/{g}/)' in text, f'llms.txt lacks the {g} guide'
+    assert re.search(r'\[App Store Connect\]\(https://getmia\.download/sources/app-store-connect/\): .*real account', text)
+    assert re.search(r'\[AdMob\]\(https://getmia\.download/sources/admob/\): .*documentation', text)
+    for link in re.findall(r'\]\((https://getmia\.download/[^)]*)\)', text):
+        page = link[len('https://getmia.download/'):].strip('/')
         assert (os.path.isfile(os.path.join(REPO, DOCS, page + '.md')) or
                 os.path.isfile(os.path.join(REPO, DOCS, page, 'index.md')) or
                 os.path.isfile(os.path.join(REPO, DOCS, page + '.mdx')) or page == ''), f'llms.txt links {link}'

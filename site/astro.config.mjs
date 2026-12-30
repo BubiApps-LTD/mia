@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// getmia.dev (P12.05, docs/product/launch.md): a static Starlight site. No analytics script and no
+// getmia.download (P12.05, docs/product/launch.md): a static Starlight site. No analytics script and no
 // third-party embed: the site counter is an owner decision (M-02) and is never product telemetry (U-05).
 import { copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,7 @@ const installScript = {
 };
 
 export default defineConfig({
-  site: "https://getmia.dev",
+  site: "https://getmia.download",
   integrations: [
     starlight({
       title: "MIA",

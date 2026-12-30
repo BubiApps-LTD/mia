@@ -1,6 +1,6 @@
-# getmia.dev and launch
+# getmia.download and launch
 
-> Last updated: 2026-12-23 — P25.08 (landing hero and loop, comparison page, `llms.txt`, `server.json`); 2026-12-23 — P25.01 (named recordings, media manifest); 2026-12-23 — P23.04 (brand guidelines page linked); 2026-12-23 — P23.03 (source marks, flag, trademark footnote); 2026-12-23 — P23.01 (the nameplate files); 2026-12-22 — P23.02 (one token set, violet retired); 2026-12-21 — public-readiness plan; 2026-11-05 — P13.03 · Source: blueprint §21.1, §21.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-30 — site domain getmia.download; 2026-12-23 — P25.08 (landing hero and loop, comparison page, `llms.txt`, `server.json`); 2026-12-23 — P25.01 (named recordings, media manifest); 2026-12-23 — P23.04 (brand guidelines page linked); 2026-12-23 — P23.03 (source marks, flag, trademark footnote); 2026-12-23 — P23.01 (the nameplate files); 2026-12-22 — P23.02 (one token set, violet retired); 2026-12-21 — public-readiness plan; 2026-11-05 — P13.03 · Source: blueprint §21.1, §21.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Site
 

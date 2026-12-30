@@ -21,7 +21,7 @@
 - Demo mode (synthetic data).
 - Backup, restore and upgrade.
 - OAuth 2.1 support for claude.ai and ChatGPT (P10).
-- getmia.dev landing page and documentation (P12).
+- getmia.download landing page and documentation (P12).
 
 ## Out of scope (not in v1)
 

@@ -12,6 +12,7 @@ sign-in, a re-authentication or a password change.
 """
 
 import logging
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from mia.panel_api.security import (
     csrf_token,
     password_candidates,
     reset_admin_password,
+    totp_code,
     word_window_count,
 )
 from mia.state import open_state, state_path
@@ -301,6 +303,23 @@ def test_sign_in_works_after_a_key_rotation(client: TestClient, stored: bool) ->
         assert client.post("/api/auth/login", json={"password": WORDS}).status_code == 200
     assert client.post("/api/auth/login", json={"password": SINGLE}).status_code == 401
     assert auth.text_holds_password(f"typed {WORDS} here")  # the no-length path
+
+
+def test_a_two_factor_sign_in_after_a_key_rotation_says_restart(client: TestClient) -> None:
+    """P24.98: the TOTP secret does not open until the restart: a 503 with the way out, never a 500; a wrong
+    password is still a plain 401."""
+    auth = _panel_auth(client)
+    step = int(time.time()) // 30
+    secret = auth.begin_totp().secret
+    auth.enable_totp(totp_code(secret, step))
+    _rotate(auth)
+    body = {"password": WORDS, "totp_code": totp_code(secret, step + 1)}
+    refused = client.post("/api/auth/login", json=body)
+    assert refused.status_code == 503, refused.text
+    assert "Restart MIA with the new master key" in refused.json()["detail"]
+    assert "panel.totp" not in refused.text
+    assert auth._vault.key_id not in refused.text
+    assert client.post("/api/auth/login", json={**body, "password": SINGLE}).status_code == 401
 
 
 def test_a_password_change_works_after_a_key_rotation(client: TestClient) -> None:

@@ -334,6 +334,11 @@ class ApprovalService:
         if not GuardrailStore(self._engine(), self._clock).settings().master_switch:
             raise ApprovalError(WRITES_OFF)
 
+    def check_signing_key(self) -> None:
+        """Load the approval key before a single-use review link is spent (P24.98): between ``mia rotate-key``
+        and the restart the vault raises ``KeyMismatchError``, and the link stays usable."""
+        self._signing_key()
+
     def reject(
         self,
         action_id: str,

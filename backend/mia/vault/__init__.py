@@ -4,6 +4,7 @@
 
 from mia.vault.envelope import (
     KeyFence,
+    KeyMismatchError,
     MemoryRecordStore,
     RecordStore,
     SealedRecord,
@@ -46,6 +47,7 @@ __all__ = [
     "KeyFence",
     "KeyLocation",
     "KeyLocations",
+    "KeyMismatchError",
     "LoadedMasterKey",
     "MasterKey",
     "MasterKeyError",

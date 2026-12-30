@@ -1005,11 +1005,12 @@ async def test_a_session_from_before_the_length_record_rejects_an_ordinary_punct
     assert answer.status_code == 200, answer.text
 
 
-async def test_a_password_confirmed_approval_works_after_a_key_rotation(
+async def test_re_authentication_works_after_a_key_rotation(
     panel: Panel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Pre-merge review: after ``mia rotate-key`` and before the restart the vault refuses the length write
-    of the password check; the re-authentication still passes, and a wrong password is still a 403."""
+    of the password check; the re-authentication still passes, and a wrong password is still a 403. The
+    fixture signs with a fixed key: with the vault's key the approval is a 503 until the restart (P24.98)."""
     monkeypatch.setattr(panel.client._transport, "raise_server_exceptions", False)  # a 500, as in production
     auth = panel.client.app.state.panel_auth  # type: ignore[attr-defined]
     auth._vault.put(f"connection_write.{CONN}", "fake")  # the fixture seals it under a key of its own

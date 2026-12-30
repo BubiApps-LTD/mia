@@ -6,6 +6,8 @@ client generated from this API's OpenAPI document (``panel/openapi.json`` -> ``s
 Only ``auth.PUBLIC_ROUTES`` answer without a session; every other route depends on ``auth.require_session``
 (P2.02, S-06)."""
 
+from typing import Final
+
 from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -108,6 +110,19 @@ router.include_router(review_page.router)
 router.include_router(admin_setup_page.router)
 # P18.16: project memory (the note operations of the memory tools, on the same MemoryService).
 router.include_router(memory.router)
+
+
+KEY_MISMATCH_DETAIL: Final = (
+    "the master key was changed with `mia rotate-key` and MIA still runs with another key; nothing was "
+    "changed. Restart MIA with the new master key, then try again"
+)
+
+
+async def key_mismatch_error(request: Request, exc: Exception) -> JSONResponse:
+    """A 503 with the way out when a vault record is wrapped by another master key (P24.98).
+
+    Never names the record or a key ID: the sign-in route is public."""
+    return JSONResponse({"detail": KEY_MISMATCH_DETAIL}, status_code=503)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

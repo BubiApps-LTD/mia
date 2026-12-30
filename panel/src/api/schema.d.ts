@@ -1164,7 +1164,8 @@ export interface paths {
         };
         /**
          * List Mcp Calls
-         * @description The recent MCP tool calls, newest first, optionally of one token.
+         * @description The recent MCP tool calls, newest first, optionally of one token or without the setup token's and the
+         *     header helper tokens' calls (P24.97: the Connect tab's check of another client).
          */
         get: operations["listMcpCalls"];
         put?: never;
@@ -7606,6 +7607,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 token_id?: string | null;
+                without_local_agent?: boolean;
             };
             header?: never;
             path?: never;

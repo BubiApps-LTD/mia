@@ -4,7 +4,7 @@
 
 1. site/src/content/docs/compare.md: docs/alternatives.md as a site page; a link that leaves the docs tree
    (research, the approval engine, memory, the FAQ of the repository) points to the file on GitHub.
-2. site/public/llms.txt (served as https://getmia.dev/llms.txt): the llmstxt.org index, from the front matter of
+2. site/public/llms.txt (served as https://getmia.download/llms.txt): the llmstxt.org index, from the front matter of
    the site pages it lists and the category and verification line of every generated source guide (and, P25.23,
    "not connectable yet" for a guide that carries the not-syncing note: no scheduled sync in this version).
 3. site/public/media/: byte-equal copies of manifest files (the README hero, the 15 s loop and its poster),
@@ -32,7 +32,7 @@ COMPARE = f'{DOCS}/compare.md'
 LLMS = 'site/public/llms.txt'
 MEDIA_DIR = 'site/public/media'
 MANIFEST = 'docs/assets/media.json'
-SITE = 'https://getmia.dev'
+SITE = 'https://getmia.download'
 REPO_URL = 'https://github.com/BubiApps-LTD/mia'
 SITE_MEDIA_BYTES = 3 * 1024 * 1024  # the media plan's site budget (loop, poster and the hero copies)
 

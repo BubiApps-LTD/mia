@@ -21,7 +21,7 @@
 | Test | pytest, pytest-asyncio, hypothesis (normalization models), Playwright (panel E2E), MCP SDK client (end-to-end tool tests) | [§19](verification.md) |
 | Lint and format | ruff, mypy (strict), import-linter (T-07); eslint, prettier, tsc | |
 | Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)) |
-| Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo; Astro 7.4.1 + Starlight 0.42.8 pinned exactly (Astro 7.4.2+ needs Node >= 22.23.4), pnpm via `packageManager`; generated reference pages from `mia dev site-reference` ([launch](../product/launch.md#site)) |
+| Documentation site | Astro Starlight (getmia.download) | Static; `site/` in the repo; Astro 7.4.1 + Starlight 0.42.8 pinned exactly (Astro 7.4.2+ needs Node >= 22.23.4), pnpm via `packageManager`; generated reference pages from `mia dev site-reference` ([launch](../product/launch.md#site)) |
 
 ## Backend toolchain
 
@@ -67,7 +67,7 @@ mia/
 │   └── catalog/<table>.yaml       # Data dictionary
 ├── panel/                         # React SPA
 ├── deploy/ (Dockerfile · compose.yaml · Caddyfile · install.sh)
-├── site/                          # getmia.dev (Astro Starlight)
+├── site/                          # getmia.download (Astro Starlight)
 ├── docs/                          # blueprint-system docs tree (English)
 └── infra/scripts/                 # Gates: next_task.py, doc_budget.py, ci_guard.py, metrics_guard.py…
 ```

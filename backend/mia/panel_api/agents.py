@@ -184,6 +184,10 @@ def list_mcp_calls(
     request: Request,
     limit: int = Query(default=RECENT_DEFAULT, ge=1, le=RECENT_MAX),
     token_id: str | None = Query(default=None, max_length=64),
+    without_local_agent: bool = Query(default=False),
 ) -> McpCalls:
-    """The recent MCP tool calls, newest first, optionally of one token."""
-    return mcp_call_list(_engine(request), limit=limit, token_id=token_id)
+    """The recent MCP tool calls, newest first, optionally of one token or without the setup token's and the
+    header helper tokens' calls (P24.97: the Connect tab's check of another client)."""
+    return mcp_call_list(
+        _engine(request), limit=limit, token_id=token_id, without_local_agent=without_local_agent
+    )

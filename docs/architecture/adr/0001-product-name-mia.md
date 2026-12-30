@@ -12,7 +12,7 @@ Product name MIA (Mobile Intelligence Agent); the initials of a national intelli
 Rejected: an earlier three-letter working name, AppSigint, AppDossier.
 
 ## Consequences
-The repo, image, domain (`getmia.dev`) and docs use "MIA – Mobile Intelligence Agent". Searchability and trademark strength remain risks (R-07, M09).
+The repo, image, domain (`getmia.download`) and docs use "MIA – Mobile Intelligence Agent". Searchability and trademark strength remain risks (R-07, M09).
 
 ## Enforcement
 Review only. A rename needs a new ADR.

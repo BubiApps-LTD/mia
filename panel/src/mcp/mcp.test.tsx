@@ -207,8 +207,15 @@ class FakeMcp {
     }
     if (url.pathname === "/api/mcp/calls") {
       const only = url.searchParams.get("token_id");
+      const others = url.searchParams.get("without_local_agent") === "true";
+      const helper = (id: string | null) =>
+        id === "setup" ||
+        (id ?? "").startsWith("hlp_") ||
+        this.tokens.some((t) => t.kind === "helper" && t.token_id === id);
       return json({
-        calls: only === null ? this.calls : this.calls.filter((c) => c.token_id === only),
+        calls: this.calls
+          .filter((c) => (only === null || c.token_id === only) && !(others && helper(c.token_id)))
+          .slice(0, 50),
         limit: 50,
       });
     }
@@ -465,6 +472,27 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
     const after = screen.getByRole("list", { name: "Claude Code steps" });
     expect(await within(after).findByText("Waiting for first call…")).toBeInTheDocument();
     expect(after).not.toHaveTextContent(/Last call/);
+  });
+
+  it("does not count swept helper tokens or setup calls, however many there are (P24.97)", async () => {
+    const server = new FakeMcp();
+    const [ci] = server.calls.filter((c) => c.token_name === "ci");
+    if (ci === undefined) throw new Error("the fixture has a call of the ci token");
+    const local = Array.from({ length: 60 }, (_, n) => ({
+      ...ci,
+      call_id: 100 + n,
+      token_id: n % 2 === 0 ? "setup" : "hlp_0123456789abcdef",
+      token_name: null,
+    }));
+    server.calls = local;
+    const { unmount } = await renderPanel(server, "/agents", "Claude Code");
+    const steps = await screen.findByRole("list", { name: "Claude Code steps" });
+    expect(await within(steps).findByText("Waiting for first call…")).toBeInTheDocument();
+    unmount();
+    server.calls = [...local, ci]; // the other client's call is the 61st
+    await renderPanel(server, "/agents", "Claude Code");
+    const again = await screen.findByRole("list", { name: "Claude Code steps" });
+    expect(await within(again).findByText(/^Last call .* · ci$/)).toBeInTheDocument();
   });
 
   // Regression (P20.04, X-26): the first screen paired Claude Desktop with "On this server" and showed an

@@ -64,16 +64,14 @@ function useNow(intervalMs: number): Date {
  * P24.94: it checks the client being set up, never the local agent: with a token just made it reads that
  * token's calls alone; before that, the newest call of any token but the local agent's helper tokens.
  */
-function CallStatus({ tokenId, skip }: { tokenId: string | null; skip: ReadonlySet<string> }) {
-  const calls = useMcpCalls(tokenId ?? "", CALLS_POLL_MS);
+function CallStatus({ tokenId }: { tokenId: string | null }) {
+  // P24.94, P24.97: without a new token, any call but the local agent's (left out on the server) counts
+  const calls = useMcpCalls(tokenId ?? "", CALLS_POLL_MS, tokenId === null);
   const now = useNow(CLOCK_MS);
   if (calls.data === undefined) {
     return <QueryFallback query={calls} label="the call status" count={1} />;
   }
-  const last =
-    calls.data.calls.find((c) =>
-      tokenId === null ? !skip.has(c.token_id ?? "") : c.token_id === tokenId,
-    ) ?? null;
+  const last = calls.data.calls.find((c) => tokenId === null || c.token_id === tokenId) ?? null;
   const text = lastCallText(last?.called_at ?? null, now);
   return (
     <p role="status" className="flex items-center gap-2 text-sm font-medium">
@@ -111,8 +109,6 @@ function ClientSteps({
   tokenId: string | null;
   replacesHelper?: boolean;
 }) {
-  // P24.94: the local agent's helper tokens are not the client being set up
-  const helpers = new Set(tab.tokens.filter((t) => t.kind === "helper").map((t) => t.token_id));
   const steps = clientSteps(client, { endpoint: tab.endpoint, token, replacesHelper });
   const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
   // P13.28 (R-18): the client's steps sit inside step 4, so they are 4a, 4b, 4c, never a second 1, 2, 3
@@ -144,7 +140,7 @@ function ClientSteps({
               ))}
             </details>
           )}
-          {step.check ? <CallStatus tokenId={tokenId} skip={helpers} /> : null}
+          {step.check ? <CallStatus tokenId={tokenId} /> : null}
         </li>
       ))}
     </ol>

@@ -10,7 +10,7 @@
 | R-04 | The agent proposes a bad write based on a flawed analysis | Medium / High | Mandatory approval, guardrails, evidence queries in the panel, rollback, writes off by default | A pattern in the audit log → tighten the guardrail defaults |
 | R-05 | Prompt injection (through a campaign name or comment text) | Medium / Medium | S-08, U-02 (at worst, an injection creates a proposal; it cannot execute it) | — |
 | R-06 | Open source maintenance load (issues, connector requests) | Medium / Medium | Connector SDK and guide, contribution templates, an explicit "out of scope" list ([§6.2](../product/scope.md)) | Increase the number of maintainers |
-| R-07 | Searchability of the "MIA" name and name collisions (e.g. Memory Intelligence Agent) | Medium / Low | Full name + getmia.dev; trademark search (M-09) | Renaming ADR |
+| R-07 | Searchability of the "MIA" name and name collisions (e.g. Memory Intelligence Agent) | Medium / Low | Full name + getmia.download; trademark search (M-09) | Renaming ADR |
 | R-08 | Scale: a large event volume in deep mode strains single-process DuckDB | Low-medium / Medium | Partition pruning, out-of-core execution, retention policy, SP-12 | The deferred ClickHouse/Quack decision |
 | R-09 | Platform policy: restrictions on automated ad changes, or account risk | Low / High | Human approval, compliance with rate limits, platform restrictions hard-coded | Turn off writes per platform |
 | R-10 | AGPL and the CLA slow down adoption by some companies and contributors | Medium / Low | The target audience is indie developers and small studios; self-hosted use is not affected by AGPL; the CLA text is short and clear | A commercial license if requested (possible thanks to the CLA) |

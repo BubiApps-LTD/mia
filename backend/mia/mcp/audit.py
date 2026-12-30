@@ -24,8 +24,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, func, insert, select, true
 
+from mia.mcp.tokens import HELPER_ID_PREFIX, SETUP_TOKEN_ID
 from mia.state.schema import mcp_calls, mcp_tokens, projects
 from mia.vault.redact import REDACTOR, Redactor
 
@@ -145,9 +146,17 @@ class AuditLog:
             return int(key[0])
 
     def recent(
-        self, limit: int = RECENT_DEFAULT, *, token_id: str | None = None, tool: str | None = None
+        self,
+        limit: int = RECENT_DEFAULT,
+        *,
+        token_id: str | None = None,
+        tool: str | None = None,
+        without_local_agent: bool = False,
     ) -> list[CallRecord]:
-        """The newest calls first (at most ``RECENT_MAX``), optionally of one token and of one tool."""
+        """The newest calls first (at most ``RECENT_MAX``), optionally of one token and of one tool.
+
+        ``without_local_agent`` (P24.97) leaves out the setup token's and every helper token's calls before
+        the limit counts: a helper token swept from ``mcp_tokens`` is still known by its ID prefix."""
         limit = max(1, min(int(limit), RECENT_MAX))
         query = (
             select(mcp_calls, mcp_tokens.c.name.label("token_name"))
@@ -159,6 +168,15 @@ class AuditLog:
             query = query.where(mcp_calls.c.token_id == token_id)
         if tool is not None:
             query = query.where(mcp_calls.c.tool == tool)
+        if without_local_agent:
+            query = query.where(
+                mcp_calls.c.token_id.is_(None)
+                | (
+                    (mcp_calls.c.token_id != SETUP_TOKEN_ID)
+                    & ~mcp_calls.c.token_id.startswith(HELPER_ID_PREFIX, autoescape=True)
+                    & func.coalesce(mcp_tokens.c.kind != "helper", true())
+                )
+            )
         with self._engine.connect() as conn:
             rows = conn.execute(query).mappings().all()
         return [

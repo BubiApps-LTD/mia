@@ -40,10 +40,16 @@ import SourceGrid from "../../components/SourceGrid.astro";
 </div>
 
 ```bash
-curl -fsSL https://getmia.download/install.sh | sh
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t mia:local .
+docker run -d --name mia --restart unless-stopped \
+  -p 127.0.0.1:8790:8790 \
+  -v mia-data:/data -v mia-keys:/keys \
+  mia:local
+docker logs mia
 ```
 
-The installer is short; [read it first](https://github.com/BubiApps-LTD/mia/blob/main/deploy/install.sh). It checks Docker, creates `~/mia`, generates your master key, starts MIA and prints the panel address.
+This builds MIA from source and starts it; `docker logs mia` prints the panel address and the lines for your agent. After the first release, a published image and a [one-command installer](/install/) replace the build.
 
 ## The problem
 
@@ -115,13 +121,13 @@ Each source has a [credential guide](/sources/). How MIA differs from vendor MCP
 
 ## Install in three steps
 
-You need Docker with Compose v2 and 2 vCPU, 2 GB RAM, 10 GB disk. The demo data needs no account.
+You need Docker and 2 vCPU, 2 GB RAM, 10 GB disk. The demo data needs no account.
 
 <Steps>
 
-1. **Create the master key** and get the compose file (the installer above does both).
+1. **Build the image** from the source: `docker build -t mia:local .` in a clone of the repository.
 
-2. **Start MIA:** `docker compose up -d --wait`. The panel and the MCP server listen on `127.0.0.1:8790`.
+2. **Start MIA** with the `docker run` line above. It creates its encryption key at the first start; the panel and the MCP server listen on `127.0.0.1:8790`.
 
 3. **Open the panel**, try the demo data or connect a source, then create a token and paste the command for your agent:
 

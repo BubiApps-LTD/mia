@@ -670,17 +670,27 @@ export function useOAuthSection() {
 
 /**
  * The recent MCP tool calls, newest first; `tokenId` narrows them to one token and `refetchInterval` (ms)
- * polls them, e.g. while the Agents page waits for an agent's first call.
+ * polls them, e.g. while the Agents page waits for an agent's first call. `withoutLocalAgent` leaves out the
+ * setup token's and the header helper tokens' calls on the server, so they never fill the page (P24.97).
  */
-export function useMcpCalls(tokenId: string, refetchInterval: number | false = false) {
+export function useMcpCalls(
+  tokenId: string,
+  refetchInterval: number | false = false,
+  withoutLocalAgent = false,
+) {
   const client = useApi();
   return useQuery({
-    queryKey: [...MCP_QUERY_KEY, "calls", tokenId] as const,
+    queryKey: [...MCP_QUERY_KEY, "calls", tokenId, withoutLocalAgent] as const,
     refetchInterval,
     placeholderData: (previous) => previous, // keep the table while another token's calls load
     queryFn: async (): Promise<McpCalls> => {
       const { data, error } = await client.GET("/api/mcp/calls", {
-        params: { query: tokenId === "" ? {} : { token_id: tokenId } },
+        params: {
+          query: {
+            ...(tokenId === "" ? {} : { token_id: tokenId }),
+            ...(withoutLocalAgent ? { without_local_agent: true } : {}),
+          },
+        },
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The recent calls are not available."));

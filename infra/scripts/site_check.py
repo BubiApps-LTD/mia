@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""site:check (P12.05): the getmia.dev site builds and its generated pages match the code.
+"""site:check (P12.05): the getmia.download site builds and its generated pages match the code.
 
 1. `mia dev site-reference --check` (backend): the data dictionary, MCP tool reference, source guides and
    client snippets under site/src/content/docs equal what the catalog, the tool schemas and connector.yaml

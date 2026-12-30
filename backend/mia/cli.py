@@ -8,11 +8,11 @@ P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` 
 that records a redacted connector fixture). ``dev live-check`` (P12.02, R-01) pulls one short window per
 connector from the real API with the maintainer's credential, stores nothing and writes the
 ``connector-health`` report (JSON and Markdown) with the ``docs/deprecations.yaml`` dates
-(``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the getmia.dev
-site (data dictionary, MCP tool reference, source guides, client snippets; ``mia.sitegen``); ``--check``
-only compares and exits 1 on drift; both exit 1 when the MCP tool reference misses a registered tool
-(P16.24). ``dev instructions`` (P16.17) prints the MCP server instructions rendered from
-``mia/mcp/instructions.md.j2``; ``--write`` refreshes the committed ``instructions.md`` snapshot and
+(``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the
+getmia.download site (data dictionary, MCP tool reference, source guides, client snippets;
+``mia.sitegen``); ``--check`` only compares and exits 1 on drift; both exit 1 when the MCP tool reference
+misses a registered tool (P16.24). ``dev instructions`` (P16.17) prints the MCP server instructions rendered
+from ``mia/mcp/instructions.md.j2``; ``--write`` refreshes the committed ``instructions.md`` snapshot and
 ``--check`` exits 1 when it is out of date. ``demo`` (P1.13) writes the synthetic demo world into the lake
 and the project model, plus the seeded known-truths file. ``reset-password`` (P12.16, R-22) sets a new panel
 admin password from inside the container (``docker exec -it mia mia reset-password``): it prompts twice
@@ -905,7 +905,7 @@ def _parser() -> argparse.ArgumentParser:
     live.add_argument("--markdown", help="write the connector-health report as Markdown to this file")
     site = dev_commands.add_parser(
         "site-reference",
-        help="write the generated getmia.dev pages (data dictionary, MCP tool reference, source guides)",
+        help="write the generated getmia.download pages (data dictionary, MCP tool reference, source guides)",
     )
     site.add_argument("--out", help="site docs folder (default: site/src/content/docs of the source tree)")
     site.add_argument("--check", action="store_true", help="only compare; exit 1 when a page is out of date")

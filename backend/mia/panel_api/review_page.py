@@ -247,6 +247,8 @@ async def review_submit(
     # P24.50: while ad account changes are off the link is not spent and the change keeps waiting
     try:
         await anyio.to_thread.run_sync(approvals.check_writes_on)
+        # P24.98: a key this process cannot open is a 503 here, before the link is spent
+        await anyio.to_thread.run_sync(approvals.check_signing_key)
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     # ADR-0044: every approval from a link re-authenticates, before the link is used and before approve

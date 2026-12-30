@@ -36,6 +36,11 @@ class VaultError(RuntimeError):
     """A record is missing or cannot be opened (the message never contains secret material)."""
 
 
+class KeyMismatchError(VaultError):
+    """A record is wrapped by another master key than the one this process holds (P24.98): the state between
+    ``mia rotate-key`` and the restart with the new key, which every panel route answers with a 503."""
+
+
 @dataclass(frozen=True)
 class SealedRecord:
     """What is stored: no plain value, no plain data key."""
@@ -169,7 +174,7 @@ def unwrap_data_key(record: SealedRecord, master: MasterKey) -> bytes:
     if record.version != FORMAT_VERSION:
         raise VaultError(f"record {record.record_id!r} has unknown format version {record.version}")
     if record.key_id != master.key_id:
-        raise VaultError(
+        raise KeyMismatchError(
             f"record {record.record_id!r} is wrapped by master key {record.key_id}, not {master.key_id}"
         )
     try:

@@ -8,7 +8,7 @@
     "url": "https://github.com/BubiApps-LTD/mia",
     "source": "github"
   },
-  "websiteUrl": "https://getmia.dev",
+  "websiteUrl": "https://getmia.download",
   "packages": [
     {
       "registryType": "oci",

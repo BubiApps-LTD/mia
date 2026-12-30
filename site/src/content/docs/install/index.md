@@ -10,7 +10,23 @@ MIA is one container (`mia`) with one data volume (`mia-data`). It runs wherever
 
 **Hardware:** 2 vCPU, 2 GB RAM and 10 GB disk. With the BigQuery deep mode for Firebase events: 4 vCPU, 8 GB RAM and disk for your event volume.
 
-## One command
+## Build from source (today)
+
+```bash
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t mia:local .
+docker run -d --name mia --restart unless-stopped \
+  -p 127.0.0.1:8790:8790 \
+  -v mia-data:/data -v mia-keys:/keys \
+  mia:local
+docker logs mia
+```
+
+MIA creates its encryption key on the `mia-keys` volume at its first start; there is no key file to make and no `sudo`. `docker logs mia` prints the panel address and the lines for your agent.
+
+## One command (after the first release)
+
+The installer pulls the published image, so it works once the first release is out:
 
 ```bash
 curl -fsSL https://getmia.download/install.sh | sh

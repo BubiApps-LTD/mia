@@ -121,7 +121,7 @@ Every section of the frozen blueprint ([mia-blueprint-v1.md](../blueprint/mia-bl
 | §19.2 | Scenario registry | [docs/development/gates.md](../development/gates.md) | Yes |
 | §19.3 | Gates and their evidence | [docs/development/gates.md](../development/gates.md) | Yes |
 | §20 | Open source governance, versioning, release | [docs/product/open-source.md](../product/open-source.md) | Yes |
-| §21 | getmia.dev and launch | [docs/product/launch.md](../product/launch.md) | Yes |
+| §21 | getmia.download and launch | [docs/product/launch.md](../product/launch.md) | Yes |
 | §21.1 | Site | [docs/product/launch.md](../product/launch.md) | Yes |
 | §21.2 | Launch sequence (undated) | [docs/product/launch.md](../product/launch.md) | Yes |
 | §22 | Invariants index | [docs/architecture/invariants.md](../architecture/invariants.md) | Yes |

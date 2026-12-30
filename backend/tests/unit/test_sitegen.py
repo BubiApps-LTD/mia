@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""P12.05: the generated getmia.dev pages (``mia.sitegen``, ``mia dev site-reference``).
+"""P12.05: the generated getmia.download pages (``mia.sitegen``, ``mia dev site-reference``).
 
 The committed pages under ``site/src/content/docs`` equal what the catalog, the MCP tool schemas and the
 connector declarations give; every table and column, every registered tool and every shipped source has its
