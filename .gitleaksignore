@@ -42,11 +42,11 @@ f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/googl
 320b1632a62abe9d61434799fdf1f1c8e6ff9d5f:warehouse/catalog/raw/google_play__stats_store_performance.yaml:generic-api-key:33
 # P17.17: the P17.15 read deny test added the pattern "Secrets.yaml" in commit 3411f45 (generic-api-key on a
 # file pattern, not a credential); the working tree now uses "Vault.yaml".
-cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:273
-cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:276
-cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:277
-cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:280
-cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297
+09ba27ad4af4360fa79e407674f10888a7f6bf49:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:273
+09ba27ad4af4360fa79e407674f10888a7f6bf49:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:276
+09ba27ad4af4360fa79e407674f10888a7f6bf49:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:277
+09ba27ad4af4360fa79e407674f10888a7f6bf49:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:280
+09ba27ad4af4360fa79e407674f10888a7f6bf49:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297
 # P17 review integration: the local backup tag faz-backup-before-restore-p17 holds a revert of P17.17 that brings
 # back the reviewed "Secrets.yaml" file pattern of 3411f45 (a file pattern, not a credential).
 5471b6ef9deb3198e53701f25188266fdc9e26ec:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:273
@@ -56,4 +56,4 @@ cbb011648826103e2ffe9cd4890b5d8af8e9f997:backend/tests/unit/test_mcp_repo_admin_
 5471b6ef9deb3198e53701f25188266fdc9e26ec:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297
 # P24.86 pre-merge review: a planted PEM canary in the argument-refusal test of commit 56cf5348 (the refusal
 # must never echo it); split in the working tree so the rule does not match.
-1662c9b2d5a981c5ee980d3b07891c35ef61b0ef:backend/tests/unit/test_mcp_arguments.py:private-key:21
+481d5ed4e597fb216cc8014374a508397dbc85d4:backend/tests/unit/test_mcp_arguments.py:private-key:21
