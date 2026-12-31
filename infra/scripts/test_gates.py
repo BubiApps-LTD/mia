@@ -776,10 +776,11 @@ K2_ORDER = ['docs:check', 'blueprint:check', 'invariants:check', 'gates:test', '
             'deps:check', 'pytest perf']
 
 
-def _k2(root, jobs, fail='^$', slow='^uv run pytest -q -n'):
-    log = os.path.join(root, f'k2-calls-{jobs}-{len(fail)}.log')
+def _k2(root, jobs, fail='^$', slow='^uv run pytest -q -n', part=''):
+    log = os.path.join(root, f'k2-calls-{jobs}-{len(fail)}{part}.log')
+    open(log, 'w', encoding='utf-8').close()
     env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'], FAKE_LOG=log,
-               FAKE_FAIL=fail, FAKE_SLOW=slow, VERIFY_JOBS=str(jobs))
+               FAKE_FAIL=fail, FAKE_SLOW=slow, VERIFY_JOBS=str(jobs), VERIFY_PART=part)
     r = subprocess.run(['bash', os.path.join(root, 'infra/scripts/verify.sh'), 'batch'],
                        capture_output=True, text=True, env=env, timeout=180)
     spans = {}
@@ -822,13 +823,29 @@ def test_verify_batch_lanes(root):
     assert 'boom gate mcp:parity' in out[out.index('── mcp:parity (last 40 lines) ──'):], out
 
 
+def test_verify_batch_parts_cover_every_step_once(root):
+    # ADR-0066: CI runs K2 in parts on several machines; together they run each step once (pytest in every shard).
+    _k1_repo(root)
+    write(root, 'bin/docker', '#!/usr/bin/env bash\nexit 1\n')
+    os.chmod(os.path.join(root, 'bin/docker'), 0o755)
+    parts = re.search(r'^VERIFY_PARTS="([^"]+)"$', open(VERIFY, encoding='utf-8').read(), re.M)[1].split()
+    ran = []
+    for part in parts:
+        code, out, summary, _spans = _k2(root, 4, slow='^$', part=part)
+        assert code == 0 and summary, (part, out)
+        ran += [ln.rsplit(' (', 1)[0].removeprefix('PASS ') for ln in summary]
+    shards = sum(p.startswith('pytest-') for p in parts)
+    assert ran.count('pytest') == shards, ran
+    assert sorted(set(ran)) == sorted(K2_ORDER) and len(ran) == len(K2_ORDER) + shards - 1, ran
+
+
 def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
                  test_commands, test_triggers,
                  test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
                  test_verify_task_dead_lane, test_verify_task_changed_list_sigpipe, test_verify_task_empty_result,
                  test_verify_task_demo_names, test_verify_task_panel_target,
-                 test_verify_batch_lanes):
+                 test_verify_batch_lanes, test_verify_batch_parts_cover_every_step_once):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

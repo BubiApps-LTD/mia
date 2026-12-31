@@ -64,15 +64,19 @@ case "$name" in
                     exec uv run pytest -q tests/gates/test_warehouse_rebuild.py "$@" ;;
   migrations:test)  cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_migrations.py "$@" ;;
-  ci:guard)         exec python3 infra/scripts/ci_guard.py "$@" ;;
+  ci:guard)         exec python3 infra/scripts/hosted_ci_guard.py "$@" ;;
   container:check)  exec python3 infra/scripts/container_check.py "$@" ;;
   image:size)       exec python3 infra/scripts/image_size.py "$@" ;;
   site:check)       exec python3 infra/scripts/site_check.py "$@" ;;
   media:check)      exec python3 infra/scripts/media.py --check "$@" ;;
   readme:truth)     exec python3 infra/scripts/readme_truth.py "$@" ;;
-  gates:test)       fail=0
-                    for t in infra/scripts/test_*.py; do python3 "$t" || fail=1; done
-                    exit $fail ;;
+  gates:test)       failed=() log=$(mktemp); trap 'rm -f "$log"' EXIT
+                    for t in infra/scripts/test_*.py; do
+                      python3 "$t" 2>&1 | tee "$log"
+                      [ "${PIPESTATUS[0]}" -eq 0 ] || failed+=("$t" "$(grep -aE '^FAIL|^[A-Za-z]*Error' "$log" | cut -c1-600)")
+                    done
+                    # last, so that verify.sh's log tail names the failing file and test
+                    [ ${#failed[@]} -eq 0 ] || { printf '%s\n' "gates:test FAIL:" "${failed[@]}"; exit 1; } ;;
   *)                echo "usage: infra/scripts/gate <command> [args]" >&2
                     grep -oE '^  [a-z][a-z:]*\)' "$0" | tr -d ' )' | sed 's/^/  /' >&2
                     exit 2 ;;

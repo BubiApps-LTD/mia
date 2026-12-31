@@ -1,15 +1,12 @@
 # CI/CD
 
-> Last updated: 2026-11-02 — P12.04 · Source: blueprint §18.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-31 — P12.10 (hosted runners, [ADR-0066](../architecture/adr/0066-github-hosted-runners-for-the-public-repo.md)); 2026-11-02 — P12.04 · Source: blueprint §18.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
-- Self-hosted runner only: `runs-on: [self-hosted, linux, mia-ci]`. The only trigger is `workflow_dispatch` (blueprint-system v3 K3). The runner's location is decided in M-03.
-- **Security note for when the repo becomes public:** GitHub states that running a self-hosted runner with code from fork PRs is risky in public repos. Therefore a PR/push trigger is **never** added, `workflow_dispatch` is run only by maintainers, and the runner lives in an isolated VM (D-16).
-- **Release:** `v*` tag → `release` workflow triggered manually by a maintainer → image build (buildx), cosign signature, SBOM, GitHub Release notes. As built (P12.04): `.github/workflows/release.yml`, see [release workflow](../product/open-source.md#release-workflow).
-
-## Setup decisions (2026-10-30)
-
-- **Runner location:** this Ubuntu machine, labels `[self-hosted, linux, mia-ci]`, run as a service. Registering it is manual task M03; the first dispatch run is P0.13. Before the repo goes public the runner moves to an isolated VM (M14).
-- **Merge gate:** local K2 (`verify:batch` + `verify:smoke`), never CI. When no runner is online or a check stays queued, the PR notes "CI: runner offline, local checks PASS".
-- **Enforcement:** `ci:guard` (every job self-hosted with literal labels; no `${{ … }}` fallback to hosted labels; no hosted label anywhere; no reusable workflow from another repo; no mobile/Apple builds) and the trigger check in `invariants:check` (only `workflow_dispatch`/`workflow_call`). Use `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }` and `retention-days` ≤ 3 for artifacts.
-- **Workflow (P0.12):** `.github/workflows/ci.yml` has one job, `verify-batch`, that checks out the ref (no stored credentials, `contents: read`) and runs `infra/scripts/gate verify:batch`; components that do not exist yet show as SKIP. The toolchain (python3 with PyYAML, uv, corepack, docker) comes from the runner machine; no `actions/setup-*` step downloads one. A caller of the `workflow_call` entry must not use the same `ci-<ref>` concurrency group, or it cancels itself. Acceptance test: `infra/scripts/test_ci_workflow.py` (part of `gates:test`).
-- **Hosted consumers outside the workflow files** (CodeQL default setup, Copilot code review, Pages "build with Actions") stay off, with a $0 Actions budget as a safety net (M15).
+- **Runner:** GitHub's standard hosted Linux runner, `runs-on: ubuntu-24.04`, free for a public repository. Never a self-hosted machine (fork code must not reach it) and never a larger runner (billed).
+- **Trigger:** only `workflow_dispatch` (a maintainer) and `workflow_call`; never push, `pull_request` or `pull_request_target`.
+- **Merge gate:** local K2 (`verify:batch` + `verify:smoke`), never CI.
+- **`ci.yml`:** the job `verify` runs K2 in parts, one machine each, all but `perf`: its targets need a known quiet machine, so only local K2 measures them. A part is named by `VERIFY_PART` (`VERIFY_PARTS` and `part_of` in `infra/scripts/verify.sh`); a step no line names lands in `gates-3`, so a new step is never left out. `pytest-1` to `pytest-6` split the backend suite by test file (`MIA_PYTEST_SHARD`, `backend/tests/conftest.py`). The job `smoke` runs `verify:smoke`. A caller of the `workflow_call` entry must not use the same `ci-<ref>` concurrency group, or it cancels itself.
+- **`release.yml`:** see [release workflow](../product/open-source.md#release-workflow).
+- **Enforcement:** `ci:guard` (`infra/scripts/hosted_ci_guard.py`): the literal label in every job, no reusable workflow of another repository, actions only from allowed owners and pinned to a commit SHA, a read-only top-level token, artifacts kept at most 3 days. `invariants:check` holds the triggers. Tests: `test_ci_workflow.py`, `test_release_workflow.py`, `test_gates.py` (the parts run each step once).
+- **Repository settings:** only GitHub's own actions and the allowed owners may run; workflows of outside contributors need a maintainer's approval; the default token is read-only.
+- **Run one part locally:** `VERIFY_PART=static infra/scripts/gate verify:batch`.

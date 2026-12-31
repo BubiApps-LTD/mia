@@ -69,5 +69,5 @@ mia/
 ├── deploy/ (Dockerfile · compose.yaml · Caddyfile · install.sh)
 ├── site/                          # getmia.download (Astro Starlight)
 ├── docs/                          # blueprint-system docs tree (English)
-└── infra/scripts/                 # Gates: next_task.py, doc_budget.py, ci_guard.py, metrics_guard.py…
+└── infra/scripts/                 # Gates: next_task.py, doc_budget.py, hosted_ci_guard.py, metrics_guard.py…
 ```

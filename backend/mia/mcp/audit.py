@@ -27,6 +27,7 @@ from typing import Any, Final
 from sqlalchemy import Engine, func, insert, select, true
 
 from mia.mcp.tokens import HELPER_ID_PREFIX, SETUP_TOKEN_ID
+from mia.state.db import immediate
 from mia.state.schema import mcp_calls, mcp_tokens, projects
 from mia.vault.redact import REDACTOR, Redactor
 
@@ -133,7 +134,9 @@ class AuditLog:
             "row_count": row_count,
             "error": None if error is None else _shorten(self._redactor.redact(error), ERROR_MAX),
         }
-        with self._engine.begin() as conn:
+        # immediate: it reads the project, then writes; a deferred transaction loses the row when another
+        # connection commits in between (P12.10)
+        with immediate(self._engine).begin() as conn:
             if isinstance(project, str) and project:
                 known = conn.execute(
                     select(projects.c.project_id).where(projects.c.project_id == project)

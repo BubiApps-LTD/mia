@@ -35,8 +35,8 @@ EXEMPT = [
     # provenance: the Turkish drafts and reviews the frozen English blueprint was translated from
     'docs/blueprint/drafts/*',
     # vendored verbatim from the blueprint-system skill; upgraded by re-copying (ADR-0024)
-    'infra/scripts/next_task.py', 'infra/scripts/doc_budget.py', 'infra/scripts/ci_guard.py',
-    'infra/scripts/test_next_task.py', 'infra/scripts/test_doc_budget.py', 'infra/scripts/test_ci_guard.py',
+    'infra/scripts/next_task.py', 'infra/scripts/doc_budget.py',
+    'infra/scripts/test_next_task.py', 'infra/scripts/test_doc_budget.py',
 ]
 PANEL_UI = ['panel/src/*', 'panel/e2e/*', 'panel/index.html']
 # Latin-1 Supplement and Latin Extended-A/B letters (the multiplication and division signs excluded)

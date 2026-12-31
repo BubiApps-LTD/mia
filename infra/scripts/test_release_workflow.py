@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Acceptance test for P12.04: .github/workflows/release.yml is maintainer-dispatched only, runs on the literal
-self-hosted label set and does buildx multi-arch push, cosign signature, SBOM and GitHub Release notes; untrusted
+hosted runner label, after the whole of ci.yml, and does buildx multi-arch push, cosign signature, SBOM and GitHub Release notes; untrusted
 values reach shell only through env; ci:guard and the D-16 trigger check pass on it and catch a planted tag push
-trigger or hosted runner; release_prep.py accepts a consistent v* tag and refuses a branch ref, a bad tag, a
+trigger, a self-hosted or larger runner, an unpinned or foreign action; release_prep.py accepts a consistent v* tag and refuses a branch ref, a bad tag, a
 version mismatch and a missing CHANGELOG section. Run: python3 this file"""
 import os
 import re
@@ -24,7 +24,7 @@ WF = os.path.join(REPO, '.github/workflows/release.yml')
 
 
 def guard(root):
-    return subprocess.run([sys.executable, os.path.join(HERE, 'ci_guard.py'), '--root', root],
+    return subprocess.run([sys.executable, os.path.join(HERE, 'hosted_ci_guard.py'), '--root', root],
                           capture_output=True, text=True).returncode
 
 
@@ -39,27 +39,27 @@ def test_shape():
     assert set(on) == {'workflow_dispatch'}, on
     assert data['permissions'] == {'contents': 'read'}, data['permissions']
     assert data['concurrency'] == {'group': 'release-${{ github.ref }}', 'cancel-in-progress': False}
-    assert list(data['jobs']) == ['release'], list(data['jobs'])
-    assert job['runs-on'] == ['self-hosted', 'linux', 'mia-ci'], job['runs-on']
+    assert list(data['jobs']) == ['prepare', 'verify', 'release'], list(data['jobs'])
+    assert data['jobs']['verify'] == {'needs': 'prepare', 'uses': './.github/workflows/ci.yml'}, data['jobs']['verify']
+    assert job['needs'] == 'verify', 'nothing is published before every K2 part and the smoke test passed'
+    assert job['runs-on'] == 'ubuntu-24.04', job['runs-on']
     assert job['permissions'] == {'contents': 'write', 'packages': 'write', 'id-token': 'write'}
     assert job['env']['PLATFORMS'] == 'linux/amd64,linux/arm64'
     steps = job['steps']
     for s in steps:
         uses = s.get('uses', '')
-        assert not uses.startswith('actions/setup-') and not uses.startswith('docker/') \
-            and not uses.startswith('sigstore/') and not uses.startswith('anchore/'), f'no tool download: {uses}'
         if uses.startswith('actions/checkout'):
             assert s['with']['persist-credentials'] is False
     runs = [s.get('run', '') for s in steps]
-    order = ['release_prep.py', 'gate verify:batch', 'docker login ghcr.io', 'docker buildx build',
-             'cosign sign --yes', 'syft scan', 'cosign attest', 'gh release create']
+    order = ['release_prep.py', 'docker login ghcr.io', 'docker buildx build',
+             'cosign sign --yes', '"$SYFT" scan', 'cosign attest', 'gh release create']
     idx = [next((i for i, r in enumerate(runs) if k in r), -1) for k in order]
     assert -1 not in idx, dict(zip(order, idx))
     assert idx == sorted(idx), f'steps out of order: {dict(zip(order, idx))}'
-    build = runs[idx[3]]
+    build = runs[idx[2]]
     assert '--platform "$PLATFORMS"' in build and '--push' in build and '--metadata-file' in build
-    assert '@$DIGEST' in runs[idx[4]], 'cosign must sign the pushed digest, not a tag'
-    assert '--verify-tag' in runs[idx[7]] and '--notes-file' in runs[idx[7]] and '.spdx.json' in runs[idx[7]]
+    assert '@$DIGEST' in runs[idx[3]], 'cosign must sign the pushed digest, not a tag'
+    assert '--verify-tag' in runs[idx[6]] and '--notes-file' in runs[idx[6]] and '.spdx.json' in runs[idx[6]]
     assert steps[-1]['if'] == 'always()' and 'docker logout' in steps[-1]['run']
 
 
@@ -90,7 +90,11 @@ def test_gates_pass_on_real_workflow():
 def test_planted_violations_fail():
     text = open(WF, encoding='utf-8').read()
     probes = (('tag push trigger', text.replace('  workflow_dispatch:', "  push:\n    tags: ['v*']\n  workflow_dispatch:", 1)),
-              ('hosted runner', text.replace('runs-on: [self-hosted, linux, mia-ci]', 'runs-on: ubuntu-latest', 1)))
+              ('self-hosted runner', text.replace('runs-on: ubuntu-24.04', 'runs-on: [self-hosted, linux]', 1)),
+              ('larger runner', text.replace('runs-on: ubuntu-24.04', 'runs-on: ubuntu-24.04-16core', 1)),
+              ('unpinned action', re.sub(r'actions/checkout@[0-9a-f]{40}', 'actions/checkout@v7', text, count=1)),
+              ('foreign action', text.replace('uses: actions/checkout@', 'uses: someone/checkout@', 1)),
+              ('write token', text.replace('permissions:\n  contents: read', 'permissions:\n  contents: write', 1)))
     for label, bad in probes:
         assert bad != text, f'probe {label} did not change the file'
         root = tempfile.mkdtemp()

@@ -9,7 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tests.conftest import xdist_group_of
+import pytest
+
+from tests.conftest import in_shard, xdist_group_of
 
 
 def test_a_module_scoped_fixture_keeps_the_file_on_one_worker() -> None:
@@ -56,3 +58,15 @@ def test_loadgroup_keeps_a_marked_group_on_one_worker(tmp_path: Path) -> None:
         cwd=tmp_path, capture_output=True, text=True, timeout=300, check=False,
     )  # fmt: skip
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_every_test_file_is_in_exactly_one_shard() -> None:
+    root = Path(__file__).resolve().parents[1]
+    files = [f"tests/{p.relative_to(root).as_posix()}" for p in root.rglob("test_*.py")]
+    assert len(files) > 100
+    sizes = [sum(in_shard(f, f"{n}/6") for f in files) for n in range(1, 7)]
+    assert sum(sizes) == len(files)
+    assert all(sizes)
+    for bad in ("0/6", "7/6"):
+        with pytest.raises(ValueError, match="MIA_PYTEST_SHARD"):
+            in_shard(files[0], bad)

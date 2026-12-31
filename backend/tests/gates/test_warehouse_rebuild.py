@@ -178,19 +178,20 @@ def test_checks_fail_on_a_broken_builder(probe: Builder, caught: set[str]) -> No
 # --- P11.29: a lake of many pull files and the open-file limit --------------------------------------------
 
 MANY_FILES = 3_000
-"""The pilot lake held about 13,000 Play bucket pull files; 3,000 already exhaust a soft nofile of 512."""
+"""The pilot lake held about 13,000 Play bucket pull files; 3,000 exhaust a soft nofile of 128 on every
+machine (P12.10: at 512 a machine with a fast disk closes files in time)."""
 
 
 def test_rebuild_of_many_pull_files_needs_the_raised_open_file_limit(tmp_path: Path) -> None:
     # The pilot's failure, reproduced: the build connection's parallel scan of one raw stream opens more
-    # Parquet files than a soft nofile of 512 allows; after raise_nofile() the same process builds the
+    # Parquet files than a soft nofile of 128 allows; after raise_nofile() the same process builds the
     # store install models. The build threads are pinned, so the result does not depend on the CPU count.
     lake = tmp_path / "lake"
     write_many_pulls(lake, MANY_FILES)
     target = str(tmp_path / "mia.duckdb")
-    low = run_limited(512, "build", str(lake), target, "2")
+    low = run_limited(128, "build", str(lake), target, "2")
     assert "Too many open files" in str(low.get("error")), low
-    raised = run_limited(512, "build", str(lake), target, "2", "raise")
+    raised = run_limited(128, "build", str(lake), target, "2", "raise")
     assert "error" not in raised, raised
     tables = raised["tables"]
     assert isinstance(tables, list)
