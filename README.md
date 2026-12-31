@@ -3,11 +3,16 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/mia-logo-dark.svg">
     <img src="docs/assets/brand/mia-logo.svg" alt="MIA" width="205" height="120">
   </picture>
+  <br>
+  <a href="https://getmia.download">getmia.download</a> · <a href="https://bubiapps.com">bubiapps.com</a>
 </p>
 
 # MIA (Mobile Intelligence Agent)
 
 **Talk to your app data.** MIA is an open-source, self-hosted MCP server for mobile apps. It keeps your ads, subscriptions, store, analytics and code data in one place on your own machine, with a memory for each project, and serves it to the AI agent you already use.
+
+> [!NOTE]
+> **Why?** We are BubiApps, a mobile app publisher with more than 50 million downloads so far. We needed an in-house tool to analyze the data behind our apps, so we built one. MIA grew out of that real company need, and we wanted to share it with you.
 
 <a href="docs/use-cases/why-revenue-dropped.md#the-short-session-rec-1">
   <picture>

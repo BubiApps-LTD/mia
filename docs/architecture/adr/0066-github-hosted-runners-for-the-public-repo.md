@@ -8,7 +8,7 @@ ADR-0016 allowed only a self-hosted runner, because hosted minutes cost money in
 ## Decision
 - Every job runs on the literal `ubuntu-24.04`. No larger runner (always billed), no self-hosted label, no expression in `runs-on`.
 - The triggers stay `workflow_dispatch` and `workflow_call`; the merge gate stays local K2.
-- `ci.yml` runs all of K2 in parts, one machine each (`VERIFY_PART`, `infra/scripts/verify.sh`), plus `verify:smoke`. The backend suite is split by test file (`MIA_PYTEST_SHARD`).
+- `ci.yml` runs K2 in parts, one machine each (`VERIFY_PART`, `infra/scripts/verify.sh`), plus `verify:smoke`. One part stays local: `perf` (`perf:bench`), whose targets need a known quiet machine. On hosted machines the idle memory of the same commit read 327 MB in two runs and stayed under the 300 MB target in others. The backend suite is split by test file (`MIA_PYTEST_SHARD`).
 - `release.yml` publishes only after `ci.yml` passed on the tag.
 - Tools come from actions of a few allowed owners, each pinned to a full commit SHA. The workflow token is read-only by default; only the release job may write.
 

@@ -2,7 +2,8 @@
 # CI (D-16, ADR-0066): manual dispatch or a call from another workflow of this repo only, never push/PR. Runs on
 # GitHub's standard hosted Linux runner (free for a public repo). `verify` runs the same K2 steps as a local
 # merge check, split into the parts of infra/scripts/verify.sh (VERIFY_PART); test_ci_workflow.py checks that the
-# matrix names every part. `smoke` is verify:smoke. CI is never a merge gate; the merge gate is local K2.
+# matrix names every part but `perf`: its targets (idle memory, latency) need a known quiet machine, so they are
+# measured in local K2. `smoke` is verify:smoke. CI is never a merge gate; the merge gate is local K2.
 name: ci
 
 on:
@@ -24,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [static, gates-1, gates-2, gates-3, pytest-1, pytest-2, pytest-3, pytest-4, pytest-5, pytest-6, panel, docker, perf]
+        part: [static, gates-1, gates-2, gates-3, pytest-1, pytest-2, pytest-3, pytest-4, pytest-5, pytest-6, panel, docker]
     steps:
       - name: Checkout (whole history, for gitleaks and the RUNLOG receipts)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -42,10 +43,6 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg python3-pil python3-yaml
           corepack enable
           uv python install 3.13
-      - name: Huge pages as on a stock Ubuntu (the idle memory target of perf:bench is measured with them)
-        run: |
-          cat /sys/kernel/mm/transparent_hugepage/enabled
-          echo madvise | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
       - name: verify:batch (K2), one part
         env:
           VERIFY_PART: ${{ matrix.part }}
