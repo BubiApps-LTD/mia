@@ -51,3 +51,11 @@ The owner approved the CEO plan of 2026-12-21 (agent-first setup, a demo story, 
 | Approval point 2 (M43, 2026-12-25) | Approved as built: the README, the hero, the logo files, the panel and the demo app names (Saffron Ladder, Cedar Ritual, Mossy Riddle). The judge scores stayed under the mean of 8 after the allowed two rounds; the owner accepts the built state, so G-JUDGE passes by the owner's choice | [scores and fixes](public-readiness-panel-polish-tasks.md), [launch polish](public-readiness-launch-polish-tasks.md), tasks P24.08, P25.10 |
 | Sidebar brand (M43) | The panel sidebar keeps the nameplate, as built. The square mark stays for the favicon and the avatar. This replaces "sidebar" in the row "Logo colour and square mark" above | [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md), task P25.10 |
 | Sources that cannot be connected yet (M43) | Meta Ads, TikTok Ads, Adapty and Firebase raw events go public marked "not yet"; making them connectable is roadmap work, not a condition of going public | [README](../../README.md), [source catalog](../connectors/README.md), task P25.23 |
+
+## 2026-12-31 — README introduction
+
+| Topic | Decision |
+|---|---|
+| Why MIA exists | The README says it under the introduction, as a coloured note: BubiApps is a mobile app publisher with more than 50 million downloads to date (the owner's figure), needed an in-house tool to analyze its data and shares it |
+| Addresses | `getmia.download` and `bubiapps.com` stand under the logo |
+| README length | The word share of the truth gate goes from 70% to 72% for this note; nothing else may use the room |

@@ -74,7 +74,7 @@ import test_install_paths as install  # noqa: E402
 README = 'README.md'
 DRAFT = 'docs/research/public-readiness-2026-12/readme-draft.md'
 DRAFT_WORDS = 3610          # words(DRAFT): the round-2 draft without its header, comments and tags
-WORD_SHARE = 0.70           # the README keeps at most 70% of the draft's words (J-30)
+WORD_SHARE = 0.72           # at most this share of the draft's words (J-30: 70%; owner's Why note 2026-12-31: 72%)
 MAX_CODE_LINE = 80          # characters per code line (J-35; the docker run wrap of test_install_paths)
 TOOL_SCHEMAS = 'docs/mcp/tool-schemas.md'
 TRADEMARKS = 'docs/assets/brand/trademarks.md'

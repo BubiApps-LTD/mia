@@ -44,7 +44,8 @@ def test_the_matrix_names_every_part_of_k2():
     text = open(os.path.join(REPO, 'infra/scripts/verify.sh'), encoding='utf-8').read()
     parts = re.search(r'^VERIFY_PARTS="([^"]+)"$', text, re.M)[1].split()
     job = yaml.safe_load(open(CI, encoding='utf-8'))['jobs']['verify']
-    assert job['strategy']['matrix']['part'] == parts, 'ci.yml and verify.sh name different parts'
+    # perf:bench needs a quiet reference machine: only local K2 runs it (ADR-0066)
+    assert job['strategy']['matrix']['part'] == [p for p in parts if p != 'perf'], 'ci.yml and verify.sh name different parts'
     assert job['strategy']['fail-fast'] is False
     shards = int(re.search(r'^PYTEST_SHARDS=(\d+)$', text, re.M)[1])
     assert [p for p in parts if p.startswith('pytest-')] == [f'pytest-{n}' for n in range(1, shards + 1)], parts

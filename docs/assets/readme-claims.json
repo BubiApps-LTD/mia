@@ -21,6 +21,14 @@
  },
  "claims": [
   {
+   "page": "README.md",
+   "values": [
+    "50"
+   ],
+   "source": "file:docs/product/owner-decisions.md:59",
+   "note": "the owner's statement of 2026-12-31: more than 50 million downloads to date"
+  },
+  {
    "page": "docs/quickstart.md",
    "values": [
     "12"

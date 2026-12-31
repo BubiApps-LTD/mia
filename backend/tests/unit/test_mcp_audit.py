@@ -31,6 +31,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.types import CallToolResult
+from sqlalchemy import event
 
 from mia.app import create_app
 from mia.cli import main
@@ -293,3 +294,32 @@ def test_cli_prints_the_recent_calls(tmp_path: Path, capsys: pytest.CaptureFixtu
     out = capsys.readouterr().out
     assert f"{token} (desk)\tsql_query\t12 ms\t1 rows\tok" in out
     assert '"sql": "SELECT 1"' in out
+
+
+def test_a_call_is_recorded_while_another_connection_commits(data_dir: Path) -> None:
+    """P12.10 (first hosted CI run): ``record`` reads the project and then inserts. When another connection
+    committed in between, the insert failed with "database is locked" and the audit row was lost."""
+    engine = open_state(state_path(data_dir))
+    ProjectStore(engine).create_project("Alpha", project_id="p1")
+    other = sqlite3.connect(state_path(data_dir), timeout=0, isolation_level=None)
+    attempts: list[bool] = []
+
+    def commit_elsewhere(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if not statement.startswith("SELECT projects.project_id"):
+            return
+        try:
+            other.execute("INSERT INTO settings (key, value, updated_at) VALUES ('t.other', '1', '2026')")
+        except sqlite3.OperationalError:
+            attempts.append(False)  # the audit transaction holds the write lock: nothing slips in between
+        else:
+            attempts.append(True)
+
+    event.listen(engine, "after_cursor_execute", commit_elsewhere)
+    try:
+        AuditLog(engine).record(tool="t", arguments={}, token_id=None, duration_ms=1, project="p1")
+    finally:
+        event.remove(engine, "after_cursor_execute", commit_elsewhere)
+        other.close()
+    assert len(attempts) == 1
+    [call] = AuditLog(engine).recent()
+    assert (call.tool, call.project_id) == ("t", "p1")
