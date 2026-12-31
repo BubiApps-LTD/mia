@@ -9,7 +9,7 @@
    blowups) must be rejected by the sandbox pre-check ``mia.mcp.sandbox.precheck`` (P3.04;
    ``test_real_sandbox_rejects_the_corpus`` turns red if it is missing or lets one through). The corpus is
    also proven against deliberately weak pre-checks.
-3. P11.29: a query worker started at a soft ``nofile`` of 512 scans 3,000 pull files of one raw stream after
+3. P11.29: a query worker started at a soft ``nofile`` of 128 scans 3,000 pull files of one raw stream after
    its ``raise_nofile()``; without it the error names the server's open-file limit.
 """
 
@@ -209,7 +209,7 @@ def _worker_answers(argv: list[str], generation: Path, sql: str) -> dict[str, ob
     """Start a worker at soft nofile 512, open ``generation``, run ``sql``; the query's reply."""
     proc = subprocess.Popen(  # noqa: S603 - our own interpreter and module
         argv,
-        preexec_fn=soft_nofile(512),
+        preexec_fn=soft_nofile(128),
         cwd=BACKEND,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -236,7 +236,7 @@ def test_worker_reads_many_pull_files_after_raising_the_open_file_limit(tmp_path
     lake, spill = tmp_path / "lake", tmp_path / "spill"
     spill.mkdir()
     write_many_pulls(lake, 3_000)
-    raise_nofile()  # the generation is built at this process's limit; only the worker runs at 512
+    raise_nofile()  # the generation is built at this process's limit; only the worker runs at 128
     generation = rebuild_warehouse(
         lake, tmp_path / "gen.duckdb", build_graph([]), limits=BuildLimits(threads=2)
     ).path
