@@ -75,3 +75,28 @@ jobs:
         run: cd panel && pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
       - name: verify:smoke
         run: infra/scripts/gate verify:smoke
+
+  smoke-arm64:  # the image is published for arm64 too (Apple silicon, arm servers): built and run natively
+    name: verify:smoke (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 24
+      - name: Script dependencies
+        run: |
+          python3 -m pip install -q --user --break-system-packages pyyaml==6.0.3 pillow==12.1.1
+          corepack enable
+          uv python install 3.13
+      - name: Browser
+        run: cd panel && pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: verify:smoke
+        run: infra/scripts/gate verify:smoke

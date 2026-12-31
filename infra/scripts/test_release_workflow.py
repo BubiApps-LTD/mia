@@ -165,6 +165,21 @@ def test_release_prep():
             shutil.rmtree(root)
 
 
+def test_every_locked_package_has_wheels_for_both_image_platforms():
+    # M19: ripgrep 15.1.0 had no Linux arm64 wheel, so the slim build stage tried to compile it and the release failed
+    import tomllib
+    with open(os.path.join(REPO, 'backend/uv.lock'), 'rb') as f:
+        packages = tomllib.load(f)['package']
+    missing = []
+    for p in packages:
+        wheels = [w['url'].rsplit('/', 1)[1] for w in p.get('wheels', [])]
+        if not wheels or any(w.endswith('-none-any.whl') for w in wheels) or p['name'] == 'pywin32':  # Windows only
+            continue
+        missing += [f'{p["name"]} {p["version"]}: {arch}' for arch in ('x86_64', 'aarch64')
+                    if not any('linux' in w and arch in w for w in wheels)]
+    assert missing == [], missing
+
+
 def test_repo_versions_agree():
     versions = set(release_prep.code_versions(REPO).values())
     assert len(versions) == 1, f'version files disagree: {release_prep.code_versions(REPO)}'
@@ -173,7 +188,8 @@ def test_repo_versions_agree():
 def main():
     fails = 0
     for t in (test_shape, test_no_expression_in_shell, test_shellcheck_steps, test_gates_pass_on_real_workflow,
-              test_planted_violations_fail, test_release_prep, test_repo_versions_agree):
+              test_planted_violations_fail, test_release_prep,
+              test_every_locked_package_has_wheels_for_both_image_platforms, test_repo_versions_agree):
         try:
             t()
             print(f'PASS {t.__name__}')
