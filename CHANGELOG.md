@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-31
+
+The first release. The sources Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are built but cannot be connected yet.
+
 ### Added
 
 - One container and one data folder: DuckDB + Parquet lake with write-once raw pulls, a rebuildable warehouse (`core`, `hist`, `link`, `meta`) and published generations, with `mia init`, `mia doctor`, `mia demo`, `mia rebuild-warehouse`, `mia backup` and `mia restore`.
@@ -27,4 +31,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Credentials envelope-encrypted under a master key kept outside the data volume, never shown again after saving; no telemetry, and every outbound call limited to the connector's domain allowlist.
 
-[Unreleased]: https://github.com/BubiApps-LTD/mia/commits/main
+[Unreleased]: https://github.com/BubiApps-LTD/mia/compare/v0.1.0...main
+[0.1.0]: https://github.com/BubiApps-LTD/mia/releases/tag/v0.1.0

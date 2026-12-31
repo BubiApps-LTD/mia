@@ -84,7 +84,7 @@ Facts only. **The owner writes every post himself**: Hacker News forbids generat
 - **Backstory:** the owner's own routine and one real question he could not answer from one console. No real figures.
 - **What is different:** history and restatements (`as_of`), joins across sources inside one project, the code next to the data. MIA computes no metric; the agent writes the SQL.
 - **Safety:** read-only by default; ad changes only as a proposal approved per action on MIA's own page; keys typed on MIA's page, never through the agent; no telemetry, one egress allowlist per connector.
-- **Try it:** build from source today ([quick start](../quickstart.md)); the throwaway demo waits for the first release. Hardware: 2 vCPU, 2 GB RAM, 10 GB disk. Setup time: not measured yet (M20).
+- **Try it:** one `docker run` line, or a throwaway demo container ([quick start](../quickstart.md)). Hardware: 2 vCPU, 2 GB RAM, 10 GB disk. Setup time: not measured yet (M20).
 - **Limits:** 12 of 16 sources can be connected today, 7 checked on a real account, 5 only against the vendors' API documentation; Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) cannot be connected yet (no scheduled sync in this version); AGPL-3.0 with a CLA; `tools/list` is 509,912 bytes, about 169,971 tokens (measured 2026-12-25); built with heavy coding-agent help under review (the owner's own words).
 - **One question** for readers, for example which source they would connect first.
 

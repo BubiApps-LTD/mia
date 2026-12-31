@@ -246,11 +246,11 @@ def test_a_new_credential_releases_the_hold(engine: Engine, data_dir: Path, mast
 def test_a_new_build_releases_the_hold_without_a_version_bump(
     engine: Engine, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P14.05: ``__version__`` stays "0.0.0", so only the build identity tells a new image apart."""
+    """P14.05: two builds of one version share ``__version__``; only the build identity tells them apart."""
     from mia import __version__, build
 
     current = build.build_id()
-    assert current != "0.0.0"
+    assert current != __version__
     assert current.startswith(f"{__version__}+")
     pulls = _pulls(engine, data_dir, _Clock(START))
     pulls.on_stopped(_job(1), "unknown_stream", "no such feed")

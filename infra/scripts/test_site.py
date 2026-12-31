@@ -72,9 +72,8 @@ def test_landing_has_the_launch_blocks_in_order():
     assert re.search(r'^  tagline: .+', front, flags=re.M), 'hero sentence missing'
     for badge in ('self-hosted', 'open source', 'MCP'):
         assert f'<Badge text="{badge}' in text, f'badge {badge} missing'
-    # until the first release publishes an image, the hero shows the README's build path; install.sh pulls an image
-    build = 'docker build -t mia:local .'
-    assert build in text.split('## The problem')[0] and build in read('README.md'), 'install command missing from the hero'
+    run = '\n'.join(re.search(r'docker run -d --name mia .*?mia:[0-9.]+\n', read('README.md'), flags=re.S)[0].splitlines())
+    assert run in text.split('## The problem')[0], 'the hero shows the README install line'
     positions = [text.find(h) for h in LANDING_BLOCKS]
     assert -1 not in positions, f'missing blocks: {[h for h, p in zip(LANDING_BLOCKS, positions) if p < 0]}'
     assert positions == sorted(positions), 'landing blocks out of order'

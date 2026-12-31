@@ -91,7 +91,9 @@ def test_word_share():
 
 def test_a_release_badge_fails_before_the_first_release():
     badge = '<img alt="Latest release" src="https://img.shields.io/github/v/release/BubiApps-LTD/mia">\n\n'
-    assert has(changed('## Who is it for?', badge + '## Who is it for?'), 'a release badge')
+    page = LOCAL_STEP.replace('## Install', badge + '## Install', 1)
+    assert has(rt.install_problems(page, '1.2.3', False), 'a release badge')
+    assert not has(rt.install_problems(page, '1.2.3', True), 'a release badge')
 
 
 def test_the_client_line():
@@ -157,15 +159,13 @@ def test_step_one_builds_from_the_checkout_and_folds_the_release_paths():
     compose = '```bash\ndocker compose up -d --wait\n```\n\n</details>\n'
     outside = LOCAL_STEP.replace(compose, '</details>\n\n```bash\ndocker compose up -d --wait\n```\n')
     assert has(rt.install_problems(outside, '1.2.3', False), 'belongs under "After the first release"')
-    # the repository README: step 1 is the local build, and moving the compose line out of the block fails
+    # the repository README (released): step 1 runs the published image; building it yourself sits in the block
     text = readme()
     step1 = text[text.index('### 1. Start MIA'):text.index('### 2. ')]
-    assert 'docker build -t mia:local .' in step1 and '  mia:local\n' in step1, step1
-    assert '<summary>After the first release' in step1 and step1.count('<details>') == 1, step1
-    assert '\nsudo ' not in step1[:step1.index('<details>')], 'the build-from-source path needs no sudo'
-    moved = changed_text('docker compose up -d --wait\n', '').replace(
-        '</details>\n', '</details>\n\n```bash\ndocker compose up -d --wait\n```\n', 1)
-    assert has(problems_of(moved), 'belongs under "After the first release"'), problems_of(moved)
+    top, folded = step1.split('<details>')
+    assert f'  {rt.install.IMAGE_REPO}:{rt.install.project_version(REPO)}\n' in top and 'docker build' not in top, top
+    assert f'docker build -t {rt.install.IMAGE_REPO}:' in folded and 'docker compose up -d --wait' in folded, folded
+    assert 'sudo ' not in top.replace('no `sudo`', ''), 'the one-line path needs no sudo'
     # the demo sentence only after the `mia:local --rm` line
     phrase = f'Then tell it *"{rt.DEMO_PHRASE}"*\n'
     assert rt.demo_problems(LOCAL_STEP + '\n' + LOCAL_THROWAWAY + '\n' + phrase) == []
@@ -173,7 +173,7 @@ def test_step_one_builds_from_the_checkout_and_folds_the_release_paths():
     early = changed_text('**Try the demo first', phrase + '\n**Try the demo first')
     assert has(problems_of(early), 'only after the `--rm` throwaway line'), problems_of(early)
     # a code line over 80 characters in the new block fails
-    wide = changed_text('docker build -t mia:local .\n', 'docker build -t mia:local . ' + '#' * 60 + '\n')
+    wide = changed_text('docker logs mia\n', 'docker logs mia ' + '#' * 70 + '\n')
     assert has(problems_of(wide), 'a code line of'), problems_of(wide)
 
 
@@ -221,7 +221,7 @@ def test_trust_context_growth_proofs_and_footer():
     assert has(changed('Documentation map:', 'Plan: [TODO.md](TODO.md). Documentation map:'), 'tracking file TODO.md')
     assert has(changed('All other names are the property of their respective owners.', ''), 'footnote')
     assert has(changed('## FAQ\n', '## FAQ\n\nWho is right?\n'), 'not "Who is right?"')
-    assert has(changed('docker build -t mia:local .\n', 'docker build -t mia:local .' + ' ' * 60 + '\n'),
+    assert has(changed('  -v mia-data:/data -v mia-keys:/keys \\\n', '  -v mia-data:/data -v mia-keys:/keys' + ' ' * 60 + '\\\n'),
                'a code line of')
 
 
