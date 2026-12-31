@@ -34,10 +34,11 @@ def test_shape():
     assert data['concurrency']['cancel-in-progress'] is True
     assert data['jobs'], 'no jobs'
     for name, job in data['jobs'].items():
-        assert job['runs-on'] == 'ubuntu-24.04', (name, job['runs-on'])
+        want = 'ubuntu-24.04-arm' if name == 'smoke-arm64' else 'ubuntu-24.04'
+        assert job['runs-on'] == want, (name, job['runs-on'])
     runs = [s.get('run', '') for job in data['jobs'].values() for s in job.get('steps', [])]
     assert any('infra/scripts/gate verify:batch' in r for r in runs), runs
-    assert any('infra/scripts/gate verify:smoke' in r for r in runs), runs
+    assert sum('infra/scripts/gate verify:smoke' in r for r in runs) == 2, 'the smoke test runs on both architectures'
 
 
 def test_the_matrix_names_every_part_of_k2():

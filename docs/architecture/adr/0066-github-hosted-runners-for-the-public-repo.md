@@ -6,7 +6,7 @@
 ADR-0016 allowed only a self-hosted runner, because hosted minutes cost money in a private repository. The repository is public since 2026-12-30: GitHub's standard hosted runners are free for it, and a self-hosted runner would put fork code near one of the owner's machines. No self-hosted runner was ever registered.
 
 ## Decision
-- Every job runs on the literal `ubuntu-24.04`. No larger runner (always billed), no self-hosted label, no expression in `runs-on`.
+- Every job runs on the literal `ubuntu-24.04`, or `ubuntu-24.04-arm` (also free for a public repository) for the arm64 smoke test: the image is published for both architectures, so both are built and run before a release. No larger runner (always billed), no self-hosted label, no expression in `runs-on`.
 - The triggers stay `workflow_dispatch` and `workflow_call`; the merge gate stays local K2.
 - `ci.yml` runs K2 in parts, one machine each (`VERIFY_PART`, `infra/scripts/verify.sh`), plus `verify:smoke`. One part stays local: `perf` (`perf:bench`), whose targets need a known quiet machine. On hosted machines the idle memory of the same commit read 327 MB in two runs and stayed under the 300 MB target in others. The backend suite is split by test file (`MIA_PYTEST_SHARD`).
 - `release.yml` publishes only after `ci.yml` passed on the tag.

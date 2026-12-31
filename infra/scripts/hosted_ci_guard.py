@@ -3,7 +3,7 @@
 """ci:guard (D-16, ADR-0066): workflows run only on GitHub's standard hosted Linux runner, free for a public repo.
 
 Checks every .github/workflows/*.yml|yaml:
-  H1  each job's `runs-on` is the literal `ubuntu-24.04`: no expression, no larger (billed) runner, no self-hosted
+  H1  each job's `runs-on` is the literal `ubuntu-24.04` or `ubuntu-24.04-arm`: no expression, no larger (billed) runner, no self-hosted
       machine (fork code must never reach one of the maintainers' machines);
   H2  no reusable workflow of another repository; a local `./.github/workflows/x.yml` is scanned itself;
   H3  an action outside this repository comes from an allowed owner and is pinned to a full commit SHA;
@@ -21,7 +21,7 @@ import sys
 
 import yaml
 
-RUNNER = 'ubuntu-24.04'
+RUNNERS = ('ubuntu-24.04', 'ubuntu-24.04-arm')
 OWNERS = ('actions', 'astral-sh', 'docker', 'sigstore', 'anchore')
 PINNED = re.compile(r'^(?P<owner>[\w.-]+)/[\w./-]+@[0-9a-f]{40}$')
 
@@ -37,8 +37,8 @@ def check(data, rel):
             if not str(uses).startswith('./'):
                 out.append(f'{rel}: job {name} calls a workflow of another repository: {uses} (H2)')
             continue
-        if job.get('runs-on') != RUNNER:
-            out.append(f'{rel}: job {name} runs on {job.get("runs-on")!r}, not the literal {RUNNER} (H1)')
+        if job.get('runs-on') not in RUNNERS:
+            out.append(f'{rel}: job {name} runs on {job.get("runs-on")!r}, not one of the literals {RUNNERS} (H1)')
         for step in job.get('steps') or []:
             action = step.get('uses')
             if action is None or action.startswith('./'):
@@ -69,7 +69,7 @@ def main():
     for p in problems:
         print(f'FAIL {p}')
     if not problems:
-        print(f'ci:guard PASS ({len(files)} workflows on {RUNNER})')
+        print(f'ci:guard PASS ({len(files)} workflows on {', '.join(RUNNERS)})')
     return 6 if problems else 0
 
 
