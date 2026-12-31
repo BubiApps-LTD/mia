@@ -40,9 +40,12 @@ jobs:
           node-version: 24
       - name: Script dependencies
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg python3-pil python3-yaml
+          python3 -m pip install -q --user --break-system-packages pyyaml==6.0.3 pillow==12.1.1
           corepack enable
           uv python install 3.13
+      - name: ffmpeg (only the video checks of gates:test use it; the package mirror can take minutes)
+        if: matrix.part == 'static'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: verify:batch (K2), one part
         env:
           VERIFY_PART: ${{ matrix.part }}
@@ -65,7 +68,7 @@ jobs:
           node-version: 24
       - name: Script dependencies
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg python3-pil python3-yaml
+          python3 -m pip install -q --user --break-system-packages pyyaml==6.0.3 pillow==12.1.1
           corepack enable
           uv python install 3.13
       - name: Browser
