@@ -4,17 +4,15 @@
 
 MIA is one container on your machine or server. It listens on `127.0.0.1:8790` only and needs Docker. This page is the short path; every option, the hardware and the failure cases are in [deployment](operations/deployment.md#install-paths).
 
-## Build from source (today)
+## Start MIA
 
-No release image is published yet, so today you build it from a checkout. There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
+There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git && cd mia
-docker build -t mia:local .
 docker run -d --name mia --restart unless-stopped \
   -p 127.0.0.1:8790:8790 \
   -v mia-data:/data -v mia-keys:/keys \
-  mia:local
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 docker logs mia
 ```
 
@@ -28,34 +26,31 @@ Back up the key apart from the data; without it, saved keys cannot be opened:
   && docker exec mia cat /keys/mia_master_key > ~/mia_master_key.backup)
 ```
 
-### Throwaway demo (today)
+### Throwaway demo
 
 Try MIA on the demo data without touching an install, beside it on port `8791`. Ctrl-C removes the container and its data:
 
 ```bash
 docker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \
   -e MIA_LOCAL_URL=http://127.0.0.1:8791 \
-  -v /data -v /keys -e MIA_TRY=demo mia:local
+  -v /data -v /keys -e MIA_TRY=demo \
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 ```
 
 Connect your agent with the lines this container prints: they name the container and the server `mia-demo` (`docker exec mia-demo agent-header`), so they never touch your install. Then tell it: *"Set up MIA with the demo data."* A real install starts clean; demo data loaded into it would stay there.
 
-## After the first release
+The image tag is pinned to a version, never `latest`.
 
-The image tag is pinned to a version, never `latest`. The throwaway demo then takes the same image in place of `mia:local`.
+### Build from source
 
-### One line (After the first release)
-
-The line above with the published image; two named volumes: `mia-data` for the data, `mia-keys` for the key MIA creates on its first start.
+To build the image yourself, run this first, then the same `docker run` line:
 
 ```bash
-docker run -d --name mia --restart unless-stopped \
-  -p 127.0.0.1:8790:8790 \
-  -v mia-data:/data -v mia-keys:/keys \
-  ghcr.io/bubiapps-ltd/mia:0.0.0
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t ghcr.io/bubiapps-ltd/mia:0.1.0 .
 ```
 
-### Hardened compose (After the first release)
+### Hardened compose
 
 `deploy/compose.yaml` runs MIA as a non-root user with a read-only root, no capabilities and the key as a file secret. In a folder holding that file and the key file `mia_master_key`:
 

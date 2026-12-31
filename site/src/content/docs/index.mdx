@@ -40,16 +40,14 @@ import SourceGrid from "../../components/SourceGrid.astro";
 </div>
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git && cd mia
-docker build -t mia:local .
 docker run -d --name mia --restart unless-stopped \
   -p 127.0.0.1:8790:8790 \
   -v mia-data:/data -v mia-keys:/keys \
-  mia:local
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 docker logs mia
 ```
 
-This builds MIA from source and starts it; `docker logs mia` prints the panel address and the lines for your agent. After the first release, a published image and a [one-command installer](/install/) replace the build.
+`docker logs mia` prints the panel address and the lines for your agent. Prefer compose or your own build? See [installation](/install/).
 
 ## The problem
 
@@ -125,11 +123,11 @@ You need Docker and 2 vCPU, 2 GB RAM, 10 GB disk. The demo data needs no account
 
 <Steps>
 
-1. **Build the image** from the source: `docker build -t mia:local .` in a clone of the repository.
+1. **Start MIA** with the `docker run` line above. It creates its encryption key at the first start; the panel and the MCP server listen on `127.0.0.1:8790`.
 
-2. **Start MIA** with the `docker run` line above. It creates its encryption key at the first start; the panel and the MCP server listen on `127.0.0.1:8790`.
+2. **Open the panel** and try the demo data or connect a source.
 
-3. **Open the panel**, try the demo data or connect a source, then create a token and paste the command for your agent:
+3. **Connect your agent:** create a token and paste the command:
 
    ```bash
    claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header "Authorization: Bearer mia_…"

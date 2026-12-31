@@ -6,17 +6,15 @@
 
 Every path below keeps MIA on `127.0.0.1`; for another machine see [remote access](remote-access.md). **Trust boundary:** an agent whose shell can run `docker` on the MIA host is an administrator of MIA ([threat model](../security/threat-model.md#trust-boundary)); the `agent-header` client lines rely on that.
 
-### Build from source (today)
+### One line
 
-No release image is published yet (M19: `CHANGELOG.md` holds only `## [Unreleased]`), so today's path builds the image from a checkout and runs it on the key volume. There is no key file to make and no `sudo`: MIA creates its master key on the `mia-keys` volume at its first start ([P21.01](../security/secrets.md)).
+The published image on the key volume. There is no key file to make and no `sudo`: MIA creates its master key on the `mia-keys` volume at its first start ([P21.01](../security/secrets.md)).
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git && cd mia
-docker build -t mia:local .
 docker run -d --name mia --restart unless-stopped \
   -p 127.0.0.1:8790:8790 \
   -v mia-data:/data -v mia-keys:/keys \
-  mia:local
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 docker logs mia
 ```
 
@@ -32,17 +30,18 @@ Back up the key apart from the data; without it, saved keys cannot be opened ([s
 
 This line has no `read_only`, `cap_drop` or ulimits; for those use compose. Another host port: change the `-p` port and add `-e MIA_LOCAL_URL=http://127.0.0.1:<port>` together.
 
-**Throwaway demo (today).** To try MIA on the demo data without touching an install, beside it on port `8791`. It runs in the foreground; Ctrl-C (or `docker stop mia-demo`) removes the container and both anonymous volumes with it:
+**Throwaway demo.** To try MIA on the demo data without touching an install, beside it on port `8791`. It runs in the foreground; Ctrl-C (or `docker stop mia-demo`) removes the container and both anonymous volumes with it:
 
 ```bash
 docker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \
   -e MIA_LOCAL_URL=http://127.0.0.1:8791 \
-  -v /data -v /keys -e MIA_TRY=demo mia:local
+  -v /data -v /keys -e MIA_TRY=demo \
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 ```
 
 `MIA_TRY=demo` only makes the banner say `Then tell your agent: "Set up MIA with the demo data."` (P21.02). Its banner names this container and server in every line (P24.95): `docker exec mia-demo agent-header`, `claude mcp add-json mia-demo ...`, `[mcp_servers.mia-demo]` and `docker exec mia-demo mia setup-token`, so a line pasted beside a real install neither mints a token on `mia` nor replaces its client entry. A real install starts clean, and MIA has no "remove demo data": raw data is never deleted (U-04), so demo data loaded into a real install stays there. Try the demo here, then install for real.
 
-### Hardened compose from a checkout (today)
+### Hardened compose from a checkout
 
 `deploy/compose.yaml` builds the same image from the checkout and runs it as a non-root user with a read-only root, no capabilities and the key as a file secret:
 
@@ -58,34 +57,24 @@ The key file is the compose key place: `deploy/compose.yaml` mounts it as the Do
 
 The build tags the image with the compose default `ghcr.io/bubiapps-ltd/mia:<version>` on this machine, so the lines below also work here after it.
 
-### After the first release
+### Published image, compose and source
 
 The image tag is `[project].version` of `backend/pyproject.toml`, never `latest` (`infra/scripts/test_install_paths.py` and `container:check` hold the docs, `deploy/compose.yaml` and `deploy/install.sh` to it).
 
-**One line (After the first release).** The line above with the published image in place of `mia:local`; the same two named volumes: `mia-data` for the data, `mia-keys` for the master key MIA creates on its first start.
+**Build from source.** Run this first, then the same `docker run` line; it uses the image you built:
 
 ```bash
-docker run -d --name mia --restart unless-stopped \
-  -p 127.0.0.1:8790:8790 \
-  -v mia-data:/data -v mia-keys:/keys \
-  ghcr.io/bubiapps-ltd/mia:0.0.0
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t ghcr.io/bubiapps-ltd/mia:0.1.0 .
 ```
 
-**Hardened compose (After the first release).** `deploy/compose.yaml`: non-root user, read-only root, `cap_drop: ALL`, `no-new-privileges`, the open-file limit, log rotation, the pinned image default, the file secret `mia_master_key` and `container_name: mia` (details below). In a folder holding that file and the key file `mia_master_key`:
+**Hardened compose.** In a folder with `deploy/compose.yaml` and the key file `mia_master_key`:
 
 ```bash
 docker compose up -d --wait
 ```
 
 `deploy/install.sh` (below) is this path in one command.
-
-**Throwaway demo (After the first release).** The demo line with the published image:
-
-```bash
-docker run --rm --name mia-demo -p 127.0.0.1:8790:8790 \
-  -v /data -v /keys -e MIA_TRY=demo \
-  ghcr.io/bubiapps-ltd/mia:0.0.0
-```
 
 ## Failure cases
 
@@ -121,7 +110,7 @@ MIA cannot start: it runs as uid 10001 and cannot read the master key file /run/
   - It checks Docker, creates a `~/mia` folder, creates the master key file `mia_master_key` once, downloads the compose file, starts the pinned image and prints MIA's first-start banner.
   - The script is short and readable; it lives in the repo. The installation docs link to it with a "read it first" note.
   - As built (P12.03, P21.07): [`deploy/install.sh`](../../deploy/install.sh), POSIX `sh`, at most 120 lines, `set -eu`. Steps: Docker installed, daemon reachable and Compose v2 present (else it stops before touching the disk) → `${MIA_DIR:-~/mia}` with `umask 077`, made absolute with `CDPATH` cleared so a relative `MIA_DIR` under an exported `CDPATH` stays one path (P21.13) → `compose.yaml` and `Caddyfile` from `${MIA_BASE_URL}` (default `raw.githubusercontent.com/BubiApps-LTD/mia/${MIA_REF:-main}/deploy`) → every compose call names one file (`-f compose.yaml`), so a `COMPOSE_FILE` in the environment or in `.env` never points the installer at another stack (P21-R2-1) → the host port is the one `docker compose config mia` publishes for `mia` (P20.17): the installer takes the port from compose and parses no `.env`, so it reads every `.env` shape exactly as a start does (compose gives `MIA_PORT` of the environment precedence over `.env`, default 8790); a value compose refuses stops it with compose's own message, and a published port outside 1–65535 stops it; when that port is taken (`nc -z`, else `ss`) and no `mia` container exists, it stops and names the port if `MIA_PORT` is in the environment and not empty (an exported empty `MIA_PORT` is unset first, so compose reads `.env` and the port can move, P20.18), else it appends the next free loopback port up to 8889 to `.env` as `MIA_PORT=<n>` (a re-run keeps it), says so and asks compose again; the printed URL and SSH tunnel hint name the port compose then reports, and compose derives `MIA_LOCAL_URL` from the same value (P20.03); the same `config` output gives the key path → the master key `mia_master_key`: 32 bytes from `/dev/urandom`, mode `0400`, created once and kept on a re-run (P21.09: the compose file secret as before P21); the key is the secret file `docker compose config` resolves (`MIA_MASTER_KEY_FILE` from the environment, an exported empty value included, else `.env` with its interpolation such as `${KEY_HOME}/mia.key`, relative to `$MIA_DIR`; P21 review r2), read back from the YAML `config` prints: compose writes every literal `$` as `$$` and quotes a path with ` #` or `: ` in single quotes (`''` for a quote), so a `$` in the key path or the install folder works; a path compose can only print with escapes (a control character or a line break) stops the installer before it writes a key (P21 root cause); so the installer makes no second key beside `compose.yaml`, chowns and names that file, and stops when a configured key does not exist (P21 review r1) → `docker compose pull mia` of `MIA_IMAGE`, default `ghcr.io/bubiapps-ltd/mia:<[project].version>` (a failed pull falls back to an existing local image) → a `chown 10001:10001` of the key in a throwaway container (a file secret keeps the host owner) → `docker compose up -d --no-build --wait` → the first-start banner of this start read from `docker logs --since <start> mia` (P21.02, up to 10 s; with setup complete or an unchanged container there is none, and it prints the panel URL and the SSH tunnel), the hint to back up the key file: `(umask 077 && t=$(mktemp mia_master_key.backup.XXXXXX) && { sudo cat '<key>' >"$t" && mv -f "$t" mia_master_key.backup || { rm -f "$t"; false; }; })`, with each `'` of the key path written `'\''` so a path such as `/home/operator/keys/owner's.key` pastes as a working command (P21.12), so a failed read (sudo denied) leaves an older backup untouched (P21 review r1) and two refreshes in one folder never rename each other's half-written copy (each has its own temporary file, P21 review r2). Re-running it is the upgrade path (new compose file and image, same key, data and port). It sends nothing anywhere else.
-  - `https://getmia.download/install.sh` needs the site deploy (P12.08); until then the README pipes the raw GitHub file. The image must be published (P12.04) for a clean machine; locally `MIA_IMAGE=mia:dev` uses the built image.
+  - `https://getmia.download/install.sh` needs the site deploy (P12.08); the site serves `deploy/install.sh` byte for byte. Locally `MIA_IMAGE=mia:dev` uses the built image.
   - Test: `infra/scripts/test_install_sh.py` (`gates:test`) runs the script under `sh` with a fake `docker` and `nc` (missing Docker, unreachable daemon, no Compose v2, a fresh install that makes the `0400` key file and no override, a re-run that keeps the key, a folder of the `main` installer (`0700`, a backup beside the key) that upgrades with calls naming only `-f compose.yaml`, an ambient `COMPOSE_FILE`, a `MIA_MASTER_KEY_FILE` (environment, `.env`, relative, interpolated in `.env`, exported empty, with `$`, a quote and ` #` in the path, an install folder with `$` in its name, a tab that stops it; the fake prints a `$` as `$$` as compose does and hands `compose config` to the real Compose when one is installed) and a missing one, the backup command that copies a key path with an apostrophe (P21.12) and keeps an older copy on a failed read and under a concurrent canceled refresh, `MIA_DIR` (relative, with an exported `CDPATH`, P21.13; its temp folder resolved so a `TMPDIR` behind a symlink passes, P21.14), the pinned image, the port as one invariant over a `.env` corpus run against the real Compose (P20.17: every shape of P20.09 and P20.14–P20.16, an escaped backslash before a closing quote, CRLF, `export`, a duplicate `MIA_PORT`, no `.env`: the printed port, the `up` port and `MIA_LOCAL_URL` equal the port `docker compose config` publishes), `MIA_PORT` of the environment over `.env`, an exported empty `MIA_PORT` (P20.18: the next free port, a port saved in `.env`), a taken given port that stops it, the next free port when the resolved port is taken (saved in `.env`, kept on a re-run), a static check that the script holds no `.env` read loop, the banner of this start read from `docker logs`, a bad `MIA_PORT`, shellcheck). `infra/scripts/test_install_paths.py` (`gates:test`) holds every `docker run` line of `docs/operations/*.md` to the rules of [install paths](#install-paths). A real run with `mia:dev` (P12.03) reached `healthy` and `/healthz` 200.
 - **Minimum hardware:**
   - Without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk.

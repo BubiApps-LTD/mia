@@ -10,23 +10,19 @@ MIA is one container (`mia`) with one data volume (`mia-data`). It runs wherever
 
 **Hardware:** 2 vCPU, 2 GB RAM and 10 GB disk. With the BigQuery deep mode for Firebase events: 4 vCPU, 8 GB RAM and disk for your event volume.
 
-## Build from source (today)
+## One line
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git && cd mia
-docker build -t mia:local .
 docker run -d --name mia --restart unless-stopped \
   -p 127.0.0.1:8790:8790 \
   -v mia-data:/data -v mia-keys:/keys \
-  mia:local
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 docker logs mia
 ```
 
 MIA creates its encryption key on the `mia-keys` volume at its first start; there is no key file to make and no `sudo`. `docker logs mia` prints the panel address and the lines for your agent.
 
-## One command (after the first release)
-
-The installer pulls the published image, so it works once the first release is out:
+## Hardened compose, in one command
 
 ```bash
 curl -fsSL https://getmia.download/install.sh | sh
@@ -52,7 +48,7 @@ The master key encrypts every saved credential. **Back it up somewhere other tha
 docker compose up -d --wait
 ```
 
-Before the first release image is published, add `--build` to build the image from the checkout.
+Add `--build` to build the image from the checkout.
 
 The container runs as uid 10001 with a read-only root file system, no capabilities and no new privileges. The panel and the MCP server listen on `127.0.0.1:8790` only; nothing is exposed to the network.
 

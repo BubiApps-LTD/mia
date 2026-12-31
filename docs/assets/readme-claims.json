@@ -313,7 +313,7 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:127",
+   "source": "file:docs/operations/deployment.md:116",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
   },
   {
@@ -330,7 +330,7 @@
     "returned after 116 s, with the apt and Python dependency layers already in Docker's cache",
     "A cold build and the 2 vCPU minimum are not measured."
    ],
-   "source": "file:docs/operations/deployment.md:129",
+   "source": "file:docs/operations/deployment.md:118",
    "note": "the measured build time of the clean walkthrough of 2026-12-25: 116 s, written as under 2 minutes (P25.26)"
   },
   {
@@ -342,7 +342,7 @@
     "Linux (Ubuntu with Docker Engine)",
     "Not tested yet: macOS with Docker Desktop or OrbStack, Windows with WSL2"
    ],
-   "source": "file:docs/operations/deployment.md:130",
+   "source": "file:docs/operations/deployment.md:119",
    "note": "the tested environments (P25.26)"
   },
   {
@@ -435,19 +435,8 @@
    "evidence": [
     "This line has no `read_only`, `cap_drop` or ulimits; for those use compose."
    ],
-   "source": "file:docs/operations/deployment.md:33",
+   "source": "file:docs/operations/deployment.md:31",
    "note": "the key-volume line is not hardened (P25.25)"
-  },
-  {
-   "page": "README.md",
-   "text": [
-    "works on today's build"
-   ],
-   "evidence": [
-    "the throwaway demo line (`--rm`, anonymous /data and /keys, MIA_TRY=demo) starts healthy"
-   ],
-   "source": "test:infra/scripts/test_gates.py:488-493",
-   "note": "verify:smoke builds the image from the checkout and starts the throwaway demo line on it (P25.25)"
   },
   {
    "page": "README.md",
@@ -559,7 +548,7 @@
     "2",
     "10"
    ],
-   "source": "file:docs/operations/deployment.md:127",
+   "source": "file:docs/operations/deployment.md:116",
    "note": "the hardware without deep mode: 2 vCPU, 2 GB RAM, 10 GB disk"
   },
   {
@@ -753,7 +742,7 @@
    "evidence": [
     "read only, limited to your projects"
    ],
-   "source": "file:docs/quickstart.md:108",
+   "source": "file:docs/quickstart.md:103",
    "note": "the growth lead's token (P25.28)"
   },
   {

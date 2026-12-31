@@ -7,7 +7,7 @@ sidebar:
 
 1. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) or [OrbStack](https://orbstack.dev/). Both bring Compose v2. On Apple silicon the arm64 image runs natively.
 2. Give the Docker VM at least 2 GB of memory (Docker Desktop: Settings → Resources).
-3. Run the "Build from source" commands from [Install with Docker](/install/) in Terminal. After the first release, the one-command installer on the same page works too.
+3. Run the one line or the installer from [Install with Docker](/install/) in Terminal.
 
    With the manual steps, `chown 10001:10001` of the key file needs `sudo`; the installer does it inside a throwaway container instead.
 4. Open `http://127.0.0.1:8790` and finish the setup wizard.

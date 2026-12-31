@@ -24,7 +24,7 @@
 
 <sub>A recorded Claude Code session on fictional demo apps with a planted cause, so you can check the answer: [the short session](docs/use-cases/why-revenue-dropped.md#the-short-session-rec-1) this picture comes from, and [the longer investigation](docs/use-cases/why-revenue-dropped.md#the-longer-investigation-rec-2) of the same question. Both ran on demo data pinned to end on 2026-09-30; a fresh demo ends the day before you load it, so its months and counts differ: to see these numbers, have your agent load the demo with `end` set to 2026-09-30 (`mia demo --end 2026-09-30`).</sub>
 
-**Status: pre-release.** No release image yet; you build MIA from source. 12 of 16 sources can be connected today: 7 checked on a real account, 5 only against the vendors' API documentation. Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are built but cannot be connected yet: this version has no scheduled sync for them. No change has been sent to a real ad account yet.
+**Status: early release.** Expect changes between minor versions. 12 of 16 sources can be connected today: 7 checked on a real account, 5 only against the vendors' API documentation. Meta Ads, TikTok Ads, Adapty and Firebase raw events (BigQuery) are built but cannot be connected yet: this version has no scheduled sync for them. No change has been sent to a real ad account yet.
 
 ## Who is it for?
 
@@ -61,15 +61,13 @@ Each source needs its own credential from its console: an API key, a service acc
 
 ### 1. Start MIA
 
-**Build from source (today).** There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
+There is no key file to make and no `sudo`: MIA creates its encryption key on the `mia-keys` volume at its first start.
 
 ```bash
-git clone https://github.com/BubiApps-LTD/mia.git && cd mia
-docker build -t mia:local .
 docker run -d --name mia --restart unless-stopped \
   -p 127.0.0.1:8790:8790 \
   -v mia-data:/data -v mia-keys:/keys \
-  mia:local
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 docker logs mia
 ```
 
@@ -86,16 +84,16 @@ Back up the key apart from the data (step 3's admin page also offers it as a dow
 This line has no read-only root and no dropped capabilities; the hardened compose path below has them.
 
 <details>
-<summary>After the first release: the published image, hardened compose and install.sh</summary>
+<summary>Build from source, hardened compose and install.sh</summary>
+
+To build the image yourself, run this first, then the same `docker run` line:
 
 ```bash
-docker run -d --name mia --restart unless-stopped \
-  -p 127.0.0.1:8790:8790 \
-  -v mia-data:/data -v mia-keys:/keys \
-  ghcr.io/bubiapps-ltd/mia:0.0.0
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia
+docker build -t ghcr.io/bubiapps-ltd/mia:0.1.0 .
 ```
 
-`deploy/compose.yaml` runs MIA as a non-root user with a read-only root, no capabilities and the key as a file secret. In a folder holding that file (from a checkout this works today with `--build`):
+`deploy/compose.yaml` runs MIA as a non-root user with a read-only root, no capabilities and the key as a file secret. In a folder holding that file:
 
 ```bash
 head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
@@ -140,12 +138,13 @@ Tell your agent *"Set up MIA with my apps."* It creates the project and apps, co
 - click **Allow this agent**, or its access ends with setup ([missed it?](docs/quickstart.md#connect-your-agent));
 - type each source key, and approve ad changes.
 
-**Try the demo first (works on today's build).** A throwaway container beside your install, on port 8791; Ctrl-C removes it and its data:
+**Try the demo first.** A throwaway container beside your install, on port 8791; Ctrl-C removes it and its data:
 
 ```bash
 docker run --rm --name mia-demo -p 127.0.0.1:8791:8790 \
   -e MIA_LOCAL_URL=http://127.0.0.1:8791 \
-  -v /data -v /keys -e MIA_TRY=demo mia:local
+  -v /data -v /keys -e MIA_TRY=demo \
+  ghcr.io/bubiapps-ltd/mia:0.1.0
 ```
 
 Connect your agent with the lines this container prints (they name `mia-demo`, so they never touch your install), then tell it *"Set up MIA with the demo data."* Demo data loaded into a real install stays there.

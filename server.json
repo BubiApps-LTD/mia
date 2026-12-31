@@ -3,7 +3,7 @@
   "name": "io.github.BubiApps-LTD/mia",
   "title": "MIA (Mobile Intelligence Agent)",
   "description": "Self-hosted MCP data layer for mobile apps: ads, revenue, stores, analytics and code on your server.",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "repository": {
     "url": "https://github.com/BubiApps-LTD/mia",
     "source": "github"
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/bubiapps-ltd/mia:0.0.0",
+      "identifier": "ghcr.io/bubiapps-ltd/mia:0.1.0",
       "transport": {
         "type": "streamable-http",
         "url": "http://127.0.0.1:8790/mcp",

@@ -10,7 +10,7 @@ MIA_DIR=${MIA_DIR:-"$HOME/mia"}
 MIA_REF=${MIA_REF:-main}
 MIA_BASE_URL=${MIA_BASE_URL:-"https://raw.githubusercontent.com/BubiApps-LTD/mia/$MIA_REF/deploy"}
 # Pinned to the release this script belongs to ([project].version of backend/pyproject.toml).
-IMAGE=${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:0.0.0}
+IMAGE=${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:0.1.0}
 
 say() { printf '%s\n' "mia: $*"; }; die() { printf '%s\n' "mia: error: $*" >&2; exit 1; }
 

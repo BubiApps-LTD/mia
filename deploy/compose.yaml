@@ -14,7 +14,7 @@ services:
     container_name: mia
     # Pinned to [project].version of backend/pyproject.toml, never latest (P21.07; container:check). Until the
     # first release `docker compose up -d --build --wait` builds this tag from the checkout.
-    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:0.0.0}
+    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:0.1.0}
     build:
       context: ..
       dockerfile: Dockerfile

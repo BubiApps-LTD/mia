@@ -141,7 +141,7 @@ def test_a_page_submitted_twice_counts_once() -> None:
 def test_a_non_ascii_sentence_counts_as_one_action() -> None:
     ledger = HumanLedger()
     ledger.say("Configura MIA con los datos de demostración.")
-    ledger.type_line("docker run --rm --name mia-demo -e MIA_TRY=demo ghcr.io/bubiapps-ltd/mia:0.0.0")
+    ledger.type_line("docker run --rm --name mia-demo -e MIA_TRY=demo ghcr.io/bubiapps-ltd/mia:0.1.0")
     assert ledger.count == 2
     with pytest.raises(AssertionError):
         ledger.say("two lines\nare not one sentence")
