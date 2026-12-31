@@ -13,7 +13,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 
 | Phase | Status | Theme | Next open task |
 |---|---|---|---|
-| P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 |
+| P0 | DONE | Foundation, gates and desk spikes | — (P0.13 done on the hosted runner) |
 | P1 | DONE | Core platform | — |
 | P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
@@ -51,7 +51,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 
 ### Tasks
 - 17 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [ ] ⛓P0.12 **P0.13 — First manual CI run.** Dispatch `ci.yml` once on GitHub's hosted runner (ADR-0066); record the result (or NOT RUN + reason) in RUNLOG.
+- [x] ⛓P0.12 **P0.13 — First manual CI run.** Dispatch `ci.yml` once on GitHub's hosted runner (ADR-0066); record the result (or NOT RUN + reason) in RUNLOG.
 
 ### Kabul kriterleri
 - `verify:batch` PASS; every gate showed FAIL once on a deliberate violation (RUNLOG row per gate).
@@ -401,7 +401,7 @@ infra/scripts/gate docs:check
 | M16 | Launch posts and MCP directory listings, including the official MCP registry from `server.json` (P25.08): each row of the directory checklist, the About box and social preview, and each post written by the owner from the fact skeletons of [`docs/product/launch-kit.md`](docs/product/launch-kit.md) (P25.09) ([launch sequence](docs/product/launch.md#launch-sequence-undated)) | Public announcement | after P12 | OPEN |
 | M17 | Read access for the P6 account checks: Superwall org API key (`data:read`), Adapty export bucket, Adjust API token, Tenjin access token, AppsFlyer V2 token with SKAN access | Facts the official docs leave open in SP-14, SP-15, SP-17 | P6.10 | CLOSED (not pursued 2026-11-04: BubiApps uses none of these vendors; docs-verified, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) |
 | M18 | Publish a conduct reporting contact on the BubiApps-LTD GitHub organization profile (or give a dedicated address for `CODE_OF_CONDUCT.md`) | Code of Conduct enforcement contact | P12.10 | DONE (2026-12-30: info@bubiapps.com, already on the organization profile) |
-| M19 | First release: dispatch `release` on the tag `v0.1.0` (hosted runner, no local tools needed, [ADR-0066](docs/architecture/adr/0066-github-hosted-runners-for-the-public-repo.md)); then the owner makes the ghcr package public if GitHub created it private | First published, signed multi-arch image ([release workflow](docs/product/open-source.md#release-workflow)) | P12.09 | OPEN |
+| M19 | First release: dispatch `release` on the tag `v0.1.0` (hosted runner, no local tools needed, [ADR-0066](docs/architecture/adr/0066-github-hosted-runners-for-the-public-repo.md)); then the owner makes the ghcr package public if GitHub created it private | First published, signed multi-arch image ([release workflow](docs/product/open-source.md#release-workflow)) | P12.09 | DONE (2026-12-31: v0.1.0 published, package public) |
 | M20 | Have a new person (or a fresh agent you start yourself) follow the README on a clean machine through J-01 without help, and record the result as an MV row | K4 fresh-install evidence; the /faz chain cannot judge its own README run | P12.09 | DONE (2026-12-30: a fresh agent on a clean clone, second walk PASS) |
 | M21 | After the first scheduled `mia-connector-health` run (Thu 2026-11-05 07:30 Istanbul), check that its T3 thread finished and `~/.local/state/mia-connector-health/latest.md` points at that day's report; then mark this row DONE | P12.12 acceptance: one scheduled run writes the report; the /faz chain cannot wait for the schedule | P12.12 | DONE (2026-12-30: reports of 12-21, 12-24 and 12-28 written; `latest.md` points at 12-28) |
 | M23 | Allow one write on the Exampleco App Store Connect team for SP-06: MIA creates one `ONGOING` and one `ONE_TIME_SNAPSHOT` Analytics Reports request for one app you name (Apple then generates reports daily). Name the app, or answer "no" to keep SP-06 on the documentation | The team has no Analytics Reports request, so the real history depth, instance cadence, segment host and inactivity stop cannot be read (P4.15, owner accounts are read-only) | P4.22 | OPEN |
