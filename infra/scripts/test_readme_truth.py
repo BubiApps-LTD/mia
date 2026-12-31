@@ -84,8 +84,8 @@ def test_install_follows_what_can_i_ask():
 
 
 def test_word_share():
-    assert rt.length_problems(' '.join(['w'] * 70), draft_words=100) == []
-    assert has(rt.length_problems(' '.join(['w'] * 71), draft_words=100), '71% of the draft')
+    assert rt.length_problems(' '.join(['w'] * 72), draft_words=100) == []
+    assert has(rt.length_problems(' '.join(['w'] * 73), draft_words=100), '73% of the draft')
     assert rt.words('> Last updated: x\n\nOne <b>two</b> <!-- three four --> five') == 3
 
 
